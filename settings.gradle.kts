@@ -45,6 +45,7 @@ include(
     ":core:mcp-server",
     ":core:apk-sandbox",
     ":feature:onboarding",
+    ":feature:bootstrap",
     ":feature:settings",
     ":feature:workspace",
     ":feature:preview",

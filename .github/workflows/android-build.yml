@@ -81,7 +81,21 @@ jobs:
           echo "Release keystore decoded."
 
       - name: Gradle configuration check
-        run: ./gradlew help --stacktrace
+        run: |
+          set -o pipefail
+          if ./gradlew help --stacktrace 2>&1 | tee "$RUNNER_TEMP/config.log"; then
+            exit 0
+          fi
+          grep -E "^e: |error: |FAILURE:|What went wrong|Caused by:|not found" "$RUNNER_TEMP/config.log" | tail -n 25 | while IFS= read -r line; do
+            echo "::error::${line:0:300}"
+          done || true
+          {
+            echo "### Configuration failure (tail)"
+            echo '```'
+            tail -n 60 "$RUNNER_TEMP/config.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 1
 
       - name: Unit tests + assemble debug and release
         env:
