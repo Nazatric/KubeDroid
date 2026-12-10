@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+"""Fetch and stage the real ARM64 engine binaries before Gradle runs.
+
+Run in CI (and locally before a device build) from the repo root:
+
+    python3 scripts/fetch_native_libs.py
+
+Outputs (git-ignored, rebuilt on every CI run):
+  core/sandbox/src/main/jniLibs/arm64-v8a/
+      libshroot.so               <- shroot v1.2.0 bundle bin/shroot (static CLI)
+      libshroot_guest_*.so       <- bundle libexec/shroot helpers (spawned by CLI)
+      libproot.so                <- Termux proot 5.1.107.104 bin/proot
+      libproot_loader.so        <- Termux proot libexec/proot/loader
+      libbusybox.so              <- Termux busybox 1.38.0-1 bin/busybox
+  app/src/main/assets/runtime/
+      libtalloc.so.2             <- Termux libtalloc 2.5.0 (dlopen'd by proot)
+      libandroid-shmem.so.0      <- Termux libandroid-shmem 0.7 (dlopen'd by proot)
+
+Every artifact is pinned by SHA-256 (release-asset digests / upstream package
+indexes) and re-verified after download; every staged executable is checked
+to be an ELF aarch64 object. Any mismatch fails the build — no stubs.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import struct
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.request
+from pathlib import Path
+
+TERMUX_BASE = "https://packages.termux.dev/apt/termux-main/"
+
+PINS: dict[str, tuple[str, str]] = {
+    # mekhontsev/shroot v1.2.0 release asset digest (GitHub API assets[].digest).
+    "shroot-1.2.0-android-aarch64.tar.gz": (
+        "https://github.com/mekhontsev/shroot/releases/download/v1.2.0/"
+        "shroot-1.2.0-android-aarch64.tar.gz",
+        "75678a85fe401648c1b496cd541c62354a3c1634a0f2b879c8370d97ba38c571",
+    ),
+    # xtekky/gpt4free assets/container/catalog.json pins (termux-main).
+    "proot_5.1.107.104_aarch64.deb": (
+        TERMUX_BASE + "pool/main/p/proot/proot_5.1.107.104_aarch64.deb",
+        "deecd14c8f2e05f2235d9edddc211ba288033091e10dbc06c0619a5af6f064db",
+    ),
+    "libtalloc_2.5.0_aarch64.deb": (
+        TERMUX_BASE + "pool/main/libt/libtalloc/libtalloc_2.5.0_aarch64.deb",
+        "556591f43bb773ad8777e1a29522640866a55f95dab71914418b94a8c58ad5a7",
+    ),
+    "libandroid-shmem_0.7_aarch64.deb": (
+        TERMUX_BASE + "pool/main/liba/libandroid-shmem/libandroid-shmem_0.7_aarch64.deb",
+        "0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6",
+    ),
+    # jcz2020/opencode-termux scripts/termux-tools.lock pin.
+    "busybox_1.38.0-1_aarch64.deb": (
+        TERMUX_BASE + "pool/main/b/busybox/busybox_1.38.0-1_aarch64.deb",
+        "1bb7f1d4c00cadd0e1117b6dd7110311b8bf749ef00b486e96cfdc11c98f8fd9",
+    ),
+}
+
+JNI_LIBS = Path("core/sandbox/src/main/jniLibs/arm64-v8a")
+ASSETS_RUNTIME = Path("app/src/main/assets/runtime")
+CACHE = Path("build/fetch-native-libs")
+EM_AARCH64 = 183  # ELF e_machine for AArch64.
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def download(name: str) -> Path:
+    url, expected = PINS[name]
+    CACHE.mkdir(parents=True, exist_ok=True)
+    dest = CACHE / name
+    if dest.exists() and sha256_file(dest) == expected:
+        print(f"  cache hit {name}")
+        return dest
+    print(f"  downloading {url}")
+    request = urllib.request.Request(url, headers={"User-Agent": "KubeDroid-fetch/0.1"})
+    with urllib.request.urlopen(request, timeout=120) as response, dest.open("wb") as out:
+        while True:
+            chunk = response.read(1 << 20)
+            if not chunk:
+                break
+            out.write(chunk)
+    actual = sha256_file(dest)
+    if actual != expected:
+        dest.unlink(missing_ok=True)
+        raise SystemExit(f"SHA-256 MISMATCH for {name}\n  expected {expected}\n  actual   {actual}")
+    print(f"  verified {name} sha256={actual[:16]}…")
+    return dest
+
+
+def assert_elf_aarch64(path: Path, label: str) -> None:
+    header = path.read_bytes()[:20]
+    if len(header) < 20 or header[:4] != b"\x7fELF":
+        raise SystemExit(f"{label}: {path.name} is not an ELF file")
+    ei_data = header[5]  # 1 = big endian, 2 = little endian
+    endian = "<" if ei_data == 2 else ">"
+    e_machine = struct.unpack(endian + "H", header[18:20])[0]
+    if e_machine != EM_AARCH64:
+        raise SystemExit(
+            f"{label}: {path.name} is e_machine={e_machine}, expected EM_AARCH64 ({EM_AARCH64})"
+        )
+    print(f"  ELF aarch64 ok: {label} ({path.name}, {path.stat().st_size} B)")
+
+
+def stage(source: Path, dest_dir: Path, dest_name: str, label: str) -> None:
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / dest_name
+    dest.write_bytes(source.read_bytes())
+    dest.chmod(0o755)
+    assert_elf_aarch64(dest, label)
+
+
+def extract_shroot(archive: Path) -> None:
+    """Single-top-dir bundle: CLI -> libshroot.so, helpers keep their names."""
+    with tarfile.open(archive, "r:gz") as tar:
+        all_members = tar.getmembers()
+        file_names = {m.name for m in all_members if m.isfile() or m.issym()}
+        cli_name = next((n for n in file_names if n.endswith("/bin/shroot")), None)
+        if cli_name is None:
+            raise SystemExit(f"shroot bundle has no bin/shroot; members: {sorted(file_names)[:20]}")
+        top = cli_name.split("/")[0]
+        helpers = sorted(
+            n for n in file_names
+            if n.startswith(f"{top}/libexec/shroot/") and n.endswith(".so")
+        )
+        if not helpers:
+            raise SystemExit("shroot bundle has no libexec/shroot helpers")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            # Safe extraction: reject absolute paths and traversal (Python 3.12
+            # filter); directories are included so nested files can be created.
+            tar.extractall(tmp_path, members=all_members, filter="data")
+            stage(tmp_path / cli_name, JNI_LIBS, "libshroot.so", "shroot CLI")
+            for helper in helpers:
+                rel = Path(helper).relative_to(f"{top}/libexec/shroot")
+                stage(tmp_path / helper, JNI_LIBS, rel.name, "shroot helper")
+    print(f"  staged shroot CLI + {len(helpers)} helpers into {JNI_LIBS}")
+
+
+def deb_extract(deb: Path) -> Path:
+    """Parse the ar container, then let GNU tar unpack data.tar.* (any compression)."""
+    work = Path(tempfile.mkdtemp(prefix="deb-"))
+    with deb.open("rb") as handle:
+        magic = handle.read(8)
+        if magic != b"!<arch>\n":
+            raise SystemExit(f"{deb.name}: not an ar archive")
+        data_path = None
+        while True:
+            header = handle.read(60)
+            if len(header) < 60:
+                break
+            member_name = header[:16].decode("ascii", "replace").strip().rstrip("/")
+            size = int(header[48:58].decode("ascii").strip())
+            body = handle.read(size)
+            if size % 2 == 1:
+                handle.read(1)  # ar padding
+            if member_name.startswith("data.tar."):
+                compression = member_name[len("data.tar."):]
+                data_path = work / f"data.tar.{compression}"
+                data_path.write_bytes(body)
+                break
+        if data_path is None:
+            raise SystemExit(f"{deb.name}: no data.tar.* member")
+    subprocess.run(
+        ["tar", "-xf", str(data_path), "-C", str(work)],
+        check=True,
+        capture_output=True,
+    )
+    return work
+
+
+def find_in(root: Path, rel_suffix: str) -> Path:
+    """Finds the extracted member whose relative path ends with rel_suffix."""
+    matches = sorted(
+        p
+        for p in root.rglob("*")
+        if p.is_file() and str(p.relative_to(root)).endswith(rel_suffix)
+    )
+    if not matches:
+        raise SystemExit(f"no member matching {rel_suffix!r} under {root}")
+    return matches[0]
+
+
+def main() -> int:
+    print("fetch_native_libs: staging ARM64 engine binaries")
+    extract_shroot(download("shroot-1.2.0-android-aarch64.tar.gz"))
+
+    proot_root = deb_extract(download("proot_5.1.107.104_aarch64.deb"))
+    stage(find_in(proot_root, "bin/proot"), JNI_LIBS, "libproot.so", "proot")
+    stage(find_in(proot_root, "libexec/proot/loader"), JNI_LIBS, "libproot_loader.so", "proot loader")
+
+    busybox_root = deb_extract(download("busybox_1.38.0-1_aarch64.deb"))
+    stage(find_in(busybox_root, "bin/busybox"), JNI_LIBS, "libbusybox.so", "busybox")
+
+    # Support libraries are dlopen'd by proot from app-writable storage
+    # (allowed: they are data, not exec entry points) — staged as assets and
+    # copied to filesDir/sandbox/runtime-lib at bootstrap time.
+    talloc_root = deb_extract(download("libtalloc_2.5.0_aarch64.deb"))
+    talloc = find_in(talloc_root, "libtalloc.so.2")
+    stage(talloc, ASSETS_RUNTIME, "libtalloc.so.2", "libtalloc")
+
+    shmem_root = deb_extract(download("libandroid-shmem_0.7_aarch64.deb"))
+    shmem = find_in(shmem_root, "libandroid-shmem.so.0")
+    stage(shmem, ASSETS_RUNTIME, "libandroid-shmem.so.0", "libandroid-shmem")
+
+    staged = sorted(p.name for p in JNI_LIBS.glob("*.so"))
+    assets = sorted(p.name for p in ASSETS_RUNTIME.glob("*"))
+    print(f"jniLibs: {staged}")
+    print(f"assets:  {assets}")
+    required = {
+        "libshroot.so",
+        "libshroot_guest_image.so",
+        "libshroot_guest_supervisor.so",
+        "libshroot_guest_bootstrap.so",
+        "libproot.so",
+        "libproot_loader.so",
+        "libbusybox.so",
+    }
+    missing = required - set(staged)
+    if missing:
+        raise SystemExit(f"missing staged binaries: {sorted(missing)}")
+    print("fetch_native_libs: OK")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

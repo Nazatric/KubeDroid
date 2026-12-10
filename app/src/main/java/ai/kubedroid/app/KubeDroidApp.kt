@@ -4,6 +4,7 @@ import android.content.Context
 import android.app.Application
 import ai.kubedroid.core.data.SettingsRepository
 import ai.kubedroid.core.data.settingsRepository
+import ai.kubedroid.core.sandbox.SandboxRuntime
 import ai.kubedroid.feature.onboarding.AndroidSystemInfo
 import ai.kubedroid.feature.onboarding.PermissionChecker
 
@@ -24,6 +25,8 @@ class KubeDroidApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Hydrates sandbox checkpoints before any screen can render them.
+        SandboxRuntime.init(this)
         graph = AppGraph(this)
     }
 }

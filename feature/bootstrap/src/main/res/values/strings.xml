@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bootstrap_title">Linux sandbox</string>
+    <string name="bootstrap_engine_format">Engine: %1$s</string>
+    <string name="bootstrap_engine_pending">Engine: not decided</string>
+    <string name="bootstrap_engine_shroot">Shroot (kernel-level)</string>
+    <string name="bootstrap_engine_proot">PRoot (emulated syscalls)</string>
+    <string name="bootstrap_phase_idle">Bootstrap not started</string>
+    <string name="bootstrap_phase_running">Bootstrap running</string>
+    <string name="bootstrap_phase_paused">Bootstrap paused</string>
+    <string name="bootstrap_phase_failed">Bootstrap failed</string>
+    <string name="bootstrap_phase_complete">Environment ready</string>
+
+    <string name="bootstrap_start">Start bootstrap</string>
+    <string name="bootstrap_pause">Pause</string>
+    <string name="bootstrap_resume">Resume</string>
+    <string name="bootstrap_retry">Retry</string>
+    <string name="bootstrap_continue">Continue</string>
+
+    <string name="bootstrap_build_pack">OpenJDK 17 build pack</string>
+    <string name="bootstrap_build_pack_desc">Adds the JDK to the container; increases install time and size</string>
+
+    <string name="bootstrap_shell_title">Raw shell</string>
+    <string name="bootstrap_shell_hint">The shell becomes available once the rootfs stage completes.</string>
+    <string name="bootstrap_shell_input">Command</string>
+    <string name="bootstrap_shell_run">Run command in the sandbox</string>
+</resources>

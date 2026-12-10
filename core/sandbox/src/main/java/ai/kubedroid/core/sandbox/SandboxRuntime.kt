@@ -1,0 +1,124 @@
+package ai.kubedroid.core.sandbox
+
+import android.content.Context
+import android.content.Intent
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+
+/**
+ * Process-wide owner of the sandbox pipeline. Initialized once from
+ * KubeDroidApp.onCreate, exposed to the UI as immutable StateFlows, and
+ * bound to [SandboxService] while the foreground service is alive.
+ */
+object SandboxRuntime {
+
+    private lateinit var appContext: Context
+    private lateinit var store: BootstrapStore
+    private lateinit var pipeline: BootstrapPipeline
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile
+    private var service: SandboxService? = null
+
+    @Volatile
+    private var initialized = false
+
+    val state: StateFlow<SandboxUiState>
+        get() = pipeline.state
+
+    val shellLines: StateFlow<List<ShellLine>>
+        get() = pipeline.shellRing.snapshot
+
+    fun init(context: Context) {
+        if (initialized) return
+        synchronized(this) {
+            if (initialized) return
+            appContext = context.applicationContext
+            store = BootstrapStore(appContext)
+            pipeline = BootstrapPipeline(
+                context = appContext,
+                paths = SandboxPaths.from(appContext),
+                store = store,
+                scope = scope,
+            )
+            initialized = true
+            // Blocking hydration: every screen and the service must observe
+            // checkpointed state on their first frame, not a later emission.
+            runBlocking { pipeline.hydrate() }
+        }
+    }
+
+    private fun requirePipeline(): BootstrapPipeline {
+        check(initialized) { "SandboxRuntime.init(context) must run in Application.onCreate" }
+        return pipeline
+    }
+
+    // ------------------------------------------------------------- UI controls
+
+    fun start() {
+        startService()
+        requirePipeline().start()
+    }
+
+    fun pause() = requirePipeline().pause()
+
+    fun resume() {
+        startService()
+        requirePipeline().resume()
+    }
+
+    fun retry() {
+        startService()
+        requirePipeline().retry()
+    }
+
+    fun setBuildPack(enabled: Boolean) = requirePipeline().setBuildPack(enabled)
+
+    fun setShellOpen(open: Boolean) = requirePipeline().setShellOpen(open)
+
+    fun runShell(command: String) = requirePipeline().runShell(command)
+
+    /**
+     * Stop action (notification button): kills pipeline, shell and desktop
+     * children, then tears the foreground service down.
+     */
+    fun stopSandbox() {
+        if (!initialized) return
+        pipeline.stopAll()
+        service?.let { svc ->
+            svc.stopForeground(android.app.Service.STOP_FOREGROUND_REMOVE)
+            svc.stopSelf()
+        }
+        service = null
+    }
+
+    /** True while the foreground service is attached (notification visible). */
+    fun serviceAttached(): Boolean = service != null
+
+    // ----------------------------------------------------------- service bond
+
+    fun attachService(svc: SandboxService) {
+        service = svc
+        // The service may have been restarted by the system (START_STICKY):
+        // Application.onCreate already hydrated checkpoints, so continue the
+        // bootstrap if they say it was running.
+        if (pipeline.state.value.phase == BootstrapPhase.RUNNING) pipeline.start()
+    }
+
+    fun detachService(svc: SandboxService) {
+        if (service === svc) service = null
+    }
+
+    /** Starts the FGS if it is not attached; safe from a foreground UI. */
+    fun startService() {
+        if (!initialized || service != null) return
+        val intent = Intent(appContext, SandboxService::class.java)
+        ContextCompat.startForegroundService(appContext, intent)
+    }
+}

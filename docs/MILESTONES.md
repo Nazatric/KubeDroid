@@ -27,6 +27,14 @@ One milestone at a time. **Exit criteria are identical for every milestone** unl
 - `Xvfb :1` + openbox supervisor; raw shell drawer (read-only ring buffer of sandbox stdout/stderr).
 - Boot self-test: MCP health placeholder → OpenCode handshake → `claude --version`.
 
+### M2 implementation record (as built)
+
+- `scripts/fetch_native_libs.py` runs in CI **before Gradle**: pins shroot v1.2.0 bundle (release-asset digest) + Termux proot/libtalloc/libandroid-shmem/busybox debs (gpt4free catalog + opencode-termux lock sha256s); stages `bin/shroot` → `libshroot.so`, all `libexec/shroot/libshroot_guest_*.so` helpers, proot/loader/busybox into `core/sandbox/src/main/jniLibs/arm64-v8a/`, and libtalloc/libandroid-shmem into `app/src/main/assets/runtime/`; every staged file must be ELF `EM_AARCH64`.
+- Engine runtime dir = **nativeLibraryDir itself** (exec of app-writable files is the Android 10 W^X hazard; AOSP `untrusted_app_all.te` allows data-dir execute with audit, but spawned engine processes stay in the read-only APK lib dir). `shroot --probe --runtime <nativeLibraryDir>` runs in `engine_setup`; failure downgrades visibly to PRoot.
+- Rootfs: pinned `ubuntu-base-24.04.5-base-arm64.tar.gz` → busybox tar for PRoot, `shroot install --rootfs --name kubedroid` (idempotent via `path` check) for Shroot; DNS via `--dns` (shroot) / app-owned resolv.conf bind (proot). Known device risk: dpkg hard-link backups on some kernels (gpt4free ships a link-fix shim; handle in M5 if observed).
+- FGS: `specialUse` + `PROPERTY_SPECIAL_USE_FGS_SUBTYPE`, `ServiceCompat.startForeground(..., FOREGROUND_SERVICE_TYPE_SPECIAL_USE)` on API 34+, ongoing low-importance notification with working **Stop sandbox** broadcast action.
+- Stages checkpointed in DataStore (`kubedroid_bootstrap`): kernel_probe → engine_setup → rootfs → toolset → agents → skill → desktop → selftest; downloads resume with HTTP Range + seeded SHA-256; npm pins `opencode@2.5.1`, `@anthropic-ai/claude-code@2.1.341`, `unslop-anything@3.5.0`.
+
 ## M3 — Unified multi-agent bridge & 120 FPS chat UI
 
 - `AgentEngine` API + OpenCodeAdapter (serve, Basic auth, prefix probe, SSE, `FREE` model badges, effort variants, build/plan) + ClaudeCodeAdapter (stream-json NDJSON, `--resume`, abort).

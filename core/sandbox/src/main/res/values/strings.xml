@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sandbox_notification_channel">Linux sandbox</string>
+    <string name="sandbox_notification_channel_desc">Bootstrap progress and desktop supervision for the isolated Linux environment</string>
+    <string name="sandbox_notification_idle">Preparing the isolated Linux environment</string>
+    <string name="sandbox_notification_stop">Stop sandbox</string>
+    <string name="sandbox_notification_paused">Sandbox paused</string>
+    <string name="sandbox_notification_complete">Sandbox running</string>
+    <string name="sandbox_notification_complete_detail">Linux environment ready — desktop supervising</string>
+    <string name="sandbox_stage_failed">Sandbox bootstrap failed</string>
+
+    <string name="sandbox_stage_kernel_probe">Kernel probe</string>
+    <string name="sandbox_stage_engine_setup">Engine setup</string>
+    <string name="sandbox_stage_rootfs">Rootfs</string>
+    <string name="sandbox_stage_toolset">Toolset</string>
+    <string name="sandbox_stage_agents">Agents</string>
+    <string name="sandbox_stage_skill">Skill</string>
+    <string name="sandbox_stage_desktop">Desktop</string>
+    <string name="sandbox_stage_selftest">Self-test</string>
+</resources>

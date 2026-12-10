@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!--
+        The sandbox runs as an Android 14+ special-use foreground service:
+        the Linux bootstrap and its Xvfb/openbox supervisor are long-lived
+        host processes that must survive backgrounding. Declared here and
+        merged into the app; the two FOREGROUND_SERVICE* permissions are
+        declared in the app manifest alongside the other permissions.
+    -->
+    <application>
+        <service
+            android:name="ai.kubedroid.core.sandbox.SandboxService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="isolated_linux_sandbox_bootstrap_and_desktop_supervision" />
+        </service>
+
+        <receiver
+            android:name="ai.kubedroid.core.sandbox.SandboxActionReceiver"
+            android:exported="false" />
+    </application>
+</manifest>

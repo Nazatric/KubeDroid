@@ -24,6 +24,23 @@ android {
         }
     }
 
+    packaging {
+        jniLibs {
+            // Android 14+ W^X blocks execve() of app-writable files, so every
+            // engine binary (shroot CLI, proot, loader, busybox) ships read-only
+            // in the APK and is extracted to nativeLibraryDir. Legacy packaging
+            // keeps them as real files instead of uncompressed zip entries.
+            useLegacyPackaging = true
+            keepDebugSymbols += listOf(
+                "**/libshroot.so",
+                "**/libshroot_guest_*.so",
+                "**/libproot.so",
+                "**/libproot_loader.so",
+                "**/libbusybox.so",
+            )
+        }
+    }
+
     signingConfigs {
         if (releaseKeystorePath != null) {
             create("release") {
@@ -56,8 +73,10 @@ dependencies {
     implementation(project(":core:common"))
     implementation(project(":core:data"))
     implementation(project(":core:design"))
+    implementation(project(":core:sandbox"))
     implementation(project(":feature:onboarding"))
     implementation(project(":feature:settings"))
+    implementation(project(":feature:bootstrap"))
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.runtime)

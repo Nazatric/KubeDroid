@@ -19,6 +19,29 @@ def convert(svg: str) -> str:
     sw = re.search(r'stroke-width="([\d.]+)"', svg)
     stroke_width = sw.group(1) if sw else "2"
     paths = re.findall(r'<path\s+d="([^"]+)"', svg)
+    # <line x1 y1 x2 y2> -> straight path (feather-style icons).
+    for x1, y1, x2, y2 in re.findall(
+        r'<line\s+x1="([\d.\-]+)"\s+y1="([\d.\-]+)"\s+x2="([\d.\-]+)"\s+y2="([\d.\-]+)"',
+        svg,
+    ):
+        paths.append(f"M{x1},{y1} L{x2},{y2}")
+    # <rect x y width height rx> -> rounded-rect path (lucide pause, etc.).
+    for x, y, w, h, rx in re.findall(
+        r'<rect\s+x="([\d.\-]+)"\s+y="([\d.\-]+)"\s+width="([\d.\-]+)"'
+        r'\s+height="([\d.\-]+)"(?:\s+rx="([\d.\-]+))?"',
+        svg,
+    ):
+        r = float(rx or 0)
+        if r == 0:
+            paths.append(f"M{x},{y} h{w} v{h} h{-float(w)} Z")
+        else:
+            x, y, w, h = float(x), float(y), float(w), float(h)
+            paths.append(
+                f"M{x + r},{y} H{x + w - r} A{r},{r} 0 0 1 {x + w},{y + r}"
+                f" V{y + h - r} A{r},{r} 0 0 1 {x + w - r},{y + h}"
+                f" H{x + r} A{r},{r} 0 0 1 {x},{y + h - r}"
+                f" V{y + r} A{r},{r} 0 0 1 {x + r},{y} Z"
+            )
     if not paths:
         raise ValueError("no paths")
     body = "\n".join(
