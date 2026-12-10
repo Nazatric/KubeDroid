@@ -124,6 +124,43 @@ def _fetch_one(url: str, dest: Path) -> str | None:
         )
 
 
+def _termux_diagnostics(sample_url: str) -> str:
+    """On failure, interrogate the Termux Packages index + pool directory so
+    the annotation shows the real current Filename/SHA256 for the package."""
+    if "/pool/" not in sample_url:
+        return ""
+    base = sample_url.split("/pool/")[0]
+    package = Path(sample_url.split("/pool/")[1]).name.split("_")[0]
+    out: list[str] = []
+    for probe in (
+        f"{base}/dists/stable/main/binary-aarch64/Packages",
+        f"{base}/pool/main/{sample_url.split('/pool/main/')[1].rsplit('/', 1)[0]}/",
+    ):
+        try:
+            request = urllib.request.Request(probe, headers={"User-Agent": "KubeDroid-fetch/0.1"})
+            with urllib.request.urlopen(request, timeout=60) as response:
+                body = response.read(400_000).decode("utf-8", "replace")
+            if probe.endswith("Packages"):
+                records = [
+                    block for block in body.split("\n\n")
+                    if f"Package: {package}\n" in block + "\n"
+                ]
+                if records:
+                    keep = [
+                        line for line in records[-1].splitlines()
+                        if line.startswith(("Package:", "Version:", "Filename:", "SHA256:"))
+                    ]
+                    out.append(f"index record for {package}: " + " | ".join(keep))
+                else:
+                    out.append(f"index has no {package} record (body head: {body[:200]!r})")
+            else:
+                names = [line for line in body.splitlines() if package in line]
+                out.append(f"pool dir listing: {names[:12]}")
+        except Exception as probe_error:  # noqa: BLE001 - diagnostics only
+            out.append(f"probe {probe} failed: {type(probe_error).__name__}: {probe_error}")
+    return "\n  ".join(out)
+
+
 def download(name: str) -> Path:
     urls, expected = PINS[name]
     CACHE.mkdir(parents=True, exist_ok=True)
@@ -139,9 +176,11 @@ def download(name: str) -> Path:
             break
         errors.append(f"{url} -> {error}")
     else:
+        diagnostics = _termux_diagnostics(urls[0])
         raise SystemExit(
             f"download failed for {name}; tried {len(urls)} URL(s):\n  "
             + "\n  ".join(errors)
+            + (f"\n  {diagnostics}" if diagnostics else "")
         )
     actual = sha256_file(dest)
     if actual != expected:
