@@ -22,3 +22,6 @@ captures/
 # Staged ARM64 engine binaries — fetched by scripts/fetch_native_libs.py
 core/sandbox/src/main/jniLibs/
 app/src/main/assets/runtime/
+
+# Python
+__pycache__/
