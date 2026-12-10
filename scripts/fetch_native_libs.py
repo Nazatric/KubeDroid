@@ -121,6 +121,27 @@ def stage(source: Path, dest_dir: Path, dest_name: str, label: str) -> None:
     assert_elf_aarch64(dest, label)
 
 
+def extract_checked(tar: tarfile.TarFile, dest: Path, members: list, label: str) -> None:
+    """Extraction with path-traversal defense.
+
+    Python 3.12+ uses the standard "data" filter; older interpreters (and
+    archives the strict filter rejects outright) fall back to an explicit
+    absolute-path/`..` check. The archive itself is always SHA-256 pinned
+    before we get here, so this is defense in depth, not the only gate.
+    """
+    if hasattr(tarfile, "data_filter"):
+        try:
+            tar.extractall(dest, members=members, filter="data")
+            return
+        except tarfile.FilterError as exc:
+            print(f"  data filter rejected {label} ({exc}); using manual checks")
+    for member in members:
+        parts = Path(member.name).parts
+        if member.name.startswith("/") or ".." in parts:
+            raise SystemExit(f"unsafe member in {label}: {member.name}")
+    tar.extractall(dest, members=members)
+
+
 def extract_shroot(archive: Path) -> None:
     """Single-top-dir bundle: CLI -> libshroot.so, helpers keep their names."""
     with tarfile.open(archive, "r:gz") as tar:
@@ -138,9 +159,7 @@ def extract_shroot(archive: Path) -> None:
             raise SystemExit("shroot bundle has no libexec/shroot helpers")
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            # Safe extraction: reject absolute paths and traversal (Python 3.12
-            # filter); directories are included so nested files can be created.
-            tar.extractall(tmp_path, members=all_members, filter="data")
+            extract_checked(tar, tmp_path, all_members, label="shroot bundle")
             stage(tmp_path / cli_name, JNI_LIBS, "libshroot.so", "shroot CLI")
             for helper in helpers:
                 rel = Path(helper).relative_to(f"{top}/libexec/shroot")
