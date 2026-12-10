@@ -59,12 +59,30 @@ jobs:
             echo "No keystore secret available; release APK will fall back to the debug key."
           fi
 
+      - name: Gradle configuration check
+        run: ./gradlew help --stacktrace
+
       - name: Unit tests + assemble debug and release
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew testDebugUnitTest assembleDebug assembleRelease --stacktrace
+        run: |
+          set -o pipefail
+          if ./gradlew testDebugUnitTest assembleDebug assembleRelease --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle.log"; then
+            exit 0
+          fi
+          echo "Gradle failed — surfacing diagnostics"
+          grep -E "^e: |error: |FAILURE:|What went wrong|Caused by:" "$RUNNER_TEMP/gradle.log" | tail -n 30 | while IFS= read -r line; do
+            echo "::error::${line:0:300}"
+          done
+          {
+            echo "### Gradle failure (tail)"
+            echo '```'
+            tail -n 150 "$RUNNER_TEMP/gradle.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 1
 
       - name: Verify release APK signature
         run: |
