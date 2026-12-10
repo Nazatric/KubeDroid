@@ -18,9 +18,10 @@ class FormatTest {
     }
 
     @Test
-    fun bytes_roundsHalfUp() {
-        assertEquals("1.5 KB", Format.bytes(1536))
-        assertEquals("2 KB", Format.bytes(1587))
+    fun bytes_roundsToNearestTenth() {
+        assertEquals("1.5 KB", Format.bytes(1536)) // exactly 1.5
+        assertEquals("1.5 KB", Format.bytes(1587)) // 1.5498 -> 1.5
+        assertEquals("2 KB", Format.bytes(2047)) // 1.999 -> 2
     }
 
     @Test

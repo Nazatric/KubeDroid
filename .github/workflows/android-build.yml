@@ -73,7 +73,7 @@ jobs:
             exit 0
           fi
           echo "Gradle failed — surfacing diagnostics"
-          grep -E "^e: |error: |FAILURE:|What went wrong|Caused by:" "$RUNNER_TEMP/gradle.log" | tail -n 30 | while IFS= read -r line; do
+          grep -E "^e: |error: |FAILURE:|What went wrong|Caused by:|expected:|FAILED" "$RUNNER_TEMP/gradle.log" | tail -n 40 | while IFS= read -r line; do
             echo "::error::${line:0:300}"
           done
           {
