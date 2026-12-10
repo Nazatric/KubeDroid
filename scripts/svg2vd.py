@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Convert Lucide stroke SVGs into Android VectorDrawable XML.
+
+Usage: scripts/svg2vd.py <input.svg>... --out <res/drawable>
+Only what we ship is converted: Lucide icons are 24x24, stroke-based,
+single-color via android:tint at usage site.
+"""
+import re
+import sys
+from pathlib import Path
+
+
+def convert(svg: str) -> str:
+    m = re.search(r'viewBox="([\d.\-\s]+)"', svg)
+    if not m:
+        raise ValueError("missing viewBox")
+    parts = m.group(1).split()
+    vb_w, vb_h = parts[2], parts[3]
+    sw = re.search(r'stroke-width="([\d.]+)"', svg)
+    stroke_width = sw.group(1) if sw else "2"
+    paths = re.findall(r'<path\s+d="([^"]+)"', svg)
+    if not paths:
+        raise ValueError("no paths")
+    body = "\n".join(
+        f'        <path\n            android:pathData="{d}"\n'
+        f'            android:strokeColor="#FFFFFFFF"\n'
+        f'            android:strokeWidth="{stroke_width}"\n'
+        f'            android:strokeLineCap="round"\n'
+        f'            android:strokeLineJoin="round" />'
+        for d in paths
+    )
+    return (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
+        f'    android:width="24dp"\n    android:height="24dp"\n'
+        f'    android:viewportWidth="{vb_w}"\n    android:viewportHeight="{vb_h}">\n'
+        f"{body}\n</vector>\n"
+    )
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    out = Path(args[args.index("--out") + 1])
+    files = [
+        a for i, a in enumerate(args)
+        if not a.startswith("--") and (i == 0 or args[i - 1] != "--out")
+    ]
+    out.mkdir(parents=True, exist_ok=True)
+    for f in files:
+        p = Path(f)
+        vd = convert(p.read_text())
+        dest = out / (p.stem.replace("-", "_") + ".xml")
+        dest.write_text(vd)
+        print(f"{p.name} -> {dest.name}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

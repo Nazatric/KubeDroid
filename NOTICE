@@ -1,0 +1,36 @@
+KubeDroid
+Copyright 2026 The KubeDroid Authors
+
+This product is licensed under the Apache License, Version 2.0.
+See the LICENSE file for the full license text.
+
+--------------------------------------------------------------------------------
+Third-party components bundled inside this APK
+--------------------------------------------------------------------------------
+
+Lucide Icons
+  Copyright (c) Lucide Contributors
+  License: ISC
+  Source: https://github.com/lucide-icons/lucide
+  Used for: vector drawables under core/design/src/main/res/drawable.
+
+JetBrains Mono
+  Copyright (c) JetBrains s.r.o.
+  License: SIL Open Font License 1.1
+  Source: https://github.com/JetBrains/JetBrainsMono
+  Used for: monospace typeface under core/design/src/main/font.
+
+Roboto Flex
+  Copyright (c) Google
+  License: SIL Open Font License 1.1
+  Source: https://github.com/google/fonts/tree/main/ofl/robotoflex
+  Used for: UI typeface under core/design/src/main/font.
+
+--------------------------------------------------------------------------------
+Components planned for later milestones (not bundled in this APK yet)
+--------------------------------------------------------------------------------
+
+Shroot (GPL-3.0) and PRoot (GPL-2.0) will run as separate, unlinked child
+processes fetched and verified by SHA-256 at environment bootstrap. Their
+Corresponding Source is available from the upstream repositories named in
+docs/RESEARCH.md; KubeDroid makes no modifications to them.

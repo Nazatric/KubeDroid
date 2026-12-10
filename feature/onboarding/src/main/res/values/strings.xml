@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="onboarding_title">Set up your sandbox</string>
+    <string name="onboarding_subtitle">Three permissions keep the AI environment alive and visible. Nothing else is requested — no storage, no ADB, no root.</string>
+
+    <string name="perm_notifications_title">Status notifications</string>
+    <string name="perm_notifications_why">Shows sandbox progress and the Stop AI action while the Linux environment runs in the background.</string>
+    <string name="perm_battery_title">Battery exemption</string>
+    <string name="perm_battery_why">Lets long agent builds and container processes keep running without the system killing them.</string>
+    <string name="perm_overlay_title">Floating preview</string>
+    <string name="perm_overlay_why">Optional. Enables the floating mini-preview of the sandboxed screen over other apps.</string>
+
+    <string name="status_granted">Granted</string>
+    <string name="status_required">Required</string>
+    <string name="status_optional">Optional</string>
+    <string name="status_denied">Denied — enable in system settings</string>
+
+    <string name="action_allow">Allow</string>
+    <string name="action_open_settings">Open settings</string>
+    <string name="action_check_again">Check again</string>
+
+    <string name="continue_button">Continue</string>
+    <string name="continue_missing">Missing: %1$s</string>
+
+    <string name="error_request_failed">Request failed: %1$s</string>
+
+    <string name="preflight_title">System pre-flight</string>
+    <string name="preflight_subtitle">Live facts from this device, re-read on every check.</string>
+    <string name="preflight_ready">Ready — required permissions granted</string>
+    <string name="preflight_missing">Missing: %1$s</string>
+    <string name="preflight_recheck">Run checks again</string>
+    <string name="preflight_checking">Checking…</string>
+    <string name="preflight_error">Check failed: %1$s</string>
+    <string name="preflight_restart_setup">Back to setup</string>
+    <string name="action_settings">Settings</string>
+</resources>

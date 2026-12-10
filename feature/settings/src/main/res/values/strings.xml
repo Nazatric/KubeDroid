@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_title">Settings</string>
+    <string name="settings_back">Back</string>
+
+    <string name="section_appearance">Appearance</string>
+    <string name="oled_title">Pure OLED black</string>
+    <string name="oled_desc">Keeps the canvas at true #000000 to save power on OLED panels.</string>
+    <string name="dynamic_color_title">Dynamic color</string>
+    <string name="dynamic_color_desc">Follow the wallpaper palette for surfaces and accents.</string>
+    <string name="dynamic_color_unavailable">Requires Android 12 or newer.</string>
+
+    <string name="section_about">About</string>
+    <string name="label_version">Version</string>
+    <string name="label_build">Build</string>
+    <string name="build_debug">debug</string>
+    <string name="build_release">release</string>
+    <string name="label_licenses">Open-source licenses</string>
+
+    <string name="licenses_title">Open-source licenses</string>
+    <string name="licenses_close">Close</string>
+    <string name="license_kubedroid">KubeDroid — Apache License 2.0</string>
+    <string name="license_jetbrains_mono">JetBrains Mono — SIL Open Font License 1.1 (JetBrains s.r.o.)</string>
+    <string name="license_roboto_flex">Roboto Flex — SIL Open Font License 1.1 (Google)</string>
+    <string name="license_lucide">Lucide Icons — ISC License (Lucide Contributors)</string>
+</resources>

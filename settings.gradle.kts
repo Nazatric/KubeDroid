@@ -1,0 +1,51 @@
+pluginManagement {
+    repositories {
+        gradlePluginPortal()
+        google()
+        mavenCentral()
+    }
+}
+
+plugins {
+    // Single source of truth for SDK levels across every module (AGP 9 settings plugin).
+    // Keep the version in sync with `agp` in gradle/libs.versions.toml.
+    id("com.android.settings") version "9.5.3"
+}
+
+android {
+    compileSdk {
+        // Compose 1.13 / material3 1.5.0 require compileSdk >= 37.1; 37.2 is the current platform.
+        version = release(37) { minorApiLevel = 2 }
+    }
+    minSdk {
+        version = release(26)
+    }
+    targetSdk {
+        version = release(37)
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = "KubeDroid"
+
+include(
+    ":app",
+    ":core:common",
+    ":core:design",
+    ":core:data",
+    ":core:sandbox",
+    ":core:agent-bridge",
+    ":core:mcp-server",
+    ":core:apk-sandbox",
+    ":feature:onboarding",
+    ":feature:settings",
+    ":feature:workspace",
+    ":feature:preview",
+)
