@@ -47,7 +47,7 @@ jobs:
           # Every tail line becomes an API-visible annotation (sandbox cannot
           # read raw Actions logs), plus the full tail in the step summary.
           echo "::error::fetch_native_libs.py failed — log tail follows"
-          tail -n 25 "$RUNNER_TEMP/fetch.log" | while IFS= read -r line; do
+          tail -n 40 "$RUNNER_TEMP/fetch.log" | while IFS= read -r line; do
             echo "::error::${line:0:300}"
           done || true
           {

@@ -84,13 +84,33 @@ def download(name: str) -> Path:
         print(f"  cache hit {name}")
         return dest
     print(f"  downloading {url}")
-    request = urllib.request.Request(url, headers={"User-Agent": "KubeDroid-fetch/0.1"})
-    with urllib.request.urlopen(request, timeout=120) as response, dest.open("wb") as out:
-        while True:
-            chunk = response.read(1 << 20)
-            if not chunk:
-                break
-            out.write(chunk)
+    try:
+        request = urllib.request.Request(url, headers={"User-Agent": "KubeDroid-fetch/0.1"})
+        with urllib.request.urlopen(request, timeout=120) as response, dest.open("wb") as out:
+            while True:
+                chunk = response.read(1 << 20)
+                if not chunk:
+                    break
+                out.write(chunk)
+    except Exception as urllib_error:  # noqa: BLE001 - converted to a clean line below
+        print(f"  urllib failed ({type(urllib_error).__name__}: {urllib_error}); trying curl")
+        dest.unlink(missing_ok=True)
+        result = subprocess.run(
+            [
+                "curl", "-fsSL", "--retry", "3", "--retry-delay", "2",
+                "-A", "KubeDroid-fetch/0.1",
+                "-o", str(dest), url,
+            ],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            dest.unlink(missing_ok=True)
+            raise SystemExit(
+                f"download failed for {name}: {url} "
+                f"(urllib: {type(urllib_error).__name__}: {urllib_error}; "
+                f"curl exit {result.returncode}: {result.stderr.strip()[:400]})"
+            )
     actual = sha256_file(dest)
     if actual != expected:
         dest.unlink(missing_ok=True)
@@ -268,4 +288,13 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except SystemExit:
+        raise
+    except Exception as exc:  # noqa: BLE001 - last line must name the failure
+        import traceback
+
+        traceback.print_exc()
+        print(f"FATAL: {type(exc).__name__}: {exc}", file=sys.stderr)
+        sys.exit(1)
