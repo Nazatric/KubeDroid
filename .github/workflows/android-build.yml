@@ -44,14 +44,16 @@ jobs:
           if python3 scripts/fetch_native_libs.py 2>&1 | tee "$RUNNER_TEMP/fetch.log"; then
             exit 0
           fi
-          echo "fetch_native_libs failed — surfacing diagnostics"
-          grep -E "MISMATCH|Error|error|Traceback|SystemExit|urlopen|no member|missing|unsafe" "$RUNNER_TEMP/fetch.log" | tail -n 20 | while IFS= read -r line; do
+          # Every tail line becomes an API-visible annotation (sandbox cannot
+          # read raw Actions logs), plus the full tail in the step summary.
+          echo "::error::fetch_native_libs.py failed — log tail follows"
+          tail -n 25 "$RUNNER_TEMP/fetch.log" | while IFS= read -r line; do
             echo "::error::${line:0:300}"
-          done
+          done || true
           {
             echo "### fetch_native_libs failure (tail)"
             echo '```'
-            tail -n 60 "$RUNNER_TEMP/fetch.log"
+            tail -n 80 "$RUNNER_TEMP/fetch.log"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit 1
