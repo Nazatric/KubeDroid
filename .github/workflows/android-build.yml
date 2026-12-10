@@ -43,16 +43,13 @@ jobs:
           rc=0
           python3 -u scripts/fetch_native_libs.py > "$RUNNER_TEMP/fetch.log" 2>&1 || rc=$?
           cat "$RUNNER_TEMP/fetch.log"
-          echo "python_exit=$rc" >> "$RUNNER_TEMP/fetch.log"
           if [ "$rc" -eq 0 ]; then
             exit 0
           fi
-          # One annotation carrying the whole (small) log — the sandbox reads
-          # annotations through the checks API, never raw Actions logs.
-          LOG_ONELINE=$(tr '\n' '~' < "$RUNNER_TEMP/fetch.log")
-          echo "::error::fetch_native_libs failed (python_exit=$rc): ${LOG_ONELINE: -2500}"
+          LOG_ONELINE=$(tail -c 2500 "$RUNNER_TEMP/fetch.log" | tr '\n' '~')
+          echo "::error::fetch_native_libs failed rc=$rc :: $LOG_ONELINE"
           {
-            echo "### fetch_native_libs failure (python_exit=$rc)"
+            echo "### fetch_native_libs failure rc=$rc"
             echo '```'
             cat "$RUNNER_TEMP/fetch.log"
             echo '```'
