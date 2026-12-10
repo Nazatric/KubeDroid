@@ -312,7 +312,17 @@ def find_in(root: Path, rel_suffix: str) -> Path:
         if p.is_file() and str(p.relative_to(root)).endswith(rel_suffix)
     )
     if not matches:
-        raise SystemExit(f"no member matching {rel_suffix!r} under {root}")
+        keyword = rel_suffix.split(".so")[0].split("/")[-1]
+        candidates = [
+            str(p.relative_to(root))
+            for p in sorted(root.rglob("*"))
+            if p.is_file() and keyword in str(p.relative_to(root))
+        ][:10]
+        raise SystemExit(
+            f"no member matching {rel_suffix!r} under {root}; "
+            f"candidates for {keyword!r}: {candidates}"
+        )
+    print(f"    {rel_suffix} <- {matches[0].relative_to(root)} ({matches[0].stat().st_size} B)")
     return matches[0]
 
 
