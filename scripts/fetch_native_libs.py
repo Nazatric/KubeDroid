@@ -11,10 +11,10 @@ Outputs (git-ignored, rebuilt on every CI run):
       libshroot_guest_*.so       <- bundle libexec/shroot helpers (spawned by CLI)
       libproot.so                <- Termux proot 5.1.107.105 bin/proot
       libproot_loader.so        <- Termux proot libexec/proot/loader
-      libbusybox.so              <- Termux busybox 1.38.0-1 bin/busybox
+      libbusybox.so              <- Ubuntu busybox-static 1.36.1 bin/busybox (static)
   app/src/main/assets/runtime/
-      libtalloc.so.2             <- Termux libtalloc 2.5.0 (dlopen'd by proot)
-      libandroid-shmem.so.0      <- Termux libandroid-shmem 0.7 (dlopen'd by proot)
+      libtalloc.so.2             <- Termux libtalloc 2.5.0 (DT_NEEDED of proot)
+      libandroid-shmem.so        <- Termux libandroid-shmem 0.7 (DT_NEEDED of proot)
 
 Every artifact is pinned by SHA-256 (release-asset digests / upstream package
 indexes) and re-verified after download; every staged executable is checked
@@ -71,10 +71,16 @@ PINS: dict[str, tuple[list[str], str]] = {
         termux_urls("pool/main/liba/libandroid-shmem/libandroid-shmem_0.7_aarch64.deb"),
         "0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6",
     ),
-    # jcz2020/opencode-termux scripts/termux-tools.lock pin.
-    "busybox_1.38.0-1_aarch64.deb": (
-        termux_urls("pool/main/b/busybox/busybox_1.38.0-1_aarch64.deb"),
-        "1bb7f1d4c00cadd0e1117b6dd7110311b8bf749ef00b486e96cfdc11c98f8fd9",
+    # Ubuntu busybox-static: a fully self-contained static aarch64 busybox.
+    # (Termux's busybox is a ~4 KB trampoline over libbusybox.so.1.38.0 and
+    # cannot work as a standalone libbusybox.so.) Package sha pinned from a
+    # live lock: yzddmr6/xiaomipad-6pro-mainline tools/fetch-busybox-arm64.sh.
+    "busybox-static_1.36.1-6ubuntu3.1_arm64.deb": (
+        [
+            "https://ports.ubuntu.com/pool/main/b/busybox/busybox-static_1.36.1-6ubuntu3.1_arm64.deb",
+            "https://archive.ubuntu.com/ubuntu/pool/main/b/busybox/busybox-static_1.36.1-6ubuntu3.1_arm64.deb",
+        ],
+        "d96535e0402c011e0ee43449799df2f4504d44b842e4f2b3a6cbc845508eaafc",
     ),
 }
 
@@ -334,7 +340,7 @@ def main() -> int:
     stage(find_in(proot_root, "bin/proot"), JNI_LIBS, "libproot.so", "proot")
     stage(find_in(proot_root, "libexec/proot/loader"), JNI_LIBS, "libproot_loader.so", "proot loader")
 
-    busybox_root = deb_extract(download("busybox_1.38.0-1_aarch64.deb"))
+    busybox_root = deb_extract(download("busybox-static_1.36.1-6ubuntu3.1_arm64.deb"))
     stage(find_in(busybox_root, "bin/busybox"), JNI_LIBS, "libbusybox.so", "busybox")
 
     # Support libraries are dlopen'd by proot from app-writable storage
@@ -345,8 +351,10 @@ def main() -> int:
     stage(talloc, ASSETS_RUNTIME, "libtalloc.so.2", "libtalloc")
 
     shmem_root = deb_extract(download("libandroid-shmem_0.7_aarch64.deb"))
-    shmem = find_in(shmem_root, "libandroid-shmem.so.0")
-    stage(shmem, ASSETS_RUNTIME, "libandroid-shmem.so.0", "libandroid-shmem")
+    # libandroid-shmem is linked without -soname, so proot's DT_NEEDED is the
+    # plain filename `libandroid-shmem.so` — stage it under exactly that name.
+    shmem = find_in(shmem_root, "libandroid-shmem.so")
+    stage(shmem, ASSETS_RUNTIME, "libandroid-shmem.so", "libandroid-shmem")
 
     staged = sorted(p.name for p in JNI_LIBS.glob("*.so"))
     assets = sorted(p.name for p in ASSETS_RUNTIME.glob("*"))
