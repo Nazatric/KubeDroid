@@ -4,10 +4,6 @@ plugins {
 
 android {
     namespace = "ai.kubedroid.core.sandbox"
-
-    defaultConfig {
-        minSdk = libs.versions.minSdk.get().toInt()
-    }
 }
 
 dependencies {
