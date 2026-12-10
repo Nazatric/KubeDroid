@@ -12,8 +12,8 @@ class ThemeTokensTest {
     fun oledCanvas_isTrueBlack() {
         assertEquals(Color(0xFF000000), KdOledBlack)
         assertEquals(Color.Black, KdOledBlack)
-        // Packed value: alpha in bits 24-31, sRGB color space id above — not the raw hex.
-        assertEquals(0x00000000FF000000UL, KdOledBlack.value)
+        // Packed value: Color(0xFF000000) is `argb.toULong() shl 32` (see androidx Color.kt).
+        assertEquals(0xFF00000000000000UL, KdOledBlack.value)
     }
 
     @Test
