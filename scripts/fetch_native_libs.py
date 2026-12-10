@@ -107,12 +107,16 @@ def assert_elf_aarch64(path: Path, label: str) -> None:
             f"{label}: {path.name} is not an ELF (first bytes: {header[:16].hex()})"
         )
     ei_class, ei_data = header[4], header[5]
-    if ei_data not in (1, 2):
+    # ELF spec: EI_DATA 1 = ELFDATA2LSB (little), 2 = ELFDATA2MSB (big).
+    if ei_data == 1:
+        endian = "<"
+    elif ei_data == 2:
+        endian = ">"
+    else:
         raise SystemExit(
             f"{label}: {path.name} invalid EI_DATA={ei_data} "
             f"(header[0:24]={header.hex()})"
         )
-    endian = "<" if ei_data == 2 else ">"  # 2 = little endian, 1 = big endian
     e_machine = struct.unpack(endian + "H", header[18:20])[0]
     if e_machine != EM_AARCH64:
         raise SystemExit(
