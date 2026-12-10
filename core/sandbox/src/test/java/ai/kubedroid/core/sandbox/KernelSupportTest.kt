@@ -10,7 +10,8 @@ class KernelSupportTest {
     @Test
     fun parse_handlesRealAndroidReleases() {
         assertEquals(KernelVersion(5, 15, 0), KernelVersion.parse("5.15.0"))
-        assertEquals(KernelVersion(5, 15, 1024), KernelVersion.parse("5.15.0-1024-gki"))
+        // "-1024-gki" is a build number, not the patch component.
+        assertEquals(KernelVersion(5, 15, 0), KernelVersion.parse("5.15.0-1024-gki"))
         assertEquals(KernelVersion(6, 8, 0), KernelVersion.parse("6.8.0-android15-1234567"))
         assertEquals(KernelVersion(4, 19, 191), KernelVersion.parse("4.19.191-perf-gki"))
         assertEquals(KernelVersion(5, 15, 0), KernelVersion.parse("5.15"))
