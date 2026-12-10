@@ -11,7 +11,9 @@ class ThemeTokensTest {
     @Test
     fun oledCanvas_isTrueBlack() {
         assertEquals(Color(0xFF000000), KdOledBlack)
-        assertEquals(0xFF000000UL, KdOledBlack.value)
+        assertEquals(Color.Black, KdOledBlack)
+        // Packed value: alpha in bits 24-31, sRGB color space id above — not the raw hex.
+        assertEquals(0x00000000FF000000UL, KdOledBlack.value)
     }
 
     @Test
