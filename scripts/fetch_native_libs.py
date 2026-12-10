@@ -100,15 +100,25 @@ def download(name: str) -> Path:
 
 
 def assert_elf_aarch64(path: Path, label: str) -> None:
-    header = path.read_bytes()[:20]
+    data = path.read_bytes()
+    header = data[:24]
     if len(header) < 20 or header[:4] != b"\x7fELF":
-        raise SystemExit(f"{label}: {path.name} is not an ELF file")
-    ei_data = header[5]  # 1 = big endian, 2 = little endian
-    endian = "<" if ei_data == 2 else ">"
+        raise SystemExit(
+            f"{label}: {path.name} is not an ELF (first bytes: {header[:16].hex()})"
+        )
+    ei_class, ei_data = header[4], header[5]
+    if ei_data not in (1, 2):
+        raise SystemExit(
+            f"{label}: {path.name} invalid EI_DATA={ei_data} "
+            f"(header[0:24]={header.hex()})"
+        )
+    endian = "<" if ei_data == 2 else ">"  # 2 = little endian, 1 = big endian
     e_machine = struct.unpack(endian + "H", header[18:20])[0]
     if e_machine != EM_AARCH64:
         raise SystemExit(
-            f"{label}: {path.name} is e_machine={e_machine}, expected EM_AARCH64 ({EM_AARCH64})"
+            f"{label}: {path.name} e_machine={e_machine} (0x{e_machine:x}) "
+            f"ei_class={ei_class} ei_data={ei_data} "
+            f"header[0:24]={header.hex()} expected EM_AARCH64 ({EM_AARCH64})"
         )
     print(f"  ELF aarch64 ok: {label} ({path.name}, {path.stat().st_size} B)")
 
