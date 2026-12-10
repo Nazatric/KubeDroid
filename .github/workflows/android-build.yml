@@ -40,20 +40,21 @@ jobs:
 
       - name: Fetch pinned ARM64 engine binaries (shroot, proot, busybox)
         run: |
-          set -o pipefail
-          if python3 scripts/fetch_native_libs.py 2>&1 | tee "$RUNNER_TEMP/fetch.log"; then
+          python3 -u scripts/fetch_native_libs.py > "$RUNNER_TEMP/fetch.log" 2>&1
+          rc=$?
+          cat "$RUNNER_TEMP/fetch.log"
+          echo "python_exit=$rc" >> "$RUNNER_TEMP/fetch.log"
+          if [ "$rc" -eq 0 ]; then
             exit 0
           fi
-          # Every tail line becomes an API-visible annotation (sandbox cannot
-          # read raw Actions logs), plus the full tail in the step summary.
-          echo "::error::fetch_native_libs.py failed — log tail follows"
-          tail -n 40 "$RUNNER_TEMP/fetch.log" | while IFS= read -r line; do
-            echo "::error::${line:0:300}"
-          done || true
+          # One annotation carrying the whole (small) log — the sandbox reads
+          # annotations through the checks API, never raw Actions logs.
+          LOG_ONELINE=$(tr '\n' '~' < "$RUNNER_TEMP/fetch.log")
+          echo "::error::fetch_native_libs failed (python_exit=$rc): ${LOG_ONELINE: -2500}"
           {
-            echo "### fetch_native_libs failure (tail)"
+            echo "### fetch_native_libs failure (python_exit=$rc)"
             echo '```'
-            tail -n 80 "$RUNNER_TEMP/fetch.log"
+            cat "$RUNNER_TEMP/fetch.log"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit 1
