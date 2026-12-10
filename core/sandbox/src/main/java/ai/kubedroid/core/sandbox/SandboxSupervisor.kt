@@ -48,7 +48,7 @@ class ContainerRunner(private val paths: SandboxPaths) {
                         "${command.joinToString(" ").take(200)}",
                 )
             }
-            ContainerResult(process.exitValue(), output.toString().trim())
+            ContainerResult(process.exitValue().toLong(), output.toString().trim())
         } finally {
             if (process.isAlive) process.destroyForcibly()
         }

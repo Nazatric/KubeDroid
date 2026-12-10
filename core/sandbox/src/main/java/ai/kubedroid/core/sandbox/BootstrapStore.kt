@@ -65,8 +65,8 @@ class BootstrapStore(private val context: Context) {
     suspend fun markCompleted(stage: BootstrapStage) = context.bootstrapDataStore.edit {
         val done = it[Keys.COMPLETED] ?: emptySet()
         it[Keys.COMPLETED] = done + stage.id
-        it[Keys.ERROR_STAGE] = null
-        it[Keys.ERROR_MESSAGE] = null
+        it.remove(Keys.ERROR_STAGE)
+        it.remove(Keys.ERROR_MESSAGE)
     }
 
     suspend fun recordEngine(engine: EngineChoice) = context.bootstrapDataStore.edit {
@@ -79,8 +79,8 @@ class BootstrapStore(private val context: Context) {
     }
 
     suspend fun clearError() = context.bootstrapDataStore.edit {
-        it[Keys.ERROR_STAGE] = null
-        it[Keys.ERROR_MESSAGE] = null
+        it.remove(Keys.ERROR_STAGE)
+        it.remove(Keys.ERROR_MESSAGE)
     }
 
     suspend fun setPaused(paused: Boolean) = context.bootstrapDataStore.edit {
