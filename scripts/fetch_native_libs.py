@@ -33,31 +33,45 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-TERMUX_BASE = "https://packages.termux.dev/apt/termux-main/"
+# packages.termux.dev prunes superseded pool versions (proot 5.1.107.104
+# already 404s there); the official mirrors keep the historical pool with
+# byte-identical files — the SHA-256 pin is the source of truth either way.
+TERMUX_MIRRORS = [
+    "https://packages.termux.dev/apt/termux-main",
+    "https://grimler.se/termux/termux-main",
+    "https://termux.librehat.com/apt/termux-main",
+]
 
-PINS: dict[str, tuple[str, str]] = {
+
+def termux_urls(pool_path: str) -> list[str]:
+    return [f"{base}/{pool_path}" for base in TERMUX_MIRRORS]
+
+
+PINS: dict[str, tuple[list[str], str]] = {
     # mekhontsev/shroot v1.2.0 release asset digest (GitHub API assets[].digest).
     "shroot-1.2.0-android-aarch64.tar.gz": (
-        "https://github.com/mekhontsev/shroot/releases/download/v1.2.0/"
-        "shroot-1.2.0-android-aarch64.tar.gz",
+        [
+            "https://github.com/mekhontsev/shroot/releases/download/v1.2.0/"
+            "shroot-1.2.0-android-aarch64.tar.gz",
+        ],
         "75678a85fe401648c1b496cd541c62354a3c1634a0f2b879c8370d97ba38c571",
     ),
     # xtekky/gpt4free assets/container/catalog.json pins (termux-main).
     "proot_5.1.107.104_aarch64.deb": (
-        TERMUX_BASE + "pool/main/p/proot/proot_5.1.107.104_aarch64.deb",
+        termux_urls("pool/main/p/proot/proot_5.1.107.104_aarch64.deb"),
         "deecd14c8f2e05f2235d9edddc211ba288033091e10dbc06c0619a5af6f064db",
     ),
     "libtalloc_2.5.0_aarch64.deb": (
-        TERMUX_BASE + "pool/main/libt/libtalloc/libtalloc_2.5.0_aarch64.deb",
+        termux_urls("pool/main/libt/libtalloc/libtalloc_2.5.0_aarch64.deb"),
         "556591f43bb773ad8777e1a29522640866a55f95dab71914418b94a8c58ad5a7",
     ),
     "libandroid-shmem_0.7_aarch64.deb": (
-        TERMUX_BASE + "pool/main/liba/libandroid-shmem/libandroid-shmem_0.7_aarch64.deb",
+        termux_urls("pool/main/liba/libandroid-shmem/libandroid-shmem_0.7_aarch64.deb"),
         "0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6",
     ),
     # jcz2020/opencode-termux scripts/termux-tools.lock pin.
     "busybox_1.38.0-1_aarch64.deb": (
-        TERMUX_BASE + "pool/main/b/busybox/busybox_1.38.0-1_aarch64.deb",
+        termux_urls("pool/main/b/busybox/busybox_1.38.0-1_aarch64.deb"),
         "1bb7f1d4c00cadd0e1117b6dd7110311b8bf749ef00b486e96cfdc11c98f8fd9",
     ),
 }
@@ -76,14 +90,8 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def download(name: str) -> Path:
-    url, expected = PINS[name]
-    CACHE.mkdir(parents=True, exist_ok=True)
-    dest = CACHE / name
-    if dest.exists() and sha256_file(dest) == expected:
-        print(f"  cache hit {name}")
-        return dest
-    print(f"  downloading {url}")
+def _fetch_one(url: str, dest: Path) -> str | None:
+    """Tries urllib then curl for one URL; returns an error string or None."""
     try:
         request = urllib.request.Request(url, headers={"User-Agent": "KubeDroid-fetch/0.1"})
         with urllib.request.urlopen(request, timeout=120) as response, dest.open("wb") as out:
@@ -92,7 +100,8 @@ def download(name: str) -> Path:
                 if not chunk:
                     break
                 out.write(chunk)
-    except Exception as urllib_error:  # noqa: BLE001 - converted to a clean line below
+        return None
+    except Exception as urllib_error:  # noqa: BLE001 - reported to the caller
         print(f"  urllib failed ({type(urllib_error).__name__}: {urllib_error}); trying curl")
         dest.unlink(missing_ok=True)
         result = subprocess.run(
@@ -104,13 +113,34 @@ def download(name: str) -> Path:
             capture_output=True,
             text=True,
         )
-        if result.returncode != 0:
-            dest.unlink(missing_ok=True)
-            raise SystemExit(
-                f"download failed for {name}: {url} "
-                f"(urllib: {type(urllib_error).__name__}: {urllib_error}; "
-                f"curl exit {result.returncode}: {result.stderr.strip()[:400]})"
-            )
+        if result.returncode == 0:
+            return None
+        dest.unlink(missing_ok=True)
+        return (
+            f"urllib {type(urllib_error).__name__}: {urllib_error}; "
+            f"curl exit {result.returncode}: {result.stderr.strip()[:300]}"
+        )
+
+
+def download(name: str) -> Path:
+    urls, expected = PINS[name]
+    CACHE.mkdir(parents=True, exist_ok=True)
+    dest = CACHE / name
+    if dest.exists() and sha256_file(dest) == expected:
+        print(f"  cache hit {name}")
+        return dest
+    errors: list[str] = []
+    for url in urls:
+        print(f"  downloading {url}")
+        error = _fetch_one(url, dest)
+        if error is None:
+            break
+        errors.append(f"{url} -> {error}")
+    else:
+        raise SystemExit(
+            f"download failed for {name}; tried {len(urls)} URL(s):\n  "
+            + "\n  ".join(errors)
+        )
     actual = sha256_file(dest)
     if actual != expected:
         dest.unlink(missing_ok=True)
