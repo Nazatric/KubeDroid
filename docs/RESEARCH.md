@@ -1,0 +1,236 @@
+# RESEARCH — Live Upstream Inspection (Phase 0)
+
+Date: 2026-12-10 · Branch: `arena/06f18990-kubedroid` · Researched against live GitHub/Maven/npm metadata, official docs, and installed CLI binaries. Every version below was verified **today**, not from memory.
+
+---
+
+## 1. `erkamyaman/unslop-anything` — v3.5.0 (skill + detector + CI gate)
+
+| Fact | Value |
+|---|---|
+| Latest release | `v3.5.0`, published 2026-12-06 (repo `main`, MIT, 3.5k stars) |
+| npm package | `unslop-anything@3.5.0` (`bin: unslop-anything → cli/install.js`, `files: [skills, cli]`, Node >= 18, zero runtime deps) |
+| Skill layout | `skills/unslop-anything/` = `SKILL.md` + `reference/` (android.md, chart.md, report.md, styles/*, tells.md, treatment.md, …) + `scripts/` (`detect.js`, `record.js`, `hook.js`, `dom-probe.js`) + `agents/openai.yaml` |
+| SKILL.md frontmatter | `name`, `description`, `argument-hint` — commands: `review`, `treat`, `style <name>`, `scan`, `chart`, `follow-up` |
+
+**Detector CLI (verified against README + `docs/detector.md`):**
+
+```bash
+npx unslop-anything detect <paths...>            # human report
+npx unslop-anything detect --json <paths>        # machine output
+npx unslop-anything detect --sarif out.sarif <paths>
+npx unslop-anything detect --list-rules          # all 45 rules + fixes
+npx unslop-anything detect --fail-on critical|noticeable|minor   # default: minor
+npx unslop-anything detect --platform mobile|web|universal       # else inferred from nearest package.json
+```
+
+- Exit codes: `2` = findings at/above `--fail-on`, `1` = error/no scannable files, `0` = clean. **No rule is currently rated `critical`** — gate CI at `--fail-on noticeable` so minor findings report without failing the job (per upstream docs' own CI advice).
+- Silence: `// unslop-anything-ignore <rule-id>` (XML/CSS/JSX variants exist) or `.unslop-anything/config.json` → `{ "ignoreRules": [...], "ignorePaths": [...] }` (`*`, `?`, `**` globs allowed).
+- Auto-skipped: dependency/build folders (`node_modules`, `build`, `dist`, `generated`, any dot-folder…), test folders/files (`*Test.kt`, `androidTest`, …), files > 1,000,000 chars.
+- Compose/Android XML rules are read directly (no model, no network).
+
+**GitHub Action:** `erkamyaman/unslop-anything@v3.5.0` (composite). Inputs: `path` (space-separated, default `.`), `fail-on` (default `minor`), `platform`, `sarif`. Writes the report to `$GITHUB_STEP_SUMMARY`, outputs `exit-code`, fails the job with the detector's own exit code. Pinned tag ⇒ rules only change when we move the pin.
+
+**Agent install targets (needed for in-sandbox agents):**
+
+| Agent | Path |
+|---|---|
+| Claude Code | `~/.claude/skills/unslop-anything` |
+| OpenCode / Codex / Cursor | `~/.agents/skills/unslop-anything` |
+| Per-project | `npx unslop-anything --project` (commits `.unslop-anything/`) |
+| Any SKILL.md reader | `npx unslop-anything --dir <skills-dir>` |
+
+→ In-sandbox plan: extract the npm tarball (registry.npmjs.org) into `/root/.sandbox-shared/skills/unslop-anything`, then symlink `~/.agents/skills/unslop-anything` and `~/.claude/skills/unslop-anything` → shared. Node 18+ required inside rootfs (already in toolset).
+
+**`.unslop-anything/chart.md` format** (from `reference/chart.md` — verbatim structure):
+
+```markdown
+# Chart
+Stack: <framework and version>
+Platforms: <...>
+Visits: on/off
+
+## Top tasks
+1. <task, and the screen it starts on>
+
+## Users and context
+<one or two lines>
+
+## Brand
+- Color: <hex and where it comes from>
+- Type: <faces and where they are used>
+- Keep: <brand decisions that win over a tell>
+- Style: <style name per platform and the date, or none>
+
+## Accepted
+- <tell or rule id>: <why it stays, who decided, date>
+
+## Off limits
+- <screen or control>: <why>
+```
+
+---
+
+## 2. Linux container engines
+
+### 2a. `mekhontsev/shroot` — **v1.2.0** (primary engine)
+
+| Fact | Value |
+|---|---|
+| License | **GPL-3.0** (repo) — see compliance note below |
+| Latest release | `v1.2.0` 2026-12-09; assets: `shroot-1.2.0-android-aarch64.tar.gz` (+ `.sha256`), `shroot-1.2.0-linux-aarch64.tar.gz`, `shroot-termux-aarch64.deb` |
+| Kernel floor | **Linux 5.15** minimum — design support floor, *no post-5.15 kernel interface is required* (`kernel-compatibility.md`) |
+| On Android | Runs under the **app's own UID** (incl. Termux) or Android shell; guest root `0:0` is emulated inside the VFS, host UID/SELinux/app-sandbox protections still apply |
+| Probe | `shroot --probe` = "checks runtime capabilities under the current host identity, without installing an environment"; `shroot --version` identifies the binary (`library.md`) |
+| Build | CMake + Ninja; Android cross-build: NDK CMake toolchain with `ANDROID_ABI=arm64-v8a`, `ANDROID_PLATFORM=android-34`; `SHROOT_BUILD_RUNTIME=OFF` = client library + CLI only; `SHROOT_STATIC_RUNTIME=ON` = self-contained executable bundle; `SHROOT_SQLITE=bundled|system` (bundled is pinned + hash-verified) |
+| Bundle audit | Release bundles are audited by `tests/audit_bundle.py artifacts/shroot-$version-android-aarch64.tar.gz` |
+
+**CLI contract (verified `README.md` + `library.md`):**
+
+```sh
+shroot --probe
+shroot install debian:stable --name debian            # OCI image
+shroot install alpine-rootfs.tar.gz --rootfs --name alpine
+shroot install "$url" --rootfs --sha256 "$sha256" --name x
+shroot exec <name> -- /bin/sh -c 'id; uname -a'
+shroot login <name>
+shroot backup <name> out.tar.zst && shroot restore out.tar.zst --name restored
+shroot list | resolve NAME | path NAME   # JSON output for scripting
+shroot remove <name> && shroot prune
+```
+
+`libshroot` C API (embedding.md): install/import/launch/cancel/backup/cleanup; guest execution runs **out of process** (library installs no signal handlers in the host); client-only builds need a compatible runtime bundle.
+
+**License constraint (actionable):** GPL-3.0 binary inside an Apache-2.0 APK = distribution of a combined work → we must provide Corresponding Source for shroot (pointer + offer in `README`/`NOTICE`, source tag pinned to the shipped version) and keep it as a **separate process** (aggregate, no linking into our code). `libshroot.so` is only ever `dlopen`/`exec`'d as an opaque tool, never linked. Alternative for later milestones: fetch+verify the bundle at first boot instead of shipping it (the bootstrapper already does SHA-256 downloads) — decided in `docs/ARCHITECTURE.md`.
+
+### 2b. `termux/proot` — fallback for kernels < 5.15
+
+| Fact | Value |
+|---|---|
+| License | GPL-2.0 (Termux packaging) — same separate-process rule as above |
+| Termux package version | `5.1.107.105` (`termux-packages/packages/proot/build.sh`), depends `libandroid-shmem`, `libtalloc`, `PROOT_UNBUNDLE_LOADER=$PREFIX/libexec/proot` |
+| Build | `make -C src PROOT_WITH_LIBANDROID_SHMEM=true` + `-DARG_MAX=131072` |
+
+**Android 10+ W^X packaging (verified against `xtekky/gpt4free` `projects/android/prepare_proot.py` + `docs/android-container.md`, which ships this exact pattern):**
+
+> "Android blocks `execve()` of binaries in app-writable storage. PRoot and its static ELF loader therefore have to live in the APK's native library directory, which is installed read-only."
+
+- Ship `bin/proot` → `jniLibs/<abi>/libproot.so`, `libexec/proot/loader` → `jniLibs/<abi>/libproot_loader.so`.
+- `android { packaging { jniLibs { useLegacyPackaging = true } } }` forces install-time extraction into read-only `nativeLibraryDir`.
+- `PROOT_LOADER` + `PROOT_TMP_DIR` env vars point proot at that loader and a writable scratch dir; support libs (`libtalloc.so.2`, `libandroid-shmem.so`) stay in app-writable storage — **dlopen-class loading of writable files is allowed; they are data, not executed entry points**.
+- Fallback decision: `shroot --probe` exit status selects Shroot (kernel ≥ 5.15); otherwise PRoot.
+
+---
+
+## 3. `ALEX5402/NewBlackbox` — `Bcore` APK virtualization (Apache-2.0)
+
+| Fact | Value |
+|---|---|
+| License | Apache-2.0 (repo + LICENSE) |
+| Module | `Bcore/` (own `build.gradle`, `consumer-rules.pro`, AOSP-style AIDL: `IActivityManager`, `IPackageInstaller`, …) — included as a Gradle module, **not** an AAR fileTree (README's AAR snippet is for binary integration) |
+| Build prereqs (README) | JDK 17, Android SDK 34+, **NDK 29.0.13846066**, Android Studio Arctic Fork+ |
+| Compat | Android 5.0 (API 21) – 16+; ARM64/ARMv7/x86; "No Root Required — runs entirely in userspace" |
+| Worker processes | `Bcore` manifest declares `android:process=":p0"` … `":p8"`+ for virtual app containers and `android:process="@string/black_box_service_name"` for core services (verified in `Bcore/src/main/AndroidManifest.xml`) — **the in-process ViewTree agent hooks `ActivityLifecycleCallbacks` inside these `:pN` child processes, not the host UI process** |
+| Core API (`Docs.md`) | `BlackBoxCore.get().installPackageAsUser(File\|String\|Uri, userId) → InstallResult`, `uninstallPackage(pkg, userId[, keepData])`, `clearAppData(pkg, userId[, "cache"\|"data"])`, `getInstalledApps(userId) → List<AppInfo>`, `getAppInfo`, `isAppInstalled`, `setAppEnabled/…Permission/…Setting`, `startVirtualProcess/stopVirtualProcess(pkg, userId)`, `getProcessInfo`, `BlackBoxCore.getPackageManager()` |
+| Credits | Derived from VirtualApp/VirtualAPK; native hooks Dobby/xDL; reflection BlackReflection/FreeReflection |
+
+**Integration constraints:** (a) manifest merge — Bcore's large `<uses-permission>` set must be filtered (manifest-merger `tools:node`/remove) because our zero-privilege contract forbids storage/SMS/GMS-style permissions the virtual engine requests for *guest* apps; (b) `debuggable`/`extractNativeLibs` interplay; (c) child `:pN` processes must be excluded from our Foreground-Service kill path.
+
+---
+
+## 4. `hridaya423/phonedriver` — **AGPL-3.0 → clean-room only** (protocol study)
+
+Facts worth encoding (from README + docs links; **no code may be copied**):
+
+- **Snapshot format:** compact numbered tree — `@e1 button "Search Settings"`, indented children, type + visible text + state on one line (`@e24 switch "Dark theme" off`). ~2.7x fewer tokens than mobile-mcp (their measurement, 2026-12-05).
+- **Diff protocol:** after an action the reply contains only `+ <line>` (appeared), `- <line>` (left), `~ <old> → <new>` (changed).
+- **Frame quiescence:** "phonedriver waits until the screen stops changing before it replies" — settle before responding; no polling by the model; screenshot only when pixels are needed.
+- **Stable refs:** a daemon remembers which `@e` number is which element, so a tap still lands after a list scrolls.
+- **Android implementation (theirs, ADB-based):** small Java helper over adb, reads accessibility tree via `UiAutomation`, streams screen H.264 for settle detection.
+- **Approval guard:** destructive actions (pay, install) ask first; secrets never typed as plain text.
+- **Our clean-room version (required by spec):** walk the sandboxed `Activity.window.decorView` hierarchy **in-RAM inside the `Bcore :pN` process**, assign `@e` ids, inject `MotionEvent`/`EditText` input directly on the UI thread, capture frames via `PixelCopy`/offscreen `VirtualDisplay`, compute `+/-/~` diffs, auto-settle on `Choreographer` frame idleness. Zero ADB, zero Shizuku, zero AccessibilityService, zero phonedriver code.
+
+---
+
+## 5. AI agent backends
+
+### 5a. `anomalyco/opencode` — **v2.5.1** (MIT)
+
+| Fact | Value |
+|---|---|
+| Latest release | `v2.5.1` (2026-12-09); npm `@opencode/cli@2.5.1` (dist-tags: `latest` 2.5.1) |
+| Repo layout note | CLI is now dual implementation (Rust `packages/cli-rs` delegates `serve` to the TypeScript binary) — npm package is the supported distribution for Android rootfs |
+| Built-in agents | `build` (default, full access), `plan` (read-only, denies edits, asks before bash), `general` subagent (`@general`) |
+
+**`opencode serve` (docs `server.mdx`, current):**
+
+```bash
+opencode serve [--port <n=4096>] [--hostname <127.0.0.1>] [--cors <origin>]... [--mdns] [--mdns-domain]
+```
+
+- **Auth:** `OPENCODE_SERVER_PASSWORD` enables HTTP Basic auth; username defaults `opencode`, override with `OPENCODE_SERVER_USERNAME`. Source `packages/cli/src/env.ts` still reads legacy `OPENCODE_PASSWORD` first, then falls back to `OPENCODE_SERVER_PASSWORD` — set **both** in the sandbox env to be safe.
+- **Streaming:** `GET /event` = SSE bus (first event `server.connected`); `GET /global/event` global SSE. Fallback: `opencode run --format json` (raw JSON events) — flag verified in `cli.mdx` (`--format default|json`).
+- **Key endpoints** (server.mdx): `GET /global/health` → `{healthy,version}` · `GET /provider` → `{all,default,connected}` · `GET /config/providers` → `{providers,default}` · `POST /session` → create · `POST /session/:id/message` (sync wait) · `POST /session/:id/prompt_async` (204, stream via SSE) · `POST /session/:id/abort` · `POST /session/:id/agent` · `POST /session/:id/model` · `POST /session/:id/compact` · `GET /session/:id/message` · `GET /command` · `GET /agent` · `GET /mcp`, `POST /mcp` · `PUT /auth/:id` · `GET /doc` = OpenAPI 3.1.
+- **⚠ Discrepancy to resolve at runtime:** repo's `packages/protocol/openapi.json` (171 paths) lists everything under **`/api/...`** (e.g. `POST /api/session/{sessionID}/prompt_async`, `GET /api/provider`), while `server.mdx` documents unprefixed paths. The adapter's handshake **probes `GET /global/health` and `GET /api/global/health` once per boot and caches the working prefix** (documented in ARCHITECTURE §AgentEngine).
+- **Free / no-login models (verified source):** TUI `DialogFreeModels` = "Model picker for users without a connected provider"; predicate `isFreeModel(m) = m.cost.length > 0 && m.cost.every(c => c.input === 0)` (`packages/tui/src/component/model-options.tsx`). → Our Model sheet marks a model `FREE` with the identical rule against `GET /model`/`GET /config/providers` payloads; no login required for those.
+- **Config:** `~/.config/opencode/opencode.json` (XDG), auth store `~/.local/share/opencode/auth.json`. Env: `OPENCODE_CONFIG`, `OPENCODE_CONFIG_CONTENT`, `OPENCODE_PERMISSION`.
+- **MCP:** `GET /mcp` returns `{[name]: MCPStatus}`; config file `~/.config/opencode/opencode.json` `mcp` block.
+
+### 5b. Claude Code headless — **v2.1.341** (verified by installing from npm and running `claude --help`)
+
+All required flags exist in the current release:
+
+```text
+-p, --print
+--input-format text|stream-json            (only with --print)
+--output-format text|json|stream-json      (only with --print)
+--verbose                                  ("Override the verbose setting")
+--include-partial-messages                 (only --print + stream-json out)
+--replay-user-messages                     (only stream-json in + stream-json out)
+-r, --resume [value]                       (session id or name, or picker)
+--session-id <uuid>
+--mcp-config <json-file-or-string>         (+ --strict-mcp-config)
+--settings <file-or-json>                  (+ --setting-sources user,project,local)
+--permission-mode acceptEdits|auto|bypassPermissions|manual|dontAsk|plan
+--dangerously-skip-permissions / --allow-dangerously-skip-permissions
+--model <alias|full-name>   --effort low|medium|high|xhigh|max   --fallback-model ...
+--add-dir <dirs>  --system-prompt / --append-system-prompt  --no-session-persistence
+```
+
+- Session files under `~/.claude/`; MCP config `~/.claude/.mcp.json`; skills `~/.claude/skills/` (matches unslop-anything install table).
+- Event stream = NDJSON on stdout: `assistant`/`user`/`result` messages with `content_block_delta` partials when `--include-partial-messages`; tool_use / tool_result / thinking blocks parse per `stream-json` schema. `--replay-user-messages` acks stdin writes (flow control).
+- Auth: `ANTHROPIC_API_KEY` env or `~/.claude` OAuth keychain — our Keystore vault writes the key to env at spawn.
+
+---
+
+## 6. Embedded MCP server + Compose stack
+
+| Artifact | Verified version / API |
+|---|---|
+| MCP Kotlin SDK | **`io.modelcontextprotocol:kotlin-sdk-server:0.16.0`** (latest release 2026-10-27; tags `0.16.0`…`v0.7.0`) |
+| SDK server API | `Application.mcp { }` **exists** (`KtorServer.kt:184`) alongside `Application.mcpStreamableHttp { }` (`:289`); old SSE route is `@Deprecated("Use mcpStreamableHttp instead")`. README quick-start: `embeddedServer(CIO, host="127.0.0.1", port) { mcpStreamableHttp { mcpServer } }`, tool registration `mcpServer.addTool(name, description, ToolSchema(properties=…)) { req -> CallToolResult(listOf(TextContent(…))) }`. Endpoint path `/mcp` (MCP Inspector default). |
+| Ktor | **Not transitive** — must add engine explicitly; we use `io.ktor:ktor-server-cio` (Netty is not Android-safe). |
+| Material 3 | **`androidx.compose.material3:material3:1.5.0` STABLE** (2026-11-18). Requires **Compose BOM 2026.11.01 / Compose 1.13, Kotlin ≥ 2.2, compileSdk 37.1**. Latest alpha `1.6.0-alpha02` (2026-12-02). |
+| M3 Expressive status | **Stable in 1.5.0:** ButtonGroup, ToggleButton (`TonalToggleButton`→`FilledTonalToggleButton`), SplitButton (`SplitButtonLayout` **deprecated**), FloatingToolbar, FAB menu, wavy progress indicators, shape-morphing, `MotionScheme`, state-based `TextFieldState` fields (value-based overloads deprecated). **Still experimental:** `LoadingIndicator` (shape-morphing), material shapes, carousel parallax. Breaking 1.4→1.5: Slider/RangeSlider stateful (`onValueChange` required), `rememberBottomSheetState` replaces `rememberModalBottomSheetState`, `isAtTop`→`isAtStart`, `SecureTextField` default obfuscation `TextObfuscationMode.System`. |
+| Markdown | **`com.mikepenz:multiplatform-markdown-renderer-m3:0.46.0`** stable (2026-10-13); `0.47.0-rc01` exists (2026-12-05) — pin stable. Zero-WebView rendering. |
+| Icons | Material Symbols Rounded as VectorDrawables (androidx `material-icons` subset is insufficient → ship generated VDs). JetBrains Mono TTFs from `github.com/JetBrains/JetBrainsMono`. |
+
+---
+
+## 7. Environment constraints of this build sandbox (drives CI strategy)
+
+- Local sandbox: **no JDK, no Gradle, no Android SDK**; outbound network restricted to github.com / api.github.com / codeload / registry.npmjs.org / pypi.org.
+- Therefore: **all Gradle/Android builds + APK signing run in GitHub Actions**; local verification = `npx unslop-anything detect …` (works — npm) + JSON/Kotlin lint review. GitHub secrets already configured: `ANDROID_KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` (= `release`), `KEY_PASSWORD`.
+- Release-asset downloads (shroot tarball) work in CI (full network) but **not** from this sandbox (redirect to `release-assets.githubusercontent.com` blocked) → native-binary fetching is a scripted, SHA-256-pinned CI step, never a manual paste.
+
+---
+
+## 8. Decisions recorded from this research
+
+1. Gate CI with `erkamyaman/unslop-anything@v3.5.0`, `fail-on: noticeable` (upstream-recommended; `critical` currently never fails).
+2. Shroot 1.2.0 primary (≥ 5.15), termux-proot 5.1.107.105 W^X fallback; both as opaque out-of-process tools with pinned SHA-256.
+3. OpenCode adapter speaks REST+SSE with runtime `/api` prefix probe; free-model badge = `cost.input == 0` rule.
+4. Claude Code adapter uses verified headless flags on 2.1.341, NDJSON parsing, `--resume` across engine switches.
+5. MCP server = kotlin-sdk-server 0.16.0 + Ktor CIO, `mcpStreamableHttp` (not deprecated SSE), Bearer token per boot.
+6. UI stack = material3 1.5.0 + BOM 2026.11.01 + Kotlin 2.2 + compileSdk 37.1 + markdown-renderer-m3 0.46.0.
+7. phonedriver protocol adopted **clean-room** (format/settle/diff semantics only); AGPL code never vendored.
