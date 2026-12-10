@@ -56,10 +56,12 @@ PINS: dict[str, tuple[list[str], str]] = {
         ],
         "75678a85fe401648c1b496cd541c62354a3c1634a0f2b879c8370d97ba38c571",
     ),
-    # xtekky/gpt4free assets/container/catalog.json pins (termux-main).
-    "proot_5.1.107.104_aarch64.deb": (
-        termux_urls("pool/main/p/proot/proot_5.1.107.104_aarch64.deb"),
-        "deecd14c8f2e05f2235d9edddc211ba288033091e10dbc06c0619a5af6f064db",
+    # Termux currently serves 5.1.107.101 (104 was pulled from the pool);
+    # sha cross-checked in two independent locks: JunWan666/astrbot-for-android
+    # sources.lock.json and taixu-lab/taixu tools/prepare-proot-runtime.ps1.
+    "proot_5.1.107.101_aarch64.deb": (
+        termux_urls("pool/main/p/proot/proot_5.1.107.101_aarch64.deb"),
+        "a28355e9be257e1f87f4e9294b3118470d4fd7a5442fed8b278f4443c83407d7",
     ),
     "libtalloc_2.5.0_aarch64.deb": (
         termux_urls("pool/main/libt/libtalloc/libtalloc_2.5.0_aarch64.deb"),
@@ -279,7 +281,7 @@ def main() -> int:
     print("fetch_native_libs: staging ARM64 engine binaries")
     extract_shroot(download("shroot-1.2.0-android-aarch64.tar.gz"))
 
-    proot_root = deb_extract(download("proot_5.1.107.104_aarch64.deb"))
+    proot_root = deb_extract(download("proot_5.1.107.101_aarch64.deb"))
     stage(find_in(proot_root, "bin/proot"), JNI_LIBS, "libproot.so", "proot")
     stage(find_in(proot_root, "libexec/proot/loader"), JNI_LIBS, "libproot_loader.so", "proot loader")
 
