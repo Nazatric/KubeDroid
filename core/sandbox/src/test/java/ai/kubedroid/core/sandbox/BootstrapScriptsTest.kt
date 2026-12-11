@@ -9,7 +9,7 @@ import org.junit.Test
 
 /**
  * M6 regression suite for the Agents/Skill/Self-test shell steps. The
- * device blocker (hardcoded `package/bin/*`) and the Skill stage's nested
+ * device blocker (hardcoded `package/bin` extraction) and the Skill stage's nested
  * npm layout are exactly the kind of path assumptions these tests pin
  * down — every archive layout the pinned assets have been observed with.
  */
