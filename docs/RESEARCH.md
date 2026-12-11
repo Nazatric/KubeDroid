@@ -210,7 +210,7 @@ All required flags exist in the current release:
 
 | Artifact | Verified version / API |
 |---|---|
-| MCP Kotlin SDK | **`io.modelcontextprotocol:kotlin-sdk-server:0.16.0`** (latest release 2026-10-27; tags `0.16.0`…`v0.7.0`) |
+| MCP Kotlin SDK | **`io.modelcontextprotocol:kotlin-sdk-server:0.14.0`** — pinned below latest 0.16.0: 0.15+/0.16 ship Kotlin 2.4 metadata that AGP 9.5.3's built-in Kotlin 2.2.10 cannot read (and KGP 2.4.x crashes on AGP 9.5's removed `BaseVariant` APIs); 0.14.0 (Kotlin 2.3.21) is the newest buildable release with the identical `mcpStreamableHttp`/`addTool` API under `io.modelcontextprotocol.kotlin.sdk.*` packages (0.16 renamed them) |
 | SDK server API | `Application.mcp { }` **exists** (`KtorServer.kt:184`) alongside `Application.mcpStreamableHttp { }` (`:289`); old SSE route is `@Deprecated("Use mcpStreamableHttp instead")`. README quick-start: `embeddedServer(CIO, host="127.0.0.1", port) { mcpStreamableHttp { mcpServer } }`, tool registration `mcpServer.addTool(name, description, ToolSchema(properties=…)) { req -> CallToolResult(listOf(TextContent(…))) }`. Endpoint path `/mcp` (MCP Inspector default). |
 | Ktor | **Not transitive** — must add engine explicitly; we use `io.ktor:ktor-server-cio` (Netty is not Android-safe). |
 | Material 3 | **`androidx.compose.material3:material3:1.5.0` STABLE** (2026-11-18). Requires **Compose BOM 2026.11.01 / Compose 1.13, Kotlin ≥ 2.2, compileSdk 37.1**. Latest alpha `1.6.0-alpha02` (2026-12-02). |
@@ -234,6 +234,6 @@ All required flags exist in the current release:
 2. Shroot 1.2.0 primary (≥ 5.15), termux-proot 5.1.107.105 W^X fallback; both as opaque out-of-process tools with pinned SHA-256.
 3. OpenCode adapter speaks REST+SSE with runtime `/api` prefix probe; free-model badge = `cost.input == 0` rule.
 4. Claude Code adapter uses verified headless flags on 2.1.341, NDJSON parsing, `--resume` across engine switches.
-5. MCP server = kotlin-sdk-server 0.16.0 + Ktor CIO, `mcpStreamableHttp` (not deprecated SSE), Bearer token per boot.
+5. MCP server = kotlin-sdk-server 0.14.0 (see §6 pin rationale) + Ktor CIO, `mcpStreamableHttp` (not deprecated SSE), Bearer token per boot.
 6. UI stack = material3 1.5.0 + BOM 2026.11.01 + Kotlin 2.2 + compileSdk 37.1 + markdown-renderer-m3 0.46.0.
 7. phonedriver protocol adopted **clean-room** (format/settle/diff semantics only); AGPL code never vendored.

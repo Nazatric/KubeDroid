@@ -10,7 +10,10 @@ datastore = "1.1.7"
 coroutines = "1.11.0"
 serialization = "1.9.0"
 markdownRenderer = "0.46.0"
-mcpKotlinSdk = "0.16.0"
+# 0.16.0+ is built with Kotlin 2.4 metadata that AGP 9.5.3's built-in Kotlin
+# 2.2.10 compiler cannot read (and KGP 2.4.x crashes on AGP 9.5's removed APIs);
+# 0.14.0 is the newest release on Kotlin 2.3 — same API surface, `.sdk.` packages.
+mcpKotlinSdk = "0.14.0"
 ktor = "3.5.2"
 junit = "4.13.2"
 
