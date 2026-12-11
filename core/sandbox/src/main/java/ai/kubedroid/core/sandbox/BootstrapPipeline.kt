@@ -450,7 +450,9 @@ class BootstrapPipeline(
     private suspend fun runAgents() {
         val engine = requireEngine()
         val spec =
-            "opencode@${SandboxAssets.OPENCODE_VERSION} " +
+            // npm `opencode` does not exist at this version — the CLI ships as
+            // @opencode/cli (bin: opencode), verified against the registry.
+            "@opencode/cli@${SandboxAssets.OPENCODE_VERSION} " +
             "@anthropic-ai/claude-code@${SandboxAssets.CLAUDE_CODE_VERSION}"
         setDetail("npm install -g $spec")
         val install = runner().sh(

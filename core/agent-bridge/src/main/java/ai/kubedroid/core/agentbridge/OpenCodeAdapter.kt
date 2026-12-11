@@ -346,9 +346,11 @@ class OpenCodeAdapter(
         requirePrefixOrNull() ?: return@withContext
         val headers = OpenCodeProtocol.authHeaders(password)
         runCatching {
-            val result = transport.post("$baseUrl/session/$sessionId/abort", headers, "{}")
+            // openapi.json@v2.5.1: POST /api/session/{sessionID}/interrupt
+            // ("Interrupt session execution") — there is no /abort route.
+            val result = transport.post("$baseUrl/session/$sessionId/interrupt", headers, "{}")
             if (result.status !in 200..299) {
-                error("abort HTTP ${result.status}: ${result.body.take(200)}")
+                error("interrupt HTTP ${result.status}: ${result.body.take(200)}")
             }
         }.onFailure {
             // Surface, never swallow: the caller's flow is being cancelled anyway,
