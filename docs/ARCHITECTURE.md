@@ -41,7 +41,7 @@ Rules:
 - Dependencies point **down only**: `feature-* → core-* → core-common`. `core-mcp-server` depends on `core-agent-bridge`, `core-sandbox`, `core-apk-sandbox` (it exposes their capabilities as tools). No `feature-*` → `feature-*`.
 - `:core:core-apk-sandbox` vendors `Bcore` as a **source module** (`includeBuild`/`project(":bcore")` with manifest trimming, §3.4).
 - Every module: `minSdk 26`, `targetSdk 35`, `compileSdk 37.1`, Kotlin 2.2.x, AGP 8.x, `jvmTarget 17`.
-- Versions (single source in `gradle/libs.versions.toml`): Compose BOM `2026.11.01`, `material3 1.5.0`, `markdown-renderer-m3 0.46.0`, `kotlinx-coroutines 1.10.x`, `kotlinx-serialization 1.9.x`, `ktor-server-cio 3.x`, `mcp-kotlin-sdk 0.16.0`, `androidx-activity-compose 1.11+`, `datastore 1.1.7`.
+- Versions (single source in `gradle/libs.versions.toml`): Compose BOM `2026.11.01`, `material3 1.5.0`, `markdown-renderer-m3 0.46.0`, `kotlinx-coroutines 1.10.x`, `kotlinx-serialization 1.9.x`, `ktor-server-cio 3.x`, `mcp-kotlin-sdk 0.14.0` (pinned — see RESEARCH §6: 0.16.0 needs Kotlin 2.4 metadata AGP 9.5.3 can't read), `androidx-activity-compose 1.11+`, `datastore 1.1.7`.
 
 ---
 
@@ -69,7 +69,7 @@ Bcore runs guest apps in child processes `:p0..:pN` (same UID). Our **ViewTree A
 ### 3.3 Host MCP server ↔ everything
 
 - `127.0.0.1:8787/mcp` (Streamable HTTP, `mcpStreamableHttp`), **HTTP Bearer** with a random per-boot token (32 bytes, `SecureRandom`), written into both agent configs (§5.3). The MCP server is the *only* component that talks to `:pN`, the container, and Xvfb — agents never get raw host access.
-- Auth failures return JSON-RPC error `-32001` with `invalid token`; the Health-Check probe in Settings uses the same token.
+- Auth gate: an `intercept(ApplicationCallPipeline.Call)` handler runs before the MCP routes; any request under `/mcp` without `Authorization: Bearer <token>` gets HTTP `401` and the call finishes — the MCP SDK never sees it. Host starts only while `SandboxService` is attached (`SandboxRuntime.serviceAttached`), stops on detach; token regenerated every boot.
 
 ### 3.4 Bcore manifest merge contract
 
@@ -89,7 +89,7 @@ Guest-facing permissions requested by Bcore for *guest* apps are re-requested at
 
 ## 4. Host MCP server — tool JSON schemas
 
-Server: `io.modelcontextprotocol:kotlin-sdk-server:0.16.0` + `io.ktor:ktor-server-cio`, route `mcpStreamableHttp`, path `/mcp`. Every tool validates input against the schema below before dispatch; violations → `CallToolResult(isError=true, "invalid arguments: <path>")`.
+Server: `io.modelcontextprotocol:kotlin-sdk-server:0.14.0` (identical `mcpStreamableHttp`/`addTool` API under `io.modelcontextprotocol.kotlin.sdk.*`; 0.16.0 is Kotlin-2.4-built and unbuildable on AGP 9.5.3) + `io.ktor:ktor-server-cio`, route `mcpStreamableHttp`, path `/mcp`, bound `127.0.0.1:8787`. Every tool validates input against the schema below before dispatch; violations → `CallToolResult(isError=true, "invalid arguments: <path>")`.
 
 ```jsonc
 // apk_install
@@ -273,9 +273,11 @@ STOPPED → STARTING(boot engine) → STREAMING(events) → IDLE(completed)
 ### 7.3 MCP server & tools
 
 ```
-STOPPED → STARTING(port bind) → UP(token) → DRAINING(shutdown) → STOPPED
-              └bind-fail─► ERROR(port used → next port in 8787..8799, surface diagnostic)
+STOPPED → STARTING(port bind 127.0.0.1:8787) → UP(token) → STOPPED (service detach / app stop)
+              └bind-fail─► ERROR (surfaces in KubeDroidApp log; retry on next service attach)
 ```
+
+Start/stop is idempotent; the app observes `SandboxRuntime.serviceAttached` and starts the host after the pipeline publishes `KUBEDROID_MCP_URL` + `KUBEDROID_MCP_TOKEN` (both also exported into every agent serve/claude spawn via `McpEndpoint.launchEnv()`). Tools registered through `ToolRegistry` of `McpToolSpec` — M5 appends `apk_*` specs without touching the host.
 
 Tool dispatch failures return `CallToolResult(isError=true, "<tool>: <cause>")` — the agent sees the failure and the chat UI renders it as a Tool Execution Card with Retry; nothing is dropped.
 

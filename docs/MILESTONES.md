@@ -58,10 +58,19 @@ One milestone at a time. **Exit criteria are identical for every milestone** unl
 
 ## M4 — Embedded host MCP server & Ecosystem Inspector
 
-- `core-mcp-server`: kotlin-sdk-server 0.16.0 + Ktor CIO, `127.0.0.1:8787/mcp`, Bearer token per boot, seeded into both agent configs.
+- `core-mcp-server`: kotlin-sdk-server 0.14.0 + Ktor CIO, `127.0.0.1:8787/mcp`, Bearer token per boot, seeded into both agent configs.
 - Linux `Xvfb` tools (`linux_gui_screenshot`, `linux_gui_input` via xdotool), `sandbox_status`.
 - Shared skills + MCP config sync (non-destructive deep-merge).
 - Settings → Live AI Ecosystem Inspector: real JSON-RPC `initialize`+`tools/list` probes (green `N tools` / red exact stderr, latency), expandable schemas, Re-Test/Edit/Delete; `SKILL.md` scanner + Markdown reader; package inventory (`apt-mark showmanual`, `npm -g`, `pip list`); sandbox storage breakdown; snapshot backup/reset.
+
+**Closed green** — first full build at run `48768104423` @ `fc01fe2`; Inspector UI closed at run `48776367294` @ `fff732a` (both jobs, unslop gate clean):
+
+- **Host MCP server** (`:core:mcp-server`): `KubedroidMcpHost` binds loopback `127.0.0.1:8787/mcp` (Ktor CIO + `mcpStreamableHttp`), per-boot `SecureRandom` Bearer token, `intercept(ApplicationCallPipeline.Call)` gate → HTTP 401 before the SDK; started/stopped from `KubeDroidApp` on `SandboxRuntime.serviceAttached`. `McpEndpoint` (in `:core:sandbox`) publishes `KUBEDROID_MCP_URL`/`KUBEDROID_MCP_TOKEN`, injected into both agent spawns.
+- **Real tools** (no stubs): `linux_gui_screenshot` (in-container ImageMagick `import`+`convert`, downscaled, Base64 image block, XVFB guard), `linux_gui_input` (`GuiInput` argv-only xdotool sequences — click/move/drag/type/key, `DISPLAY=:1`), `sandbox_status` (engine, uptime, disk, Xvfb, skills + MCP counts). Registry = `McpToolSpec` list; M5 appends `apk_*` without refactor.
+- **Shared Brain Sync** (`SharedBrainSync`): canonical `/root/.sandbox-shared/skills` + no-clobber merge + 3 symlinks; `brainScript` jq-slurps both configs, deep-merges the `kubedroid` entry (env `KUBE_MCP_OC/CL`), mirrors opposite-side servers (shape-converted, absent-keys-only), corrupt files left untouched with a marker. Wired into OpenCode/Claude boot + `health()`.
+- **Inspector** (`feature/settings/…/inspector`): MCP tab scans both configs (`McpConfigScan`) and probes each entry live — HTTP/SSE via in-container curl, stdio via in-container process (8 s budget), Working `N tools · X ms` / Broken exact error, expandable tool lists, Re-Test / View Config / Remove (`jq del()` + atomic rename). Skills tab parses `SKILL.md` frontmatter (`FrontMatterParser`, block scalars, malformed/broken-symlink flags) with a native `multiplatform-markdown-renderer-m3` viewer. Tools & Storage tab: live `apt-mark`/`npm -g`/`pip list` inventory, `filesDir/sandbox` size breakdown, `.tar.zst` snapshot (`tar --zstd` in-container) and Reset Sandbox (stop → wipe → `BootstrapStore.reset()` → re-hydrate → back to bootstrap) behind confirmations.
+- **Toolchain note**: kotlin-sdk-server pinned **0.14.0** — 0.15+/0.16.0 ship Kotlin 2.4 metadata that AGP 9.5.3's built-in Kotlin 2.2.10 cannot read (and KGP 2.4.x crashes on AGP 9.5's removed `BaseVariant` APIs); 0.14.0 is the newest buildable release with the identical API (`.sdk.` packages). npm bootstrap fixed to `@opencode/cli@2.5.1` (the `opencode` package doesn't exist); OpenCode abort route corrected to `POST /api/session/{id}/interrupt` per openapi.json@v2.5.1.
+- **Tests**: `SandboxToolsTest` (GuiInput argv, status parsing/render), `McpProbeTest` (rpc body, plain/SSE parse, fake-Exec HTTP, local fake stdio server, never-blocks deadline), `SharedBrainSyncTest` (script contracts + payloads), `FrontMatterTest` (9), `McpConfigScanTest` (6), `SkillsScanTest` (5) — all green with the pre-existing suites. R8 `-dontwarn java.lang.management.**` for ktor's debugger probe.
 
 ## M5 — Zero-root APK sandbox & read-only Live Spectator
 
