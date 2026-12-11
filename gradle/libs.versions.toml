@@ -37,9 +37,6 @@ ktor-server-cio = { module = "io.ktor:ktor-server-cio", version.ref = "ktor" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
-# The MCP Kotlin SDK ships Kotlin 2.4 metadata — compile this module with the
-# matching KGP (same mechanism the compose plugin uses), not AGP's built-in 2.2.0.
-kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 android-library = { id = "com.android.library", version.ref = "agp" }
 compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 # AGP 9 built-in Kotlin compiler is 2.2.0 (see the metadata-version errors when
