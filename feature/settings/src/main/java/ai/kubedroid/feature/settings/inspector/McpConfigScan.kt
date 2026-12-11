@@ -5,7 +5,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObjectOrNull
 
 /** Which agent config an entry lives in. */
 enum class McpSource { OPENCODE, CLAUDE }
@@ -66,7 +65,7 @@ object McpConfigScan {
                 }
             }
             val env = buildMap {
-                val e = obj["env"]?.jsonObjectOrNull ?: return@buildMap
+                val e = obj["env"] as? JsonObject ?: return@buildMap
                 e.forEach { (k, v) ->
                     (v as? JsonPrimitive)?.contentOrNull?.let { put(k, it) }
                 }
@@ -74,7 +73,7 @@ object McpConfigScan {
             return McpTransport.Stdio(command, args, env)
         }
         if (url != null) {
-            val headers = obj["headers"]?.jsonObjectOrNull
+            val headers = obj["headers"] as? JsonObject
             val auth = headers?.entries?.firstNotNullOfOrNull { (k, v) ->
                 if (k.equals("authorization", ignoreCase = true)) {
                     (v as? JsonPrimitive)?.contentOrNull?.let { value ->

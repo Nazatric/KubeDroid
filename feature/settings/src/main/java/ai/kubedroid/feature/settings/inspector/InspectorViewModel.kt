@@ -373,7 +373,7 @@ class InspectorViewModel(
         }
     }
 
-    /** Snapshot the live container root to `/root/kubedroid-snapshots/*.tar.zst`. */
+    /** Snapshot the live container root into the kubedroid-snapshots dir (zstd-compressed tar). */
     fun createSnapshot() {
         val engine = SandboxRuntime.state.value.engine ?: return
         _state.update { it.copy(actionBusy = true, actionError = null, actionMessage = null) }
