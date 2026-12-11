@@ -80,6 +80,10 @@ object SandboxRuntime {
 
     fun setBuildPack(enabled: Boolean) = requirePipeline().setBuildPack(enabled)
 
+    /** Host-side liveness of Xvfb + openbox (MCP `sandbox_status`). */
+    fun desktopAlive(): Boolean =
+        initialized && pipeline.supervisor.desktopAlive()
+
     fun setShellOpen(open: Boolean) = requirePipeline().setShellOpen(open)
 
     fun runShell(command: String) = requirePipeline().runShell(command)
@@ -103,8 +107,14 @@ object SandboxRuntime {
 
     // ----------------------------------------------------------- service bond
 
+    private val _serviceAttached = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+    /** True while [SandboxService] is alive — the MCP host follows this. */
+    val serviceAttached: StateFlow<Boolean> = _serviceAttached
+
     fun attachService(svc: SandboxService) {
         service = svc
+        _serviceAttached.value = true
         // The service may have been restarted by the system (START_STICKY):
         // Application.onCreate already hydrated checkpoints, so continue the
         // bootstrap if they say it was running.
@@ -112,7 +122,10 @@ object SandboxRuntime {
     }
 
     fun detachService(svc: SandboxService) {
-        if (service === svc) service = null
+        if (service === svc) {
+            service = null
+            _serviceAttached.value = false
+        }
     }
 
     /** Starts the FGS if it is not attached; safe from a foreground UI. */

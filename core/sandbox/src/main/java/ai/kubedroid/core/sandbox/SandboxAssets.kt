@@ -40,6 +40,8 @@ object SandboxAssets {
     val CORE_PACKAGES = listOf(
         "nodejs", "npm", "python3", "git", "ripgrep", "curl", "jq",
         "xvfb", "openbox", "xdotool", "scrot", "ca-certificates",
+        // M4: `convert` resizes MCP screenshots; `zstd` writes snapshots.
+        "imagemagick", "zstd",
     )
 
     const val BUILD_PACKAGES = "openjdk-17-jdk"

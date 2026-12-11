@@ -1,0 +1,331 @@
+package ai.kubedroid.core.mcpserver
+
+import ai.kubedroid.core.sandbox.ContainerCommand
+import ai.kubedroid.core.sandbox.ContainerRunner
+import ai.kubedroid.core.sandbox.EngineChoice
+import ai.kubedroid.core.sandbox.SandboxCommand
+import ai.kubedroid.core.sandbox.SandboxPaths
+import java.io.BufferedReader
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+/**
+ * Non-destructive live MCP probe for the Ecosystem Inspector: real
+ * JSON-RPC `initialize` + `tools/list` against both HTTP/SSE and stdio
+ * servers, 8s budget, exact error text preserved.
+ *
+ * HTTP probes run **inside the container** (`curl`) so `127.0.0.1` targets
+ * resolve against the container's loopback — which is the Android loopback
+ * too (neither engine creates a network namespace). Header/payload values
+ * travel as environment variables: config content never becomes shell code.
+ */
+object McpProbe {
+
+    const val DEFAULT_TIMEOUT_MS = 8_000L
+    const val PROTOCOL_VERSION = "2025-06-18"
+
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    data class ProbeResult(
+        val ok: Boolean,
+        val tools: List<String> = emptyList(),
+        val latencyMs: Long = 0,
+        val error: String? = null,
+        val serverInfo: String? = null,
+    )
+
+    /** Exec abstraction: run a container script with env, get stdout. */
+    fun interface Exec {
+        suspend fun sh(script: String, env: Map<String, String>): String
+    }
+
+    /** Container-backed exec for production callers. */
+    fun containerExec(paths: SandboxPaths, engine: EngineChoice): Exec {
+        val runner = ContainerRunner(paths)
+        return Exec { script, env ->
+            val result = runner.sh(engine, script, DEFAULT_TIMEOUT_MS, extraEnv = env)
+            if (!result.succeeded) {
+                throw IllegalStateException(
+                    "probe command failed (exit ${result.exitCode}): ${result.output.take(400)}",
+                )
+            }
+            result.output
+        }
+    }
+
+    /**
+     * POST `initialize` then `tools/list` at [url]. [authHeader] is the full
+     * `Authorization: …` header value (or null). Accepts both plain JSON
+     * and SSE (`data:`) responses.
+     */
+    suspend fun probeHttp(
+        exec: Exec,
+        url: String,
+        authHeader: String? = null,
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+    ): ProbeResult = withContext(Dispatchers.IO) {
+        val started = System.currentTimeMillis()
+        try {
+            val initBody = rpcBody(
+                id = 1,
+                method = "initialize",
+                params = JsonObject(
+                    mapOf(
+                        "protocolVersion" to json.parseToJsonElement("\"$PROTOCOL_VERSION\""),
+                        "capabilities" to JsonObject(emptyMap()),
+                        "clientInfo" to JsonObject(
+                            mapOf(
+                                "name" to json.parseToJsonElement("\"kubedroid-inspector\""),
+                                "version" to json.parseToJsonElement("\"1.0.0\""),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            val initOut = exec.sh(
+                curlScript(),
+                mapOf(
+                    "KUBE_PROBE_URL" to url,
+                    "KUBE_PROBE_AUTH" to (authHeader ?: ""),
+                    "KUBE_RPC_BODY" to initBody,
+                ) + timeoutEnv(timeoutMs),
+            )
+            val initResponse = parseHttpBody(initOut)
+                ?: return@withContext ProbeResult(
+                    ok = false,
+                    latencyMs = System.currentTimeMillis() - started,
+                    error = "initialize: no JSON in response: ${initOut.take(300)}",
+                )
+            val error = initResponse["error"]
+            if (error is JsonObject) {
+                return@withContext ProbeResult(
+                    ok = false,
+                    latencyMs = System.currentTimeMillis() - started,
+                    error = "initialize rejected: ${error.toString().take(400)}",
+                )
+            }
+            val serverInfo = initResponse["result"]?.jsonObjectOrNull
+                ?.get("serverInfo")?.jsonObjectOrNull
+                ?.let { info ->
+                    listOf("name", "version").mapNotNull { k ->
+                        (info[k] as? kotlinx.serialization.json.JsonPrimitive)?.content
+                    }.joinToString(" ")
+                }
+
+            val listOut = exec.sh(
+                curlScript(),
+                mapOf(
+                    "KUBE_PROBE_URL" to url,
+                    "KUBE_PROBE_AUTH" to (authHeader ?: ""),
+                    "KUBE_RPC_BODY" to rpcBody(id = 2, method = "tools/list"),
+                ) + timeoutEnv(timeoutMs),
+            )
+            val listResponse = parseHttpBody(listOut)
+                ?: return@withContext ProbeResult(
+                    ok = false,
+                    latencyMs = System.currentTimeMillis() - started,
+                    error = "tools/list: no JSON in response: ${listOut.take(300)}",
+                    serverInfo = serverInfo,
+                )
+            val listError = listResponse["error"]
+            if (listError is JsonObject) {
+                return@withContext ProbeResult(
+                    ok = false,
+                    latencyMs = System.currentTimeMillis() - started,
+                    error = "tools/list rejected: ${listError.toString().take(400)}",
+                    serverInfo = serverInfo,
+                )
+            }
+            val tools = listResponse["result"]?.jsonObjectOrNull
+                ?.get("tools")?.let { it as? kotlinx.serialization.json.JsonArray }
+                ?.mapNotNull { entry ->
+                    (entry as? JsonObject)?.get("name")
+                        ?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+                }
+                ?: emptyList()
+            ProbeResult(
+                ok = true,
+                tools = tools,
+                latencyMs = System.currentTimeMillis() - started,
+                serverInfo = serverInfo,
+            )
+        } catch (error: Exception) {
+            ProbeResult(
+                ok = false,
+                latencyMs = System.currentTimeMillis() - started,
+                error = error.message ?: error::class.java.simpleName,
+            )
+        }
+    }
+
+    /**
+     * Spawn the stdio MCP command inside the container, write initialize +
+     * tools/list to stdin, collect stdout for [timeoutMs], parse by id.
+     * [start] is injectable so unit tests can point at a local fake server.
+     */
+    suspend fun probeStdio(
+        start: (command: List<String>) -> Process,
+        command: String,
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+    ): ProbeResult = withContext(Dispatchers.IO) {
+        val started = System.currentTimeMillis()
+        var process: Process? = null
+        try {
+            val processStart = start(listOf("sh", "-c", command))
+            process = processStart
+            processStart.outputStream.buffered().use { stdin ->
+                stdin.write((rpcBody(1, "initialize") + "\n").toByteArray())
+                stdin.write((rpcBody(2, "tools/list") + "\n").toByteArray())
+                stdin.flush()
+            }
+            val lines = mutableListOf<String>()
+            val deadline = System.currentTimeMillis() + timeoutMs
+            BufferedReader(processStart.inputStream.bufferedReader()).use { reader ->
+                while (System.currentTimeMillis() < deadline) {
+                    if (!processStart.isAlive && !reader.ready()) break
+                    if (reader.ready()) {
+                        val line = reader.readLine() ?: break
+                        lines += line
+                        if (lines.size >= 2) break
+                    } else {
+                        Thread.sleep(20)
+                    }
+                }
+            }
+            val responses = lines.mapNotNull { line ->
+                runCatching { json.parseToJsonElement(line).jsonObject }.getOrNull()
+            }
+            val init = responses.firstOrNull { (it["id"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "1" }
+            if (init == null) {
+                return@withContext ProbeResult(
+                    ok = false,
+                    latencyMs = System.currentTimeMillis() - started,
+                    error = "no initialize response: ${lines.joinToString(" ").take(400)}" +
+                        stderrSuffix(processStart),
+                )
+            }
+            if (init["error"] is JsonObject) {
+                return@withContext ProbeResult(
+                    ok = false,
+                    latencyMs = System.currentTimeMillis() - started,
+                    error = "initialize rejected: ${init["error"].toString().take(400)}",
+                )
+            }
+            val list = responses.firstOrNull { (it["id"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "2" }
+            val tools = list?.get("result")?.jsonObjectOrNull
+                ?.get("tools")?.let { it as? kotlinx.serialization.json.JsonArray }
+                ?.mapNotNull { entry ->
+                    (entry as? JsonObject)?.get("name")
+                        ?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+                }
+                ?: emptyList()
+            if (list == null) {
+                return@withContext ProbeResult(
+                    ok = false,
+                    latencyMs = System.currentTimeMillis() - started,
+                    error = "no tools/list response${stderrSuffix(processStart)}",
+                )
+            }
+            ProbeResult(
+                ok = true,
+                tools = tools,
+                latencyMs = System.currentTimeMillis() - started,
+            )
+        } catch (error: Exception) {
+            ProbeResult(
+                ok = false,
+                latencyMs = System.currentTimeMillis() - started,
+                error = error.message ?: error::class.java.simpleName,
+            )
+        } finally {
+            process?.let { p ->
+                if (p.isAlive) {
+                    p.destroy()
+                    if (!p.waitFor(1, TimeUnit.SECONDS)) p.destroyForcibly()
+                }
+            }
+        }
+    }
+
+    /** Container command builder for stdio probes (production wiring). */
+    fun containerStart(paths: SandboxPaths, engine: EngineChoice): (List<String>) -> Process =
+        { command ->
+            SandboxCommand.inEngine(paths, engine, command).processBuilder.start()
+        }
+
+    // --------------------------------------------------------------- internals
+
+    internal fun rpcBody(id: Int, method: String, params: JsonObject? = null): String =
+        buildString {
+            append("{\"jsonrpc\":\"2.0\",\"id\":").append(id)
+            append(",\"method\":\"").append(method).append('"')
+            if (params != null) {
+                append(",\"params\":").append(params.toString())
+            }
+            append('}')
+        }
+
+    /** curl with fixed flags; auth/body/url only ever arrive via env. */
+    internal fun curlScript(): String = """
+        set -e
+        if [ -n "${'$'}KUBE_PROBE_AUTH" ]; then
+          curl -sS -m "${'$'}KUBE_CURL_TIMEOUT" -H 'Content-Type: application/json' \
+            -H 'Accept: application/json, text/event-stream' \
+            -H "${'$'}KUBE_PROBE_AUTH" \
+            -d "${'$'}KUBE_RPC_BODY" "${'$'}KUBE_PROBE_URL"
+        else
+          curl -sS -m "${'$'}KUBE_CURL_TIMEOUT" -H 'Content-Type: application/json' \
+            -H 'Accept: application/json, text/event-stream' \
+            -d "${'$'}KUBE_RPC_BODY" "${'$'}KUBE_PROBE_URL"
+        fi
+    """.trimIndent()
+
+    private fun timeoutEnv(timeoutMs: Long): Map<String, String> {
+        val seconds = (timeoutMs / 1000).coerceAtLeast(1).toString()
+        return mapOf("KUBE_CURL_TIMEOUT" to seconds)
+    }
+
+    /**
+     * Extract the JSON-RPC payload from a curl body: plain JSON, or the
+     * first `data:` line of an SSE stream. Trailing HTTP-code noise from
+     * `-w` is not used — status failures surface as curl errors instead.
+     */
+    internal fun parseHttpBody(raw: String): JsonObject? {
+        val text = raw.trim()
+        if (text.isEmpty()) return null
+        // SSE: concatenate data: lines per event; first parsable wins.
+        if (text.contains("data:")) {
+            for (line in text.lineSequence()) {
+                val payload = line.removePrefix("data:").trim()
+                if (payload.isEmpty() || payload == "[DONE]") continue
+                runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull()?.let {
+                    return it
+                }
+            }
+            return null
+        }
+        // Plain body: first balanced JSON object (curl may append a status line).
+        val start = text.indexOf('{')
+        if (start < 0) return null
+        return runCatching { json.parseToJsonElement(text.substring(start)).jsonObject }
+            .getOrNull()
+    }
+
+    private fun stderrSuffix(process: Process): String {
+        // Never block on a still-running process's stderr.
+        if (process.isAlive) return " (process still running at deadline)"
+        val err = runCatching {
+            process.errorStream.bufferedReader().use { it.readText() }.take(300)
+        }.getOrDefault("")
+        return if (err.isBlank()) "" else " stderr: $err"
+    }
+
+    private val kotlinx.serialization.json.JsonElement.jsonObjectOrNull: JsonObject?
+        get() = this as? JsonObject
+}

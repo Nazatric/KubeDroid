@@ -1,0 +1,175 @@
+package ai.kubedroid.core.agentbridge
+
+import ai.kubedroid.core.sandbox.ContainerRunner
+import ai.kubedroid.core.sandbox.EngineChoice
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/**
+ * Shared Brain Sync (M4): one canonical skills directory symlinked into
+ * every agent's home, plus a JSON-merge of our `kubedroid-host` MCP entry
+ * into both agent configs — with a **mirror** that copies any MCP server
+ * the user/AI adds in one config into the other (shape-converted, never
+ * overwriting an existing entry, never deleting anything).
+ *
+ * Every step is non-destructive: corrupt files are reported untouched,
+ * our subtree (`mcp.kubedroid` / `mcpServers.kubedroid`) is the only thing
+ * we own, and the AI keeps full freedom to edit, add or delete anything.
+ */
+object SharedBrainSync {
+
+    const val SHARED_SKILLS_DIR = "/root/.sandbox-shared/skills"
+    const val SKILLS_MARKER = "skills_sync=ok"
+    const val BRAIN_MARKER = "shared_brain=ok"
+    const val CORRUPT_OPENCODE = "shared_brain=corrupt_opencode"
+    const val CORRUPT_CLAUDE = "shared_brain=corrupt_claude"
+
+    data class Report(val skills: String, val brain: String) {
+        val ok: Boolean
+            get() = skills == SKILLS_MARKER && brain == BRAIN_MARKER
+    }
+
+    /**
+     * Canonical skills dir + symlinks from `~/.agents/skills`,
+     * `~/.config/opencode/skills`, `~/.claude/skills`. Pre-existing real
+     * directories are merged in (no-clobber) and then repointed.
+     */
+    fun skillsScript(): String = """
+        set -e
+        shared="${'$'}SHARED_SKILLS_DIR"
+        mkdir -p "${'$'}shared"
+        for d in /root/.agents/skills /root/.config/opencode/skills /root/.claude/skills; do
+          mkdir -p "${'$'}(dirname "${'$'}d")"
+          if [ -L "${'$'}d" ]; then
+            [ "${'$'}(readlink "${'$'}d")" = "${'$'}shared" ] || ln -sfn "${'$'}shared" "${'$'}d"
+          elif [ -d "${'$'}d" ]; then
+            if cp -an "${'$'}d/." "${'$'}shared/" 2>/dev/null; then
+              rm -rf "${'$'}d"
+              ln -s "${'$'}shared" "${'$'}d"
+            else
+              echo "skills_sync=merge_failed:${'$'}d"
+              exit 1
+            fi
+          else
+            ln -s "${'$'}shared" "${'$'}d"
+          fi
+        done
+        echo $SKILLS_MARKER
+    """.trimIndent()
+
+    /**
+     * One container run: merge our MCP entry into both configs and mirror
+     * every other server across, both directions, jq deep-merge semantics
+     * (only absent target keys are added; existing entries always win).
+     * `KUBE_MCP_OC` / `KUBE_MCP_CL` carry our entry subtrees as JSON.
+     */
+    fun brainScript(): String = """
+        set -e
+        oc="${'$'}HOME/.config/opencode/opencode.json"
+        cl="${'$'}HOME/.claude/.mcp.json"
+        mkdir -p "${'$'}(dirname "${'$'}oc")" "${'$'}(dirname "${'$'}cl")"
+        [ -s "${'$'}oc" ] || printf '{}' > "${'$'}oc"
+        [ -s "${'$'}cl" ] || printf '{}' > "${'$'}cl"
+        if ! jq -e . "${'$'}oc" >/dev/null 2>&1; then echo $CORRUPT_OPENCODE; exit 0; fi
+        if ! jq -e . "${'$'}cl" >/dev/null 2>&1; then echo $CORRUPT_CLAUDE; exit 0; fi
+        jq -s --argjson mine "${'$'}KUBE_MCP_OC" '
+          .[0] as ${'$'}oc | .[1] as ${'$'}cl |
+          (${'$'}cl.mcpServers // {}) as ${'$'}cm |
+          (${'$'}cm | to_entries
+            | map(select(${'$'}oc.mcp[.key] == null)
+            | {key: .key,
+               value: (if (.value.type == "http" and (.value.url // "") != "")
+                       then {type: "remote", url: .value.url}
+                         + (if .value.headers then {headers: .value.headers} else {} end)
+                       elif (.value.type == "stdio" and (.value.command // "") != "")
+                       then {type: "local", command: .value.command}
+                         + (if .value.args then {args: .value.args} else {} end)
+                         + (if .value.env then {env: .value.env} else {} end)
+                       else empty end)})
+            | from_entries) as ${'$'}mirrored |
+          ${'$'}oc | .mcp = ((.mcp // {}) + ${'$'}mine + ${'$'}mirrored)
+        ' "${'$'}oc" "${'$'}cl" > "${'$'}oc.tmp" && mv "${'$'}oc.tmp" "${'$'}oc"
+        jq -s --argjson mine "${'$'}KUBE_MCP_CL" '
+          .[0] as ${'$'}oc | .[1] as ${'$'}cl |
+          (${'$'}oc.mcp // {}) as ${'$'}om |
+          (${'$'}om | to_entries
+            | map(select(${'$'}cl.mcpServers[.key] == null)
+            | {key: .key,
+               value: (if (.value.type == "remote" and (.value.url // "") != "")
+                       then {type: "http", url: .value.url}
+                         + (if .value.headers then {headers: .value.headers} else {} end)
+                       elif (.value.type == "local" and (.value.command // "") != "")
+                       then {type: "stdio", command: .value.command}
+                         + (if .value.args then {args: .value.args} else {} end)
+                         + (if .value.env then {env: .value.env} else {} end)
+                       else empty end)})
+            | from_entries) as ${'$'}mirrored |
+          ${'$'}cl | .mcpServers = ((${'$'}cl.mcpServers // {}) + ${'$'}mine + ${'$'}mirrored)
+        ' "${'$'}oc" "${'$'}cl" > "${'$'}cl.tmp" && mv "${'$'}cl.tmp" "${'$'}cl"
+        echo $BRAIN_MARKER
+    """.trimIndent()
+
+    /** `{"kubedroid": <opencode entry>}` payload for `KUBE_MCP_OC`. */
+    fun opencodeMcpPayload(url: String?, token: String?): String {
+        val entry = if (url != null && token != null) {
+            ConfigMirror.opencodeMcpEntry(url, token)
+        } else {
+            JsonObject(emptyMap())
+        }
+        return buildJsonObject { put("kubedroid", entry) }.toString()
+    }
+
+    /** `{"kubedroid": <claude entry>}` payload for `KUBE_MCP_CL`. */
+    fun claudeMcpPayload(url: String?, token: String?): String {
+        val entry = if (url != null && token != null) {
+            ConfigMirror.claudeMcpEntry(url, token)
+        } else {
+            JsonObject(emptyMap())
+        }
+        return buildJsonObject { put("kubedroid", entry) }.toString()
+    }
+
+    /**
+     * Run both syncs. Failures are captured as marker text — the caller
+     * records them for `health()`; nothing throws.
+     */
+    suspend fun sync(
+        runner: ContainerRunner,
+        engine: EngineChoice,
+        mcpUrl: String?,
+        mcpToken: String?,
+    ): Report {
+        val skills = runCatching {
+            val result = runner.sh(engine, skillsScript(), 15_000)
+            when {
+                !result.succeeded -> "skills_sync=failed(exit ${'$'}{result.exitCode}): " +
+                    result.output.take(200)
+                SKILLS_MARKER in result.output -> SKILLS_MARKER
+                else -> "skills_sync=no_marker: ${'$'}{result.output.take(200)}"
+            }
+        }.getOrElse { "skills_sync=error: ${'$'}{it.message}" }
+
+        val brain = runCatching {
+            val result = runner.sh(
+                engine = engine,
+                script = brainScript(),
+                timeoutMs = 15_000,
+                extraEnv = mapOf(
+                    "KUBE_MCP_OC" to opencodeMcpPayload(mcpUrl, mcpToken),
+                    "KUBE_MCP_CL" to claudeMcpPayload(mcpUrl, mcpToken),
+                ),
+            )
+            when {
+                !result.succeeded -> "shared_brain=failed(exit ${'$'}{result.exitCode}): " +
+                    result.output.take(200)
+                CORRUPT_OPENCODE in result.output -> CORRUPT_OPENCODE
+                CORRUPT_CLAUDE in result.output -> CORRUPT_CLAUDE
+                BRAIN_MARKER in result.output -> BRAIN_MARKER
+                else -> "shared_brain=no_marker: ${'$'}{result.output.take(200)}"
+            }
+        }.getOrElse { "shared_brain=error: ${'$'}{it.message}" }
+
+        return Report(skills = skills, brain = brain)
+    }
+}

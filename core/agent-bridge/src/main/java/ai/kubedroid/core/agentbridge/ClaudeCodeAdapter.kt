@@ -2,7 +2,9 @@ package ai.kubedroid.core.agentbridge
 
 import ai.kubedroid.core.data.SecretVault
 import ai.kubedroid.core.data.VaultKeys
+import ai.kubedroid.core.sandbox.ContainerRunner
 import ai.kubedroid.core.sandbox.EngineChoice
+import ai.kubedroid.core.sandbox.McpEndpoint
 import ai.kubedroid.core.sandbox.SandboxCommand
 import ai.kubedroid.core.sandbox.SandboxPaths
 import java.io.OutputStreamWriter
@@ -33,6 +35,7 @@ class ClaudeCodeAdapter(
     override val id: EngineId = EngineId.CLAUDE_CODE
 
     private var bootVersion: String? = null
+    private var sharedBrainNote: String? = null
     private var lastError: String? = null
     private var activeProcess: Process? = null
     private var activeSessionId: String? = null
@@ -57,14 +60,27 @@ class ClaudeCodeAdapter(
             }
             bootVersion = output.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
                 ?: "claude"
+            sharedBrainNote = runCatching {
+                val report = SharedBrainSync.sync(
+                    runner = ContainerRunner(paths),
+                    engine = engine,
+                    mcpUrl = McpEndpoint.url,
+                    mcpToken = McpEndpoint.token,
+                )
+                "shared brain: ${report.skills} · ${report.brain}"
+            }.getOrElse {
+                "shared brain: ${it.message ?: it::class.java.simpleName}"
+            }
             lastError = null
         }.onFailure { lastError = it.message ?: it::class.java.simpleName }
     }
 
     private suspend fun claudeEnv(): Map<String, String> {
         val apiKey = vault.get(VaultKeys.ANTHROPIC_API_KEY)
-        return if (apiKey.isNullOrBlank()) emptyMap()
-        else mapOf("ANTHROPIC_API_KEY" to apiKey)
+        val env = if (apiKey.isNullOrBlank()) mutableMapOf()
+        else mutableMapOf("ANTHROPIC_API_KEY" to apiKey)
+        env += McpEndpoint.launchEnv()
+        return env
     }
 
     /**
@@ -216,7 +232,8 @@ class ClaudeCodeAdapter(
 
     override suspend fun health(): Health {
         val version = bootVersion ?: return Health.Down(lastError ?: "claude not booted")
-        return Health.Up(version)
+        val note = sharedBrainNote
+        return Health.Up(if (note == null) version else "$version · $note")
     }
 
     override suspend fun shutdown() = abort("")

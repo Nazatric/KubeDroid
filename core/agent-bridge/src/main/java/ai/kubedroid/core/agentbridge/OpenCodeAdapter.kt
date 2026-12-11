@@ -4,6 +4,7 @@ import ai.kubedroid.core.data.SecretVault
 import ai.kubedroid.core.data.VaultKeys
 import ai.kubedroid.core.sandbox.ContainerCommand
 import ai.kubedroid.core.sandbox.ContainerRunner
+import ai.kubedroid.core.sandbox.McpEndpoint
 import ai.kubedroid.core.sandbox.EngineChoice
 import ai.kubedroid.core.sandbox.SandboxCommand
 import ai.kubedroid.core.sandbox.SandboxPaths
@@ -43,6 +44,7 @@ class OpenCodeAdapter(
     private var password: String = ""
     private var lastBootError: String? = null
     private var providerConfigNote: String? = null
+    private var sharedBrainNote: String? = null
     private val serveLog = StringBuilder()
 
     private val baseUrl: String get() = "http://127.0.0.1:$port${prefix ?: ""}"
@@ -53,7 +55,10 @@ class OpenCodeAdapter(
                 ?: error("opencode server password missing from vault")
             val secrets = readProviderSecrets()
             providerConfigNote = syncProviderConfig(secrets)
-            ensureServe(extraEnv = ProviderConfigSync.providerEnv(secrets))
+            sharedBrainNote = syncSharedBrain()
+            ensureServe(
+                extraEnv = ProviderConfigSync.providerEnv(secrets) + McpEndpoint.launchEnv(),
+            )
             probePrefix()
             lastBootError = null
         }.onFailure { lastBootError = it.message ?: it::class.java.simpleName }
@@ -97,6 +102,21 @@ class OpenCodeAdapter(
         } catch (error: Exception) {
             "provider config: ${error.message ?: error::class.java.simpleName}"
         }
+    }
+
+    /** M4 shared brain: skills symlinks + MCP config merge/mirror. */
+    private suspend fun syncSharedBrain(): String {
+        val report = runCatching {
+            SharedBrainSync.sync(
+                runner = ContainerRunner(paths),
+                engine = engine,
+                mcpUrl = McpEndpoint.url,
+                mcpToken = McpEndpoint.token,
+            )
+        }.getOrElse {
+            return "shared brain: ${it.message ?: it::class.java.simpleName}"
+        }
+        return "shared brain: ${report.skills} · ${report.brain}"
     }
 
     private fun ensureServe(extraEnv: Map<String, String> = emptyMap()) {
@@ -371,8 +391,9 @@ class OpenCodeAdapter(
         val version = runCatching {
             json.parseToJsonElement(result.body).jsonObject.string("version")
         }.getOrNull() ?: "unknown"
-        val note = providerConfigNote
-        Health.Up(if (note == null) version else "$version · $note")
+        val notes = listOfNotNull(providerConfigNote, sharedBrainNote)
+            .filter { it.isNotBlank() }
+        Health.Up(if (notes.isEmpty()) version else version + " · " + notes.joinToString(" · "))
     }
 
     override suspend fun shutdown() = withContext(Dispatchers.IO) {

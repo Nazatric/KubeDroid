@@ -75,6 +75,7 @@ dependencies {
     implementation(project(":core:design"))
     implementation(project(":core:sandbox"))
     implementation(project(":core:agent-bridge"))
+    implementation(project(":core:mcp-server"))
     implementation(project(":feature:onboarding"))
     implementation(project(":feature:workspace"))
     implementation(project(":feature:settings"))
