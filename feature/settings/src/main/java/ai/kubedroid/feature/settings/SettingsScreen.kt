@@ -40,12 +40,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ai.kubedroid.core.data.SettingsDefaults
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PasswordVisualTransformation
 import ai.kubedroid.core.data.SettingsRepository
 import ai.kubedroid.core.data.VaultKeys
 import ai.kubedroid.core.data.VaultStore
@@ -205,7 +205,6 @@ fun SettingsScreen(
     }
 }
 
-@Composable
 /** Anthropic key entry: writes AES-256-GCM ciphertext into the keystore vault. */
 @Composable
 private fun AnthropicKeyRow(vault: ai.kubedroid.core.data.SecretVault) {
