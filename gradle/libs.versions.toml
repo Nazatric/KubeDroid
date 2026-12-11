@@ -35,4 +35,6 @@ junit = { module = "junit:junit", version.ref = "junit" }
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
 compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+# AGP 9 built-in Kotlin compiler is 2.2.0 (see the metadata-version errors when
+# this drifts) — keep the serialization plugin pinned to it, not to `kotlin`.
+serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version = "2.2.0" }
