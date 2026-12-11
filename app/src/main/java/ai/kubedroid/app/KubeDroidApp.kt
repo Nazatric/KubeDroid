@@ -1,11 +1,15 @@
 package ai.kubedroid.app
 
-import android.content.Context
 import android.app.Application
+import android.content.Context
+import ai.kubedroid.core.apksandbox.ApkPackageManager
+import ai.kubedroid.core.apksandbox.ApkSandbox
 import ai.kubedroid.core.data.SettingsRepository
 import ai.kubedroid.core.data.settingsRepository
+import ai.kubedroid.core.mcpserver.ApkTools
 import ai.kubedroid.core.mcpserver.KubedroidMcpHost
 import ai.kubedroid.core.mcpserver.SandboxTools
+import ai.kubedroid.core.mcpserver.ToolRegistry
 import ai.kubedroid.core.sandbox.SandboxPaths
 import ai.kubedroid.core.sandbox.SandboxRuntime
 import ai.kubedroid.feature.onboarding.AndroidSystemInfo
@@ -32,10 +36,19 @@ class KubeDroidApp : Application() {
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        // Zero-root virtual engine (vendored BlackBox): must bind before any
+        // virtual component can exist. Failure degrades apk_* tools only.
+        ApkSandbox.attachBaseContext(this, base)
+    }
+
     override fun onCreate() {
         super.onCreate()
         // Hydrates sandbox checkpoints before any screen can render them.
         SandboxRuntime.init(this)
+        // Engine hooks + the UI agent local-socket server (Milestone 5).
+        ApkSandbox.onCreate(this)
         graph = AppGraph(this)
         startMcpHostWithService()
     }
@@ -45,11 +58,16 @@ class KubeDroidApp : Application() {
      * foreground service — start on attach, stop on detach.
      */
     private fun startMcpHostWithService() {
-        val registry = SandboxTools(
-            paths = SandboxPaths.from(this),
-            engineProvider = { SandboxRuntime.state.value.engine },
-            desktopAlive = { SandboxRuntime.desktopAlive() },
-        ).registry()
+        val registry = ToolRegistry()
+            .registerAll(
+                SandboxTools(
+                    paths = SandboxPaths.from(this),
+                    engineProvider = { SandboxRuntime.state.value.engine },
+                    desktopAlive = { SandboxRuntime.desktopAlive() },
+                    runningApks = { ApkPackageManager.runningPackages() },
+                ).registry().snapshot(),
+            )
+            .registerAll(ApkTools(this).registry().snapshot())
         appScope.launch {
             SandboxRuntime.serviceAttached.collect { attached ->
                 if (attached) {

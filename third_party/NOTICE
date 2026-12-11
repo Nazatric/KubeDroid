@@ -1,0 +1,50 @@
+KubeDroid — third-party notices
+===============================
+
+This product bundles software developed by third parties. The files under
+`third_party/` are redistributed under the terms of their own licenses.
+
+1. NewBlackbox (BlackBox virtual engine)
+   Copyright 2022 BlackBox
+   https://github.com/ALEX5402/NewBlackbox
+   Vendored at commit 89b59836 (modules: bcore, black-reflection, compiler).
+   Licensed under the Apache License, Version 2.0 (full text in
+   `third_party/bcore/LICENSE`):
+
+       Licensed under the Apache License, Version 2.0 (the "License");
+       you may not use this file except in compliance with the License.
+       You may obtain a copy of the License at
+
+           http://www.apache.org/licenses/LICENSE-2.0
+
+       Unless required by applicable law or agreed to in writing, software
+       distributed under the License is distributed on an "AS IS" BASIS,
+       WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+       See the License for the specific language governing permissions and
+       limitations under the License.
+
+   BlackBox builds on earlier work: VirtualApp / VirtualAPK (original
+   virtual-app framework), BlackReflection, FreeReflection, Dobby and xDL
+   (native hooking). The vendored tree includes:
+
+2. Dobby — native inline hook framework
+   https://github.com/jmpews/Dobby
+   Prebuilt static libraries vendored at
+   `third_party/bcore/src/main/cpp/Dobby/{arm64-v8a,armeabi-v7a}/libdobby.a`
+   with header `dobby.h`. Dobby is licensed under the MIT License.
+
+3. xDL — dynamic linker util library
+   https://github.com/blankj/android-hidden-api / xdl sources vendored at
+   `third_party/bcore/src/main/cpp/xdl/`. xDL is licensed under the
+   MIT License.
+
+4. FreeReflection
+   https://github.com/tiann/FreeReflection — MIT License. Fetched at build
+   time from JitPack (`com.github.tiann:FreeReflection:3.2.2`), not vendored.
+
+5. tomj4j / toml4j
+   https://github.com/moe22/toml4j (com.moandjiezana.toml:toml4j:0.7.2) —
+   MIT License. Fetched at build time from Maven Central, not vendored.
+
+6. BlackBox lineage credits (per upstream README): VirtualApp, VirtualAPK,
+   Dobby, xDL, BlackReflection, FreeReflection.

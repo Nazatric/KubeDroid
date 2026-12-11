@@ -1,6 +1,7 @@
 package ai.kubedroid.core.mcpserver
 
 import ai.kubedroid.core.sandbox.ContainerRunner
+import ai.kubedroid.core.sandbox.DesktopCapture
 import ai.kubedroid.core.sandbox.EngineChoice
 import ai.kubedroid.core.sandbox.execCapture
 import ai.kubedroid.core.sandbox.SandboxCommand
@@ -21,6 +22,7 @@ class SandboxTools(
     private val paths: SandboxPaths,
     private val engineProvider: () -> EngineChoice?,
     private val desktopAlive: () -> Boolean,
+    private val runningApks: () -> List<String> = { emptyList() },
 ) {
 
     private val runner by lazy { ContainerRunner(paths) }
@@ -71,38 +73,11 @@ class SandboxTools(
         }
 
         // M4.5: scrot replaces ImageMagick's `import` (apt bloat hotfix);
-        // the downscale happens host-side in Kotlin below.
-        val capture = runner.sh(
-            engine,
-            buildString {
-                append("mkdir -p /root/.kubedroid && ")
-                append("DISPLAY=:1 scrot -o /root/.kubedroid/shot.png && echo SHOT_OK || ")
-                append("{ echo SHOT_FAIL; }")
-            },
-            CAPTURE_TIMEOUT_MS,
-        )
-        if (!capture.succeeded || "SHOT_OK" !in capture.output) {
-            return@McpToolSpec ToolOutcome.Text(
-                text = "screenshot failed: " + capture.diagnostics(),
-                isError = true,
-            )
-        }
-
-        val file = guestFile(engine, "root/.kubedroid/shot.png")
-            ?: return@McpToolSpec ToolOutcome.Text(
-                text = "could not resolve guest filesystem for image readback",
-                isError = true,
-            )
-        val bytes = withContext(Dispatchers.IO) {
-            runCatching { file.readBytes() }.getOrNull()
+        // DesktopCapture shares the exact path with the Live Preview pane.
+        val png = withContext(Dispatchers.IO) {
+            DesktopCapture.capturePng(paths, engine, maxWidth)
         } ?: return@McpToolSpec ToolOutcome.Text(
-            text = "captured PNG missing at ${file.name} (readback failed)",
-            isError = true,
-        )
-        val png = withContext(Dispatchers.Default) {
-            downscalePng(bytes, maxWidth)
-        } ?: return@McpToolSpec ToolOutcome.Text(
-            text = "captured PNG could not be decoded (${bytes.size} bytes)",
+            text = "screenshot failed (Xvfb down, capture error, or readback failed)",
             isError = true,
         )
         val base64 = java.util.Base64.getEncoder().encodeToString(png)
@@ -113,35 +88,6 @@ class SandboxTools(
             ),
         )
     }
-
-    /**
-     * Decodes the full-resolution capture and scales it down to
-     * [maxWidth] pixels (never up), returning PNG bytes. Replaces the
-     * in-container `convert -resize` step removed with ImageMagick.
-     */
-    private fun downscalePng(bytes: ByteArray, maxWidth: Int): ByteArray? {
-        val decoded = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            ?: return null
-        val scale = (maxWidth.toFloat() / decoded.width).coerceAtMost(1f)
-        val target = if (scale < 1f) {
-            val scaled = android.graphics.Bitmap.createScaledBitmap(
-                decoded,
-                (decoded.width * scale).toInt().coerceAtLeast(1),
-                (decoded.height * scale).toInt().coerceAtLeast(1),
-                true,
-            )
-            if (scaled !== decoded) decoded.recycle()
-            scaled
-        } else {
-            decoded
-        }
-        val output = java.io.ByteArrayOutputStream()
-        target.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output)
-        target.recycle()
-        return output.toByteArray()
-    }
-
-    // ------------------------------------------------------------------ input
 
     private fun inputTool() = McpToolSpec(
         name = "linux_gui_input",
@@ -218,7 +164,7 @@ class SandboxTools(
                 parseMeasurements(out)
             }.getOrDefault(emptyMap())
         }
-        val report = SandboxStatusReport.render(
+        val base = SandboxStatusReport.render(
             engine = engine?.let { if (it == EngineChoice.SHROOT) "Shroot" else "PRoot" },
             uptimeSeconds = measurements["uptime"]?.toDoubleOrNull(),
             disk = measurements["disk"],
@@ -227,27 +173,14 @@ class SandboxTools(
             mcpOpenCodeCount = measurements["mcp_opencode"]?.toIntOrNull(),
             mcpClaudeCount = measurements["mcp_claude"]?.toIntOrNull(),
         )
+        val running = runningApks()
+        val report = if (running.isEmpty()) {
+            base
+        } else {
+            base + "\nrunning sandboxed APKs: " + running.joinToString(", ")
+        }
         ToolOutcome.Text(report)
     }
-
-    /** Host-visible path of a guest file (proot rootfs; shroot store via `path`). */
-    private fun guestFile(engine: EngineChoice, relative: String): File? = when (engine) {
-        EngineChoice.PROOT -> File(paths.rootfs, relative)
-        EngineChoice.SHROOT -> {
-            val result = runCatching {
-                execCapture(shrootPathCommand(), PATH_RESOLVE_TIMEOUT_MS)
-            }.getOrNull()
-            val root = result?.output?.trim()?.takeIf { it.isNotEmpty() && result.exitCode == 0 }
-            root?.let { File(it, relative) }
-        }
-    }
-
-    private fun shrootPathCommand(): List<String> = listOf(
-        paths.shrootCli.absolutePath,
-        "--library", paths.shrootLibrary.absolutePath,
-        "--runtime", paths.shrootRuntimeDir().absolutePath,
-        "path", SandboxCommand.ENV_NAME,
-    )
 
     companion object {
         private const val CHECK_TIMEOUT_MS = 5_000L

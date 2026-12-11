@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import ai.kubedroid.core.apksandbox.ApkPackageManager
 import ai.kubedroid.core.mcpserver.McpProbe
 import ai.kubedroid.core.sandbox.ContainerRunner
 import ai.kubedroid.core.sandbox.EngineChoice
@@ -52,6 +53,13 @@ data class ToolInventory(
 
 data class StorageItem(val label: String, val bytes: Long)
 
+/** One sandboxed APK shown under Inspector → Tools & Storage. */
+data class SandboxApk(
+    val packageName: String,
+    val versionName: String?,
+    val label: String,
+)
+
 data class InspectorUiState(
     val tab: InspectorTab = InspectorTab.MCP,
     val bootstrapped: Boolean = false,
@@ -67,6 +75,9 @@ data class InspectorUiState(
     val inventoryError: String? = null,
     val storage: List<StorageItem> = emptyList(),
     val storageLoading: Boolean = false,
+    val apks: List<SandboxApk> = emptyList(),
+    val apksLoading: Boolean = false,
+    val apksError: String? = null,
     val actionBusy: Boolean = false,
     val actionMessage: String? = null,
     val actionError: String? = null,
@@ -91,6 +102,7 @@ class InspectorViewModel(
         refreshSkills()
         refreshTools()
         refreshStorage()
+        refreshApks()
     }
 
     // ------------------------------------------------------- shared helpers
@@ -370,6 +382,58 @@ class InspectorViewModel(
                 }
             }
             _state.update { it.copy(storageLoading = false, storage = items) }
+        }
+    }
+
+    // --------------------------------------------------- sandboxed APKs
+
+    fun refreshApks() {
+        _state.update { it.copy(apksLoading = true, apksError = null) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { ApkPackageManager.installed(appContext) }
+            }
+            _state.update { state ->
+                result.fold(
+                    onSuccess = { apps ->
+                        state.copy(
+                            apksLoading = false,
+                            apks = apps.map { app ->
+                                SandboxApk(app.packageName, app.versionName, app.label)
+                            },
+                        )
+                    },
+                    onFailure = { error ->
+                        state.copy(
+                            apksLoading = false,
+                            apksError = error.message ?: "sandbox engine unavailable",
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    fun apkClearData(packageName: String) = apkSimpleAction("cleared $packageName") {
+        ApkPackageManager.clearData(packageName)
+    }
+
+    fun apkUninstall(packageName: String) = apkSimpleAction("uninstalled $packageName") {
+        ApkPackageManager.uninstall(packageName)
+    }
+
+    private fun apkSimpleAction(success: String, block: () -> Unit) {
+        _state.update { it.copy(actionBusy = true, actionError = null, actionMessage = null) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching(block) }
+            _state.update {
+                it.copy(
+                    actionBusy = false,
+                    actionMessage = result.getOrNull()?.let { success },
+                    actionError = result.exceptionOrNull()?.message,
+                )
+            }
+            refreshApks()
         }
     }
 

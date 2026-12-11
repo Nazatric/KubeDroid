@@ -76,10 +76,12 @@ dependencies {
     implementation(project(":core:sandbox"))
     implementation(project(":core:agent-bridge"))
     implementation(project(":core:mcp-server"))
+    implementation(project(":core:apk-sandbox"))
     implementation(project(":feature:onboarding"))
     implementation(project(":feature:workspace"))
     implementation(project(":feature:settings"))
     implementation(project(":feature:bootstrap"))
+    implementation(project(":feature:preview"))
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.runtime)

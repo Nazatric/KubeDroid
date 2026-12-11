@@ -30,6 +30,8 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // Vendored Bcore pulls com.github.tiann:FreeReflection (JitPack).
+        maven("https://jitpack.io")
     }
 }
 
@@ -44,6 +46,9 @@ include(
     ":core:agent-bridge",
     ":core:mcp-server",
     ":core:apk-sandbox",
+    ":third_party:bcore",
+    ":third_party:black-reflection",
+    ":third_party:compiler",
     ":feature:onboarding",
     ":feature:bootstrap",
     ":feature:settings",

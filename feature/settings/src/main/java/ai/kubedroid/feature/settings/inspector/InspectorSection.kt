@@ -51,6 +51,7 @@ import com.mikepenz.markdown.m3.Markdown
 fun InspectorSection(
     vm: InspectorViewModel,
     onSandboxReset: () -> Unit,
+    onPreviewApk: (String) -> Unit = {},
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     var snapshotConfirm by remember { mutableStateOf(false) }
@@ -102,7 +103,13 @@ fun InspectorSection(
     when (state.tab) {
         InspectorTab.MCP -> McpTab(state, vm)
         InspectorTab.SKILLS -> SkillsTab(state, vm)
-        InspectorTab.STORAGE -> StorageTab(state, vm, onSnapshot = { snapshotConfirm = true }, onReset = { resetConfirm = true })
+        InspectorTab.STORAGE -> StorageTab(
+            state,
+            vm,
+            onSnapshot = { snapshotConfirm = true },
+            onReset = { resetConfirm = true },
+            onPreviewApk = onPreviewApk,
+        )
     }
 
     state.configText?.let { (source, text) ->
@@ -461,6 +468,7 @@ private fun StorageTab(
     vm: InspectorViewModel,
     onSnapshot: () -> Unit,
     onReset: () -> Unit,
+    onPreviewApk: (String) -> Unit,
 ) {
     if (!state.bootstrapped) {
         EmptyHint(stringResource(SettingsR.string.inspector_not_bootstrapped))
@@ -514,6 +522,81 @@ private fun StorageTab(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+
+    Spacer(Modifier.height(10.dp))
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource(SettingsR.string.inspector_apks_title),
+            style = MaterialTheme.typography.labelMedium,
+        )
+        IconButton(onClick = vm::refreshApks, enabled = !state.apksLoading) {
+            Icon(
+                painter = painterResource(DesignR.drawable.refresh_cw),
+                contentDescription = stringResource(SettingsR.string.inspector_refresh),
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+    when {
+        state.apksLoading -> LinearProgressIndicator(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        )
+        state.apksError != null -> Text(
+            text = state.apksError,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+        state.apks.isEmpty() -> Text(
+            text = stringResource(SettingsR.string.inspector_apks_empty),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    state.apks.forEach { apk ->
+        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = buildString {
+                        append(apk.label)
+                        append(" · ")
+                        append(apk.packageName)
+                        apk.versionName?.let { append(" $it") }
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(
+                    onClick = { onPreviewApk(apk.packageName) },
+                    enabled = !state.actionBusy,
+                ) { Text(stringResource(SettingsR.string.inspector_apk_preview)) }
+                TextButton(
+                    onClick = { vm.apkClearData(apk.packageName) },
+                    enabled = !state.actionBusy,
+                ) { Text(stringResource(SettingsR.string.inspector_apk_clear)) }
+                TextButton(
+                    onClick = { vm.apkUninstall(apk.packageName) },
+                    enabled = !state.actionBusy,
+                ) {
+                    Text(
+                        text = stringResource(SettingsR.string.inspector_apk_uninstall),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
         }
     }
 

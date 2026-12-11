@@ -1,0 +1,107 @@
+// Vendored from ALEX5402/NewBlackbox @89b59836 (Apache-2.0, see LICENSE).
+// Ported for KubeDroid's AGP 9.5.3 + Gradle 9 toolchain:
+//  - compileSdk/minSdk/targetSdk come from the AGP settings plugin
+//  - dropped `aidlPackagedList` (removed from AGP years ago; AIDLs under
+//    src/main/aidl are picked up by buildFeatures.aidl automatically)
+//  - lintOptions -> lint, packagingOptions -> packaging
+//  - ndkVersion moved to the android {} scope (documented location)
+//  - $buildDir -> layout.buildDirectory (Project.buildDir is gone in Gradle 9)
+//  - abi trimmed to arm64-v8a (KubeDroid ships arm64 only)
+//  - project deps renamed to the :third_party: paths
+plugins {
+    alias(libs.plugins.android.library)
+}
+
+android {
+    namespace 'top.niunaijun.blackbox'
+
+    ndkVersion = "29.0.13846066"
+
+    buildFeatures {
+        aidl true
+        prefab true
+    }
+    defaultConfig {
+        consumerProguardFiles "consumer-rules.pro"
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    externalNativeBuild {
+        ndkBuild {
+            path 'src/main/cpp/Android.mk'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+    testOptions {
+        unitTests.returnDefaultValues = true
+    }
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+        warningsAsErrors = false
+        disable.addAll(["UnusedResources", "RestrictedApi"])
+        checkOnly.addAll(["NewApi", "InlinedApi"])
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.compilerArgs << "-Xlint:-deprecation" << "-Xlint:-unchecked" << "-Xlint:-rawtypes"
+    options.fork = true
+    options.forkOptions.jvmArgs << "-Xmx2048m"
+}
+
+// Strip the AIDL-generated "Using: ..." comment line which contains backslash sequences
+// that Java's compiler mis-parses as Unicode escapes on Windows paths.
+tasks.matching { it.name.startsWith('compileReleaseJavaWithJavac') || it.name.startsWith('compileDebugJavaWithJavac') }.configureEach {
+    doFirst {
+        def aidlOut = layout.buildDirectory.dir("generated/aidl_source_output_dir").get().asFile
+        if (aidlOut.exists()) {
+            aidlOut.eachFileRecurse { f ->
+                if (f.name.endsWith('.java')) {
+                    def content = f.text
+                    if (content.contains(' * Using:')) {
+                        content = content.replaceAll(/(?m)^ \* Using:.*$/, '')
+                        f.text = content
+                    }
+                }
+            }
+        }
+    }
+}
+
+tasks.withType(Javadoc).configureEach {
+    options.addStringOption('Xdoclint:none', '-quiet')
+    options.addStringOption('encoding', 'UTF-8')
+    options.addStringOption('charSet', 'UTF-8')
+}
+
+dependencies {
+    implementation fileTree(dir: "libs", include: ["*.jar", "*.aar"])
+    implementation 'com.google.android.material:material:1.3.0'
+    implementation(project(":third_party:black-reflection"))
+    annotationProcessor(project(":third_party:compiler"))
+    implementation 'androidx.appcompat:appcompat:1.2.0'
+
+    implementation 'com.moandjiezana.toml:toml4j:0.7.2'
+
+    implementation 'com.github.tiann:FreeReflection:3.2.2'
+}

@@ -5,6 +5,7 @@
     <string name="engine_claude">Claude Code</string>
     <string name="model_pick">Model</string>
     <string name="mode_plan">Plan</string>
+    <string name="workspace_preview">Live Preview</string>
     <string name="mode_build">Build</string>
     <string name="thinking_label">Thinking</string>
     <string name="thinking_show">Show</string>

@@ -89,10 +89,19 @@ Trigger: on-device report of the M4 APK `01a6835` (Android 15, ARM64) — kernel
 ## M5 — Zero-root APK sandbox & read-only Live Spectator
 
 - Bcore module integration with manifest trimming (§3.4 contract).
-- In-process ViewTree agent in `:pN`: `@e1` numbered snapshots (<10 ms), stable ref re-anchoring, `+/-/~` diffs, frame-quiescence auto-settle, `MotionEvent`/`EditText` injection, `PixelCopy` capture, guest `apk_logcat` by PID.
+- In-process ViewTree agent: `@eN` numbered snapshots (<10 ms), stable ref re-anchoring, `+/-/~` diffs, frame-quiescence auto-settle, `MotionEvent`/`EditText` injection, `PixelCopy` capture, guest `apk_logcat` by PID.
 - All `apk_*` tools wired into the host MCP server (schemas §4).
 - Live Spectator: split-pane/bottom-sheet, APK view ↔ Xvfb toggle, input disabled + `AI CONTROLLED • READ-ONLY` badge, Emergency Stop (<1 s to full halt).
 
+### M5 implementation record (as built)
+
+- **Vendored engine:** `third_party/{bcore,black-reflection,compiler}` @ `89b59836` (Apache-2.0, `third_party/NOTICE` authored — upstream has none), included as `:third_party:*` Gradle modules. `third_party/bcore/build.gradle` is a full AGP 9.5.3 port (settings-plugin SDK inheritance, NDK 29 ndkBuild → vendored `Android.mk` with prebuilt Dobby, arm64-v8a only, Java 21, JitPack for FreeReflection). No Kotlin in the vendored modules → no Kotlin-metadata risk; stable toolchain untouched.
+- **Init:** `KubeDroidApp.attachBaseContext/onCreate` → `ApkSandbox` (exact BlackBox call order, per-step guards — a failure degrades `apk_*` with the message surfaced instead of killing the host). `ClientConfiguration`: our package, daemon off, launcher trampoline on.
+- **Agent (clean-room):** `SandboxUiAgent` — main-process `ActivityLifecycleCallbacks` + `BlackBoxCore.addAppLifecycleCallback` (guest activities run in the **main** process; `:pN` are job-service workers only). LocalServerSocket `kubedroid-apk-agent`, one JSON line per request (`AgentProtocol`). Snapshot = decorView walk → `@e1..@e600` (`SnapshotIndex`), input = UI-thread `MotionEvent`/`KeyEvent`/EditText + `FrameQuiescence` (Choreographer quiet frames, 800 ms cap), screenshot = `PixelCopy` → downscaled PNG base64, `apk_logcat` = `logcat -d --pid=<host>`.
+- **MCP:** twelve `apk_*` tools in `ApkTools` (mcp-server) appended to the registry next to the M4 tools; input tools reply with activity header + `+/-/~` diff only; `sandbox_status` now lists running sandboxed APKs. Install paths jailed to `filesDir` (`ApkPackageManager.jailedFile`).
+- **Live Spectator:** `feature/preview` `LivePreviewSheet` (ModalBottomSheet, poll-only-while-open at 250 ms) with APK ↔ Xvfb chips, `AI CONTROLLED · READ-ONLY` pill (Lucide `shield_check`), package/window + measured fps + timestamp, Emergency Stop (`x` icon) → `SpectatorState.emergencyStop()` kills the agent turn + stops the APK. Workspace top-bar `Live Preview` chip toggles the sheet; Settings → Inspector → Tools & Storage gains **Installed Sandbox APKs** (Preview / Clear Data / Uninstall) backed by `InspectorViewModel.refreshApks`.
+- **State/tests:** `SpectatorState` is a pure JVM state machine; unit tests added for protocol round-trips, `@eN` index/serializer, diff engine, spectator transitions, and all twelve tool schemas/handlers (clean degradation without an engine).
+- **Status:** pending `KubeDroid-APKs` green on this commit (local Gradle/Android builds unavailable in this sandbox — CI-only gates).
 ## M6 — End-to-end hardening & full unslop treatment
 
 - Full `/unslop-anything` review + detector pass over every screen; fix all findings.

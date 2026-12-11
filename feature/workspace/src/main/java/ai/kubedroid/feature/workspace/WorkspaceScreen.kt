@@ -24,6 +24,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import ai.kubedroid.core.data.VaultStore
+import ai.kubedroid.core.apksandbox.ApkPackageManager
+import ai.kubedroid.core.apksandbox.SpectatorState
+import ai.kubedroid.feature.preview.LivePreviewSheet
 import ai.kubedroid.core.sandbox.SandboxRuntime
 import kotlinx.coroutines.launch
 
@@ -51,6 +54,8 @@ fun WorkspaceScreen(
     val sandboxState by SandboxRuntime.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var stagedAttachments by remember { mutableStateOf<List<String>>(emptyList()) }
+    // Read-only Live Spectator (Milestone 5): frames in, nothing injected.
+    var spectator by remember { mutableStateOf(SpectatorState()) }
 
     LaunchedEffect(Unit) {
         if (sandboxState.engine == null) onBackToSetup() else viewModel.start()
@@ -76,6 +81,16 @@ fun WorkspaceScreen(
                 onEffortSelected = viewModel.chat::setEffort,
                 onPlanModeChanged = viewModel.chat::setPlanMode,
                 onSettingsClick = onOpenSettings,
+                previewOpen = spectator.surface != SpectatorState.Surface.CLOSED,
+                onPreviewClick = {
+                    spectator = if (spectator.surface == SpectatorState.Surface.CLOSED) {
+                        val pkg = ApkPackageManager.runningPackages().firstOrNull()
+                        val now = System.currentTimeMillis()
+                        if (pkg != null) spectator.openApk(pkg, now) else spectator.openLinux(now)
+                    } else {
+                        spectator.close()
+                    }
+                },
             )
         },
     ) { padding ->
@@ -165,5 +180,39 @@ fun WorkspaceScreen(
             )
         }
         null -> Unit
+    }
+
+    if (spectator.emergency) {
+        LaunchedEffect(spectator.frame) {
+            kotlinx.coroutines.delay(2_500)
+            spectator = spectator.acknowledgeEmergency()
+        }
+    }
+
+    if (spectator.surface != SpectatorState.Surface.CLOSED) {
+        ModalBottomSheet(
+            onDismissRequest = { spectator = spectator.close() },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            LivePreviewSheet(
+                state = spectator,
+                onSelectApk = {
+                    val pkg = spectator.apkPackage
+                        ?: ApkPackageManager.runningPackages().firstOrNull()
+                    if (pkg != null) spectator = spectator.openApk(pkg, System.currentTimeMillis())
+                },
+                onSelectLinux = { spectator = spectator.openLinux(System.currentTimeMillis()) },
+                onFrame = { spectator = spectator.onFrame(System.currentTimeMillis()) },
+                onEmergencyStop = {
+                    val pkg = spectator.apkPackage
+                    val (next, plan) = spectator.emergencyStop()
+                    spectator = next
+                    viewModel.chat.abort()
+                    if (plan.stopApk && pkg != null) {
+                        runCatching { ApkPackageManager.stop(pkg) }
+                    }
+                },
+            )
+        }
     }
 }

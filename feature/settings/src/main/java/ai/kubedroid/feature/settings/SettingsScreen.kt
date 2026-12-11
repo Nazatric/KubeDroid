@@ -24,6 +24,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -51,6 +54,8 @@ import ai.kubedroid.core.data.VaultKeys
 import ai.kubedroid.core.data.VaultStore
 import ai.kubedroid.core.design.R as DesignR
 import ai.kubedroid.feature.settings.inspector.InspectorSection
+import ai.kubedroid.core.apksandbox.SpectatorState
+import ai.kubedroid.feature.preview.LivePreviewSheet
 import ai.kubedroid.feature.settings.inspector.InspectorViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
@@ -59,6 +64,7 @@ import kotlinx.coroutines.launch
  * Real, persisted settings: the OLED canvas toggle and the Material You
  * opt-in, plus device-true build/version facts and the bundled licenses.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit,
@@ -74,6 +80,32 @@ fun SettingsScreen(
     )
     val scope = rememberCoroutineScope()
     var licensesOpen by remember { mutableStateOf(false) }
+    // Read-only Live Spectator preview for a sandboxed APK (Inspector → Storage).
+    var spectator by remember { mutableStateOf(SpectatorState()) }
+
+    if (spectator.surface != SpectatorState.Surface.CLOSED) {
+        ModalBottomSheet(
+            onDismissRequest = { spectator = spectator.close() },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            LivePreviewSheet(
+                state = spectator,
+                onSelectApk = { /* single-APK preview: stays on this surface */ },
+                onSelectLinux = {
+                    spectator = spectator.openLinux(System.currentTimeMillis())
+                },
+                onFrame = { spectator = spectator.onFrame(System.currentTimeMillis()) },
+                onEmergencyStop = {
+                    val pkg = spectator.apkPackage
+                    val (next, plan) = spectator.emergencyStop()
+                    spectator = next
+                    if (plan.stopApk && pkg != null) {
+                        runCatching { ai.kubedroid.core.apksandbox.ApkPackageManager.stop(pkg) }
+                    }
+                },
+            )
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -150,6 +182,10 @@ fun SettingsScreen(
                 InspectorSection(
                     vm = inspectorViewModel,
                     onSandboxReset = onSandboxReset,
+                    onPreviewApk = { pkg ->
+                        spectator = SpectatorState()
+                            .openApk(pkg, System.currentTimeMillis())
+                    },
                 )
             }
             item(key = "section-about") {

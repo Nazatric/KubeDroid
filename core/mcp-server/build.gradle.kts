@@ -9,6 +9,7 @@ android {
 dependencies {
     implementation(project(":core:common"))
     implementation(project(":core:sandbox"))
+    implementation(project(":core:apk-sandbox"))
 
     // MCP Kotlin SDK (research §6): KtorServer.kt exposes
     // `Application.mcpStreamableHttp { server }`; ktor is NOT transitive.
