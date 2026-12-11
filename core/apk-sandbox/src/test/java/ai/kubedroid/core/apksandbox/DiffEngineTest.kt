@@ -21,7 +21,7 @@ class DiffEngineTest {
     fun `identical snapshots produce an empty diff`() {
         val a = Snapshot("act", listOf(node("@e1", "same")))
         val diff = DiffEngine.diff(a, a)
-        assertTrue(diff.isEmpty())
+        assertTrue(diff.isEmpty)
         assertEquals(emptyList<String>(), diff.lines())
     }
 

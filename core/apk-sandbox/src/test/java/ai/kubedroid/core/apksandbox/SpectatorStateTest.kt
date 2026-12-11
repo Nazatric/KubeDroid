@@ -16,7 +16,7 @@ class SpectatorStateTest {
     }
 
     @Test
-    fun `toggle cycles closed -> apk -> linux -> closed`() {
+    fun `toggle cycles closed to apk to linux to closed`() {
         val opened = SpectatorState().toggle(SpectatorState.Surface.APK, "com.a", at = 10)
         assertEquals(SpectatorState.Surface.APK, opened.surface)
         assertEquals("com.a", opened.apkPackage)
@@ -52,7 +52,7 @@ class SpectatorStateTest {
         val open = SpectatorState().openLinux(at = 1_000)
         assertFalse(open.shouldPoll(now = 1_100)) // too soon after last frame
         assertTrue(open.shouldPoll(now = 1_250))
-        assertFalse(open.shouldPoll(now = 1_250).close().shouldPoll(now = 9_999))
+        assertFalse(open.close().shouldPoll(now = 9_999))
     }
 
     @Test
@@ -65,7 +65,7 @@ class SpectatorStateTest {
         assertTrue(plan.stopApk)
         assertTrue(plan.killAgentTurn)
 
-        val (ack, _) = stopped.acknowledgeEmergency()
+        val ack = stopped.acknowledgeEmergency()
         assertFalse(ack.emergency)
 
         val (fromLinux, linuxPlan) = SpectatorState().openLinux(at = 0).emergencyStop()
