@@ -46,7 +46,15 @@ One milestone at a time. **Exit criteria are identical for every milestone** unl
 - `AgentEngine` API + OpenCodeAdapter (serve, Basic auth, prefix probe, SSE, `FREE` model badges, effort variants, build/plan) + ClaudeCodeAdapter (stream-json NDJSON, `--resume`, abort).
 - Keystore AES-256-GCM provider vault; Free No-Login OpenCode mode toggle.
 - Workspace feed: monospace code blocks w/ syntax highlight + copy, thinking accordions (elapsed + tokens), tool execution cards (bash/edit diff/apk tools with thumbnails), error cards with Retry.
-- Top expressive bar: Engine pills, searchable model `ModalBottomSheet` (provider groups + FREE badges), `ButtonGroup` effort, Build/Plan mode. Slash-command sheet (`/models /compact /clear /init` + discovered skills), attachment copier (`ACTION_OPEN_DOCUMENT` → inbox), Send/Stop morph button, collapsible Raw Shell drawer.
+- Top expressive bar: Engine pills, searchable model `ModalBottomSheet` (provider groups + FREE badges), wrapped effort chips (`off/low/medium/high/max`), Build/Plan mode. Slash-command sheet (`/models /compact /clear /init` + discovered skills), attachment copier (`ACTION_OPEN_DOCUMENT` → inbox), Send/Stop morph button, collapsible Raw Shell drawer.
+
+**Closed green** — run `48734850882` @ `e828f36` (core layer earlier at run `48727957470` @ `6c3b614`):
+
+- Bridge core: `AgentEngine` + `OpenCodeAdapter` (SSE events, `session/{id}/compact`, Basic auth, FREE badges) + `ClaudeCodeAdapter` (stream-json, `--resume`, abort) + `HttpTransport`/`SseParser`/`OpenCodeEventMapper`/`ClaudeStreamParser`/`ConfigMirror` — 5 new suites (41 tests) green alongside M1/M2 suites.
+- Vault: `KeystoreVault` (AES-256-GCM, ciphertext-only SharedPreferences store) + Settings → Agents section: Free-mode toggle + Anthropic key entry (PasswordVisualTransformation, saved to vault).
+- Workspace UI: `WorkspaceScreen` scaffold, expressive top bar (engine pills, model sheet with FREE badges, effort chips, plan/build), streaming feed (markdown renderer, thinking accordion, tool cards, error cards + retry), composer with Send/Stop morph + attachments (`ACTION_OPEN_DOCUMENT` → `sandbox/inbox`), slash sheet, Raw Shell drawer (tail of `SandboxRuntime.shellLines`), `ChatController` FSM (7 tests).
+- Preflight → `Enter workspace` → `Route.WORKSPACE`; app depends on `:feature:workspace` + `:core:agent-bridge`.
+- Local unslop detect clean (104 files); CI unslop gate + `testDebugUnitTest` + assemble/sign all green.
 
 ## M4 — Embedded host MCP server & Ecosystem Inspector
 
