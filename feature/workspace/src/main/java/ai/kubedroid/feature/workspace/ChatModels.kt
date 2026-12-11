@@ -1,0 +1,87 @@
+package ai.kubedroid.feature.workspace
+
+import ai.kubedroid.core.agentbridge.AgentEvent
+import ai.kubedroid.core.agentbridge.ModelRef
+import androidx.compose.runtime.Immutable
+
+/**
+ * Immutable feed models with stable [key]s — LazyColumn reorders nothing
+ * during streaming, so 120 Hz frames never rebuild unrelated rows (120 FPS
+ * discipline: stable keys + @Immutable + no nested recomposition).
+ */
+sealed interface FeedItem {
+    val key: String
+}
+
+@Immutable
+data class UserMessage(
+    override val key: String,
+    val text: String,
+    val attachmentNames: List<String> = emptyList(),
+) : FeedItem
+
+@Immutable
+data class ToolCard(
+    val id: String,
+    val name: String,
+    val inputJson: String,
+    val status: AgentEvent.ToolCall.Status,
+    val output: String? = null,
+    val isError: Boolean = false,
+)
+
+@Immutable
+data class AssistantMessage(
+    override val key: String,
+    val text: String = "",
+    val thinking: String = "",
+    val thinkingExpanded: Boolean = false,
+    val tools: List<ToolCard> = emptyList(),
+    val inputTokens: Int? = null,
+    val outputTokens: Int? = null,
+    val costUsd: Double? = null,
+    val done: Boolean = false,
+) : FeedItem
+
+@Immutable
+data class ErrorCard(
+    override val key: String,
+    val code: String,
+    val detail: String,
+    val retryable: Boolean,
+    /** Bumped per retry so the same failure renders as a fresh card. */
+    val attempt: Int = 0,
+) : FeedItem
+
+/** Non-message rows: connection/stream phase rendered above the composer. */
+@Immutable
+data class StreamStatus(
+    override val key: String = "stream-status",
+    val phase: Phase,
+    val detail: String? = null,
+) : FeedItem {
+    enum class Phase { BOOTING, STREAMING, IDLE, ERROR }
+}
+
+/** One assembled turn handed to an [ai.kubedroid.core.agentbridge.AgentEngine]. */
+data class OutgoingTurn(
+    val text: String,
+    val attachments: List<String> = emptyList(),
+)
+
+data class WorkspaceUiState(
+    val items: List<FeedItem> = emptyList(),
+    val engineLabel: String = "",
+    val models: List<ModelRef> = emptyList(),
+    val selectedModel: ModelRef? = null,
+    val effort: String = "off",
+    val planMode: Boolean = false,
+    val freeModeOnly: Boolean = false,
+    val streaming: Boolean = false,
+    val sheet: Sheet? = null,
+    val shellOpen: Boolean = false,
+) {
+    enum class Sheet { MODELS, SLASH }
+
+    val canSend: Boolean get() = !streaming
+}

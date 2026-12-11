@@ -10,6 +10,14 @@
     <string name="dynamic_color_desc">Follow the wallpaper palette for surfaces and accents.</string>
     <string name="dynamic_color_unavailable">Requires Android 12 or newer.</string>
 
+    <string name="section_agents">Agents</string>
+    <string name="free_mode_title">Free models only</string>
+    <string name="free_mode_desc">Show only no-login FREE models in the OpenCode picker.</string>
+    <string name="anthropic_key_label">Anthropic API key</string>
+    <string name="anthropic_key_hint">sk-ant-...</string>
+    <string name="anthropic_key_save">Save key</string>
+    <string name="anthropic_key_saved">Saved to keystore vault</string>
+
     <string name="section_about">About</string>
     <string name="label_version">Version</string>
     <string name="label_build">Build</string>

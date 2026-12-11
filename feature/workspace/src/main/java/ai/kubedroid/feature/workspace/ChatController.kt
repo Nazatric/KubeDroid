@@ -1,0 +1,302 @@
+package ai.kubedroid.feature.workspace
+
+import ai.kubedroid.core.agentbridge.AgentEngine
+import ai.kubedroid.core.agentbridge.AgentEvent
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/**
+ * Pure session state machine (ARCHITECTURE §7.2): applies [AgentEvent]s to
+ * the feed, owns send/abort/retry, and never touches Android APIs — the
+ * ViewModel supplies the engine and the scope, tests supply both as fakes.
+ *
+ * State: STOPPED -> STARTING -> STREAMING -> IDLE, with Failed rendering an
+ * [ErrorCard] whose Retry re-sends the last user turn on the same session.
+ */
+class ChatController(
+    private val scope: CoroutineScope,
+) {
+    private val _state = MutableStateFlow(WorkspaceUiState())
+    val state: StateFlow<WorkspaceUiState> = _state.asStateFlow()
+
+    private var engine: AgentEngine? = null
+    private var sessionId: String? = null
+    private var turnJob: Job? = null
+    private var lastUserTurn: OutgoingTurn? = null
+    private var lastUserKey: String = ""
+    private var assistantKey: String = ""
+    private var errorAttempt = 0
+
+    fun attach(engine: AgentEngine, sessionId: String) {
+        this.engine = engine
+        this.sessionId = sessionId
+    }
+
+    fun setModels(models: List<ai.kubedroid.core.agentbridge.ModelRef>, selected: ai.kubedroid.core.agentbridge.ModelRef?) {
+        _state.update {
+            it.copy(
+                models = models,
+                selectedModel = selected ?: it.selectedModel ?: models.firstOrNull(),
+            )
+        }
+    }
+
+    fun selectModel(model: ai.kubedroid.core.agentbridge.ModelRef) =
+        _state.update { it.copy(selectedModel = model, sheet = null) }
+
+    fun setEffort(effort: String) = _state.update { it.copy(effort = effort) }
+
+    fun setPlanMode(plan: Boolean) = _state.update { it.copy(planMode = plan) }
+
+    fun setFreeModeOnly(free: Boolean) = _state.update {
+        it.copy(
+            freeModeOnly = free,
+            selectedModel = if (free) it.models.firstOrNull { m -> m.isFree } else it.selectedModel,
+        )
+    }
+
+    fun openSheet(sheet: WorkspaceUiState.Sheet?) = _state.update { it.copy(sheet = sheet) }
+
+    fun setEngineLabel(label: String) = _state.update { it.copy(engineLabel = label) }
+
+    fun toggleThinking(key: String) = _state.update { state ->
+        state.copy(
+            items = state.items.map { item ->
+                if (item is AssistantMessage && item.key == key) {
+                    item.copy(thinkingExpanded = !item.thinkingExpanded)
+                } else {
+                    item
+                }
+            },
+        )
+    }
+
+    fun setShellOpen(open: Boolean) = _state.update { it.copy(shellOpen = open) }
+
+    fun visibleModels(): List<ai.kubedroid.core.agentbridge.ModelRef> =
+        if (_state.value.freeModeOnly) _state.value.models.filter { it.isFree }
+        else _state.value.models
+
+    /** Sends a user turn; returns false when the engine is busy or missing. */
+    fun send(turn: OutgoingTurn): Boolean {
+        val activeEngine = engine ?: return false
+        val sid = sessionId ?: return false
+        if (_state.value.streaming) return false
+        val text = turn.text.trim()
+        if (text.isEmpty() && turn.attachments.isEmpty()) return false
+
+        lastUserTurn = turn
+        val userKey = "user-${System.nanoTime()}"
+        lastUserKey = userKey
+        assistantKey = "assistant-$userKey"
+        errorAttempt = 0
+
+        _state.update { state ->
+            state.copy(
+                items = state.items.filterNot { it is ErrorCard } + UserMessage(
+                    key = userKey,
+                    text = text,
+                    attachmentNames = turn.attachments.map { it.substringAfterLast('/') },
+                ) + AssistantMessage(key = assistantKey),
+                streaming = true,
+                sheet = null,
+            )
+        }
+        startTurn(activeEngine, sid, text)
+        return true
+    }
+
+    /** Re-sends the last user turn on the same session (error-card Retry). */
+    fun retry(): Boolean {
+        if (_state.value.streaming) return false
+        val turn = lastUserTurn ?: return false
+        val activeEngine = engine ?: return false
+        val sid = sessionId ?: return false
+        errorAttempt += 1
+
+        _state.update { state ->
+            state.copy(
+                items = state.items.filterNot { it is ErrorCard } + UserMessage(
+                    key = "retry-$errorAttempt-${System.nanoTime()}",
+                    text = turn.text,
+                    attachmentNames = turn.attachments.map { it.substringAfterLast('/') },
+                ) + AssistantMessage(key = "retry-assistant-$errorAttempt"),
+                streaming = true,
+            )
+        }
+        startTurn(activeEngine, sid, turn.text)
+        return true
+    }
+
+    fun abort() {
+        val sid = sessionId ?: return
+        turnJob?.cancel()
+        turnJob = null
+        engine?.let { active ->
+            scope.launch { runCatching { active.abort(sid) } }
+        }
+        _state.update { state ->
+            state.copy(
+                streaming = false,
+                items = state.items.map { item ->
+                    if (item is AssistantMessage && !item.done) item.copy(done = true) else item
+                },
+            )
+        }
+    }
+
+    fun clear() {
+        abort()
+        _state.update { it.copy(items = emptyList(), streaming = false) }
+    }
+
+    private fun startTurn(activeEngine: AgentEngine, sid: String, text: String) {
+        val s = _state.value
+        turnJob?.cancel()
+        turnJob = scope.launch {
+            try {
+                activeEngine.send(
+                    sessionId = sid,
+                    text = text,
+                    model = s.selectedModel,
+                    effort = ai.kubedroid.core.agentbridge.ReasoningEffort(s.effort),
+                    mode = if (s.planMode) {
+                        ai.kubedroid.core.agentbridge.AgentMode.PLAN
+                    } else {
+                        ai.kubedroid.core.agentbridge.AgentMode.BUILD
+                    },
+                ).collect { event -> onEvent(event) }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                onEvent(
+                    AgentEvent.Failed(
+                        code = "engine",
+                        detail = error.message ?: error::class.java.simpleName,
+                        retryable = true,
+                    ),
+                )
+            } finally {
+                _state.update { it.copy(streaming = false) }
+            }
+        }
+    }
+
+    /** Applies one engine event to the feed. Internal for tests. */
+    fun onEvent(event: AgentEvent) {
+        _state.update { state ->
+            val items = state.items.toMutableList()
+            when (event) {
+                is AgentEvent.Started -> {
+                    // Session may be assigned lazily (claude result lines).
+                    if (event.sessionId.isNotBlank()) sessionId = event.sessionId
+                    state.copy(
+                        items = items.apply { if (isEmpty()) add(AssistantMessage(assistantKey)) },
+                    )
+                }
+
+                is AgentEvent.TextDelta -> {
+                    val index = items.indexOfLast { it is AssistantMessage && !it.done }
+                    if (index >= 0) {
+                        val msg = items[index] as AssistantMessage
+                        items[index] = msg.copy(text = msg.text + event.text)
+                    }
+                    state.copy(items = items)
+                }
+
+                is AgentEvent.Thinking -> {
+                    val index = items.indexOfLast { it is AssistantMessage && !it.done }
+                    if (index >= 0) {
+                        val msg = items[index] as AssistantMessage
+                        items[index] = msg.copy(thinking = msg.thinking + event.text)
+                    }
+                    state.copy(items = items)
+                }
+
+                is AgentEvent.ToolCall -> {
+                    val index = items.indexOfLast { it is AssistantMessage && !it.done }
+                    if (index >= 0) {
+                        val msg = items[index] as AssistantMessage
+                        val existing = msg.tools.indexOfFirst { it.id == event.id }
+                        val card = ToolCard(
+                            id = event.id,
+                            name = event.name,
+                            inputJson = event.inputJson,
+                            status = event.status,
+                            output = if (existing >= 0) msg.tools[existing].output else null,
+                            isError = event.status == AgentEvent.ToolCall.Status.ERROR,
+                        )
+                        items[index] = if (existing >= 0) {
+                            msg.copy(tools = msg.tools.toMutableList().apply { set(existing, card) })
+                        } else {
+                            msg.copy(tools = msg.tools + card)
+                        }
+                    }
+                    state.copy(items = items)
+                }
+
+                is AgentEvent.ToolResult -> {
+                    val index = items.indexOfLast { it is AssistantMessage && !it.done }
+                    if (index >= 0) {
+                        val msg = items[index] as AssistantMessage
+                        val existing = msg.tools.indexOfFirst { it.id == event.id }
+                        if (existing >= 0) {
+                            val updated = msg.tools[existing].copy(
+                                output = event.output,
+                                isError = event.isError,
+                            )
+                            items[index] =
+                                msg.copy(tools = msg.tools.toMutableList().apply { set(existing, updated) })
+                        }
+                    }
+                    state.copy(items = items)
+                }
+
+                is AgentEvent.Usage -> {
+                    val index = items.indexOfLast { it is AssistantMessage && !it.done }
+                    if (index >= 0) {
+                        val msg = items[index] as AssistantMessage
+                        items[index] = msg.copy(
+                            inputTokens = event.input,
+                            outputTokens = event.output,
+                            costUsd = event.costUsd,
+                        )
+                    }
+                    state.copy(items = items)
+                }
+
+                is AgentEvent.Completed -> {
+                    val index = items.indexOfLast { it is AssistantMessage && !it.done }
+                    if (index >= 0) {
+                        items[index] = (items[index] as AssistantMessage).copy(done = true)
+                    }
+                    state.copy(items = items)
+                }
+
+                is AgentEvent.Failed -> {
+                    val index = items.indexOfLast { it is AssistantMessage && !it.done }
+                    if (index >= 0) {
+                        items[index] = (items[index] as AssistantMessage).copy(done = true)
+                    }
+                    items.add(
+                        ErrorCard(
+                            key = "error-$errorAttempt-${System.nanoTime()}",
+                            code = event.code,
+                            detail = event.detail,
+                            retryable = event.retryable,
+                            attempt = errorAttempt,
+                        ),
+                    )
+                    state.copy(items = items)
+                }
+
+                is AgentEvent.Diff -> state.copy(items = items)
+            }
+        }
+    }
+}

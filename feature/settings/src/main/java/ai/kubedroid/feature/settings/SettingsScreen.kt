@@ -44,7 +44,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ai.kubedroid.core.data.SettingsDefaults
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PasswordVisualTransformation
 import ai.kubedroid.core.data.SettingsRepository
+import ai.kubedroid.core.data.VaultKeys
+import ai.kubedroid.core.data.VaultStore
 import ai.kubedroid.core.design.R as DesignR
 import kotlinx.coroutines.launch
 
@@ -117,6 +121,24 @@ fun SettingsScreen(
                 )
             }
 
+            item(key = "section-agents") {
+                SectionHeader(stringResource(R.string.section_agents))
+            }
+            item(key = "free-mode") {
+                ToggleRow(
+                    title = stringResource(R.string.free_mode_title),
+                    description = stringResource(R.string.free_mode_desc),
+                    checked = settings.freeModeOnly,
+                    enabled = true,
+                    onCheckedChange = { value ->
+                        scope.launch { settingsRepository.setFreeModeOnly(value) }
+                    },
+                )
+            }
+            item(key = "anthropic-key") {
+                AnthropicKeyRow(vault = remember { VaultStore(context).vault })
+            }
+
             item(key = "section-about") {
                 SectionHeader(stringResource(R.string.section_about))
             }
@@ -184,6 +206,57 @@ fun SettingsScreen(
 }
 
 @Composable
+/** Anthropic key entry: writes AES-256-GCM ciphertext into the keystore vault. */
+@Composable
+private fun AnthropicKeyRow(vault: ai.kubedroid.core.data.SecretVault) {
+    val scope = rememberCoroutineScope()
+    var key by remember { mutableStateOf("") }
+    var saved by remember { mutableStateOf(false) }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.anthropic_key_label),
+            style = MaterialTheme.typography.labelLarge,
+        )
+        OutlinedTextField(
+            value = key,
+            onValueChange = { key = it; saved = false },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            placeholder = { Text(stringResource(R.string.anthropic_key_hint)) },
+            textStyle = MaterialTheme.typography.bodyMedium,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = {
+                    scope.launch {
+                        if (key.isBlank()) {
+                            vault.delete(VaultKeys.ANTHROPIC_API_KEY)
+                        } else {
+                            vault.set(VaultKeys.ANTHROPIC_API_KEY, key.trim())
+                        }
+                        saved = true
+                        key = ""
+                    }
+                },
+            ) {
+                Text(stringResource(R.string.anthropic_key_save))
+            }
+            if (saved) {
+                Text(
+                    text = stringResource(R.string.anthropic_key_saved),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                )
+            }
+        }
+    }
+}
+
 private fun SectionHeader(title: String) {
     Text(
         text = title,

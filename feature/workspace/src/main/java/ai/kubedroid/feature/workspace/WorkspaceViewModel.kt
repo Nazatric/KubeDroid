@@ -1,0 +1,267 @@
+package ai.kubedroid.feature.workspace
+
+import ai.kubedroid.core.agentbridge.AgentEngine
+import ai.kubedroid.core.agentbridge.AgentEvent
+import ai.kubedroid.core.agentbridge.ClaudeCodeAdapter
+import ai.kubedroid.core.agentbridge.EngineId
+import ai.kubedroid.core.agentbridge.Health
+import ai.kubedroid.core.agentbridge.OpenCodeAdapter
+import ai.kubedroid.core.data.SecretVault
+import ai.kubedroid.core.data.VaultKeys
+import ai.kubedroid.core.sandbox.ContainerRunner
+import ai.kubedroid.core.sandbox.EngineChoice
+import ai.kubedroid.core.sandbox.SandboxPaths
+import ai.kubedroid.core.sandbox.SandboxRuntime
+import android.content.Context
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import java.io.File
+import java.security.SecureRandom
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Android glue for [ChatController]: builds real engines on top of the
+ * booted sandbox, owns per-engine sessions, discovers skills with a one-shot
+ * container exec, and copies attachments into the jail. No fake lists: the
+ * model list comes from the engine, skills from the container, health from
+ * a live handshake.
+ */
+class WorkspaceViewModel(
+    private val appContext: Context,
+    private val vault: SecretVault,
+) : ViewModel() {
+
+    val chat = ChatController(viewModelScope)
+
+    private val _skills = MutableStateFlow<List<String>>(emptyList())
+    val skills: StateFlow<List<String>> = _skills.asStateFlow()
+
+    private val _engineError = MutableStateFlow<String?>(null)
+    val engineError: StateFlow<String?> = _engineError.asStateFlow()
+
+    private var paths: SandboxPaths? = null
+    private val adapters = mutableMapOf<EngineId, AgentEngine>()
+    private val sessions = mutableMapOf<EngineId, String>()
+    private var currentEngineId: EngineId = EngineId.OPENCODE
+    private var started = false
+
+    /** Idempotent: boots the sandbox's chosen engine and loads its models. */
+    fun start() {
+        if (started) return
+        started = true
+        viewModelScope.launch {
+            val engineChoice = SandboxRuntime.state.value.engine
+            if (engineChoice == null) {
+                _engineError.value = "Sandbox engine is not decided yet — finish bootstrap first"
+                return@launch
+            }
+            paths = SandboxPaths.from(appContext)
+            val adapter = ensureAdapter(EngineId.OPENCODE) ?: return@launch
+            attachEngine(EngineId.OPENCODE, adapter)
+            reportHealth(adapter)
+            discoverSkills()
+        }
+    }
+
+    /** Engine pill: abort the active turn, boot the other runtime, resume. */
+    fun switchEngine(target: EngineId) {
+        if (target == currentEngineId) return
+        if (chat.state.value.streaming) chat.abort()
+        viewModelScope.launch {
+            val adapter = ensureAdapter(target) ?: return@launch
+            attachEngine(target, adapter)
+            reportHealth(adapter)
+        }
+    }
+
+    fun refreshHealth() {
+        viewModelScope.launch {
+            adapters[currentEngineId]?.let { reportHealth(it) }
+        }
+    }
+
+    private suspend fun reportHealth(adapter: AgentEngine) {
+        when (val health = adapter.health()) {
+            is Health.Up -> _engineError.value = null
+            is Health.Down -> _engineError.value = health.reason
+        }
+    }
+
+    private suspend fun attachEngine(target: EngineId, adapter: AgentEngine) {
+        currentEngineId = target
+        val sid = sessions.getOrPut(target) { adapter.newSession(PROJECT_DIR) }
+        chat.attach(adapter, sid)
+        chat.setEngineLabel(WorkspaceViewModel.labelFor(target))
+        refreshModels(adapter)
+    }
+
+    private suspend fun refreshModels(adapter: AgentEngine) {
+        runCatching { adapter.listModels() }
+            .onSuccess { models -> chat.setModels(models, chat.state.value.selectedModel) }
+            .onFailure { error ->
+                _engineError.value =
+                    "model list failed: " + (error.message ?: error::class.java.simpleName)
+            }
+    }
+
+    private suspend fun ensureAdapter(target: EngineId): AgentEngine? {
+        adapters[target]?.let { return it }
+        val sandboxPaths = paths ?: return null
+        val engineChoice = SandboxRuntime.state.value.engine ?: return null
+        if (target == EngineId.OPENCODE) ensureOpenCodePassword()
+        val adapter: AgentEngine = when (target) {
+            EngineId.OPENCODE -> OpenCodeAdapter(
+                paths = sandboxPaths,
+                engine = engineChoice,
+                vault = vault,
+            )
+            EngineId.CLAUDE_CODE -> ClaudeCodeAdapter(
+                paths = sandboxPaths,
+                engine = engineChoice,
+                vault = vault,
+            )
+        }
+        adapters[target] = adapter
+        adapter.boot()
+            .onFailure { error ->
+                _engineError.value = error.message ?: error::class.java.simpleName
+            }
+        return adapter
+    }
+
+    private suspend fun ensureOpenCodePassword() {
+        if (vault.get(VaultKeys.OPENCODE_SERVER_PASSWORD) == null) {
+            val bytes = ByteArray(24).also { SecureRandom().nextBytes(it) }
+            vault.set(
+                VaultKeys.OPENCODE_SERVER_PASSWORD,
+                bytes.joinToString("") { "%02x".format(it) },
+            )
+        }
+    }
+
+    /** One-shot container exec: `ls /root/.agents/skills` (real, not curated). */
+    fun discoverSkills() {
+        val sandboxPaths = paths ?: return
+        val engineChoice = SandboxRuntime.state.value.engine ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val runner = ContainerRunner(sandboxPaths)
+                val result = runner.run(
+                    engine = engineChoice,
+                    command = listOf(
+                        "sh", "-c",
+                        "ls -1 /root/.agents/skills 2>/dev/null || true",
+                    ),
+                    timeoutMs = 10_000,
+                )
+                result.output.lineSequence()
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() && !it.contains(' ') }
+                    .toList()
+            }.onSuccess { found -> _skills.value = found }
+                .onFailure { /* skills are optional — absence shows an empty section */ }
+        }
+    }
+
+    fun slashClear() = chat.clear()
+
+    fun slashCompact() {
+        viewModelScope.launch {
+            val adapter = adapters[currentEngineId] ?: return@launch
+            val sid = sessions[currentEngineId] ?: return@launch
+            adapter.compact(sid)
+                .onFailure { error ->
+                    chat.onEvent(
+                        AgentEvent.Failed(
+                            code = "compact",
+                            detail = error.message ?: error::class.java.simpleName,
+                            retryable = false,
+                        ),
+                    )
+                }
+        }
+    }
+
+    /** `/init` is a real prompt preset — both engines initialize by agent action. */
+    fun slashInit() {
+        chat.send(
+            OutgoingTurn(
+                text = "Initialize this project: create the agent instruction file " +
+                    "(AGENTS.md or CLAUDE.md) describing the codebase, build, and conventions.",
+            ),
+        )
+    }
+
+    /**
+     * Copies picked documents into `filesDir/sandbox/inbox/<uuid>_<name>`
+     * (standing jail rule) and returns the guest-visible `inbox/...` paths to
+     * embed in the outgoing message.
+     */
+    suspend fun stageAttachments(uris: List<Uri>): List<String> = withContext(Dispatchers.IO) {
+        val sandboxPaths = paths ?: SandboxPaths.from(appContext)
+        val inbox = File(sandboxPaths.root, "inbox").apply { mkdirs() }
+        uris.mapNotNull { uri ->
+            runCatching {
+                val name = queryDisplayName(uri) ?: "attachment"
+                val safeName = name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80)
+                val target = File(inbox, "${UUID.randomUUID().toString().take(8)}_$safeName")
+                val opened = appContext.contentResolver.openInputStream(uri)
+                    ?: error("cannot open $uri")
+                opened.use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                }
+                "inbox/${target.name}"
+            }.getOrNull()
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String? = runCatching {
+        appContext.contentResolver.query(
+            uri,
+            arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                if (index >= 0) cursor.getString(index) else null
+            } else {
+                null
+            }
+        }
+    }.getOrNull()
+
+    override fun onCleared() {
+        kotlinx.coroutines.runBlocking {
+            adapters.values.forEach { adapter -> runCatching { adapter.shutdown() } }
+        }
+        super.onCleared()
+    }
+
+    companion object {
+        private const val PROJECT_DIR = "/root"
+
+        fun labelFor(id: EngineId): String = when (id) {
+            EngineId.OPENCODE -> "OpenCode"
+            EngineId.CLAUDE_CODE -> "Claude Code"
+        }
+
+        fun factory(context: Context, vault: SecretVault): ViewModelProvider.Factory =
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    require(modelClass.isAssignableFrom(WorkspaceViewModel::class.java))
+                    return WorkspaceViewModel(context.applicationContext, vault) as T
+                }
+            }
+    }
+}

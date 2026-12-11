@@ -93,6 +93,14 @@ interface AgentEngine {
 
     suspend fun abort(sessionId: String)
 
+    /**
+     * Requests an in-session compaction. Engines without a native compaction
+     * endpoint return a failure — the UI surfaces it honestly instead of
+     * pretending the context was compacted.
+     */
+    suspend fun compact(sessionId: String): Result<Unit> =
+        Result.failure(UnsupportedOperationException("${id.name} has no compaction endpoint"))
+
     /** Engine-agnostic session handle for persistence/resume. */
     suspend fun resume(sessionId: String): String
 

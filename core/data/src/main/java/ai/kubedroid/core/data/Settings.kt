@@ -15,17 +15,20 @@ data class UserSettings(
     val oledDark: Boolean,
     val dynamicColor: Boolean,
     val onboardingComplete: Boolean,
+    val freeModeOnly: Boolean,
 )
 
 object SettingsDefaults {
     const val OLED_DARK = true
     const val DYNAMIC_COLOR = false
     const val ONBOARDING_COMPLETE = false
+    const val FREE_MODE_ONLY = false
 
     fun defaultSettings(): UserSettings = UserSettings(
         oledDark = OLED_DARK,
         dynamicColor = DYNAMIC_COLOR,
         onboardingComplete = ONBOARDING_COMPLETE,
+        freeModeOnly = FREE_MODE_ONLY,
     )
 }
 
@@ -36,6 +39,7 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
 private val KEY_OLED_DARK = booleanPreferencesKey("oled_dark")
 private val KEY_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
 private val KEY_ONBOARDING_COMPLETE = booleanPreferencesKey("onboarding_complete")
+private val KEY_FREE_MODE_ONLY = booleanPreferencesKey("free_mode_only")
 
 class SettingsRepository(private val dataStore: DataStore<Preferences>) {
 
@@ -46,6 +50,8 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
                 dynamicColor = prefs[KEY_DYNAMIC_COLOR] ?: SettingsDefaults.DYNAMIC_COLOR,
                 onboardingComplete = prefs[KEY_ONBOARDING_COMPLETE]
                     ?: SettingsDefaults.ONBOARDING_COMPLETE,
+                freeModeOnly = prefs[KEY_FREE_MODE_ONLY]
+                    ?: SettingsDefaults.FREE_MODE_ONLY,
             )
         }
         .distinctUntilChanged()
@@ -60,6 +66,10 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
 
     suspend fun setOnboardingComplete(complete: Boolean) {
         dataStore.edit { it[KEY_ONBOARDING_COMPLETE] = complete }
+    }
+
+    suspend fun setFreeModeOnly(enabled: Boolean) {
+        dataStore.edit { it[KEY_FREE_MODE_ONLY] = enabled }
     }
 }
 

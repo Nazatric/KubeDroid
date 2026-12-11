@@ -49,6 +49,7 @@ fun PreflightScreen(
     systemInfo: SystemInfoProvider,
     onOpenAppSettings: () -> Unit,
     onRestartSetup: () -> Unit,
+    onEnterWorkspace: () -> Unit,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var facts by remember { mutableStateOf<SystemFacts?>(null) }
@@ -161,6 +162,16 @@ fun PreflightScreen(
                 }
             }
 
+            item(key = "enter-workspace") {
+                if (verdict?.ready == true) {
+                    Button(
+                        onClick = onEnterWorkspace,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.preflight_enter_workspace))
+                    }
+                }
+            }
             item(key = "recheck") {
                 Button(
                     onClick = { scope.launch { refresh() } },

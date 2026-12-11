@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="workspace_settings">Settings</string>
+    <string name="engine_opencode">OpenCode</string>
+    <string name="engine_claude">Claude Code</string>
+    <string name="model_pick">Model</string>
+    <string name="mode_plan">Plan</string>
+    <string name="mode_build">Build</string>
+    <string name="thinking_label">Thinking</string>
+    <string name="thinking_show">Show</string>
+    <string name="thinking_hide">Hide</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_close">Close</string>
+    <string name="composer_slash">Slash commands</string>
+    <string name="composer_attach">Attach file</string>
+    <string name="composer_hint">Message the agent</string>
+    <string name="composer_stop">Stop generation</string>
+    <string name="composer_send">Send</string>
+    <string name="sheet_models">Models</string>
+    <string name="sheet_models_empty">This engine reported no models</string>
+    <string name="sheet_models_default_provider">default</string>
+    <string name="badge_free">FREE</string>
+    <string name="badge_selected">selected</string>
+    <string name="sheet_slash">Commands</string>
+    <string name="slash_models_desc">pick a model</string>
+    <string name="slash_clear_desc">clear the feed</string>
+    <string name="slash_compact_desc">compact this session</string>
+    <string name="slash_init_desc">initialize project docs</string>
+    <string name="slash_skills_header">Skills in container</string>
+    <string name="slash_skill_desc">insert into message</string>
+    <string name="raw_shell_title">Raw shell</string>
+    <string name="raw_shell_run">Run</string>
+</resources>

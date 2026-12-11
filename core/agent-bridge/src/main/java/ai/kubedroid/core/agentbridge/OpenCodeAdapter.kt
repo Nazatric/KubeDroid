@@ -252,6 +252,17 @@ class OpenCodeAdapter(
         }
     }
 
+    override suspend fun compact(sessionId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            requirePrefix()
+            val headers = OpenCodeProtocol.authHeaders(password)
+            val result = transport.post("$baseUrl/session/$sessionId/compact", headers, "{}")
+            if (result.status !in 200..299) {
+                error("compact HTTP ${result.status}: ${result.body.take(300)}")
+            }
+        }
+    }
+
     override suspend fun resume(sessionId: String): String = sessionId
 
     override suspend fun health(): Health = withContext(Dispatchers.IO) {

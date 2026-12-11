@@ -99,4 +99,50 @@ class SandboxCommandTest {
         assertTrue(resolv.readText().contains("nameserver 8.8.8.8"))
         assertTrue(resolv.readText().contains("nameserver 1.1.1.1"))
     }
+
+    @Test
+    fun `opencode serve carries auth env and jail-safe args`() {
+        val cmd = SandboxCommand.opencodeServe(
+            paths = paths(),
+            engine = EngineChoice.PROOT,
+            port = 4096,
+            username = "opencode",
+            password = "secret",
+        )
+        assertTrue(cmd.args.contains("serve"))
+        assertTrue(cmd.args.contains("--hostname"))
+        assertEquals("secret", cmd.environment["OPENCODE_SERVER_PASSWORD"])
+        assertEquals("secret", cmd.environment["OPENCODE_PASSWORD"])
+        assertEquals("opencode", cmd.environment["OPENCODE_SERVER_USERNAME"])
+        SandboxCommand.assertNoHostStorage(cmd.args)
+    }
+
+    @Test
+    fun `claude print builds stream-json flags inside the chosen engine`() {
+        val cmd = SandboxCommand.claudePrint(
+            paths = paths(),
+            engine = EngineChoice.SHROOT,
+            claudeArgs = listOf("--verbose", "--output-format", "stream-json"),
+            extraEnv = mapOf("ANTHROPIC_API_KEY" to "k"),
+        )
+        assertTrue(cmd.args.contains("claude"))
+        assertTrue(cmd.args.contains("-p"))
+        assertTrue(cmd.args.contains("stream-json"))
+        assertTrue(cmd.args.any { it.endsWith("shroot") || it.contains("shroot") })
+        assertEquals("k", cmd.environment["ANTHROPIC_API_KEY"])
+        SandboxCommand.assertNoHostStorage(cmd.args)
+    }
+
+    @Test
+    fun `inEngine merges extra env without dropping engine env`() {
+        val cmd = SandboxCommand.inEngine(
+            paths = paths(),
+            engine = EngineChoice.PROOT,
+            command = listOf("sh"),
+            extraEnv = mapOf("EXTRA_VALUE" to "1"),
+        )
+        assertEquals("1", cmd.environment["EXTRA_VALUE"])
+        assertTrue(cmd.environment.containsKey("PROOT_LOADER"))
+        assertTrue(cmd.environment.containsKey("LD_LIBRARY_PATH"))
+    }
 }

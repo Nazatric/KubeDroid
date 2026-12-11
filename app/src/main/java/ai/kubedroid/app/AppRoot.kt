@@ -13,9 +13,10 @@ import ai.kubedroid.feature.bootstrap.BootstrapScreen
 import ai.kubedroid.feature.onboarding.OnboardingScreen
 import ai.kubedroid.feature.onboarding.PreflightScreen
 import ai.kubedroid.feature.settings.SettingsScreen
+import ai.kubedroid.feature.workspace.WorkspaceScreen
 import kotlinx.coroutines.launch
 
-enum class Route { ONBOARDING, BOOTSTRAP, PREFLIGHT }
+enum class Route { ONBOARDING, BOOTSTRAP, PREFLIGHT, WORKSPACE }
 
 /**
  * Navigation graph: onboarding -> Linux sandbox bootstrap -> pre-flight
@@ -51,11 +52,17 @@ fun AppRoot(graph: AppGraph, settings: UserSettings) {
         mainRoute == Route.BOOTSTRAP -> BootstrapScreen(
             onDone = { mainRoute = Route.PREFLIGHT },
         )
-        else -> PreflightScreen(
+        mainRoute == Route.PREFLIGHT -> PreflightScreen(
             checker = graph.permissionChecker,
             systemInfo = graph.systemInfo,
             onOpenAppSettings = { settingsOpen = true },
             onRestartSetup = { mainRoute = Route.ONBOARDING },
+            onEnterWorkspace = { mainRoute = Route.WORKSPACE },
         )
+        mainRoute == Route.WORKSPACE -> WorkspaceScreen(
+            onOpenSettings = { settingsOpen = true },
+            onBackToSetup = { mainRoute = Route.ONBOARDING },
+        )
+        else -> Unit
     }
 }

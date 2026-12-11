@@ -25,12 +25,17 @@ def convert(svg: str) -> str:
         svg,
     ):
         paths.append(f"M{x1},{y1} L{x2},{y2}")
-    # <rect x y width height rx> -> rounded-rect path (lucide pause, etc.).
-    for x, y, w, h, rx in re.findall(
-        r'<rect\s+x="([\d.\-]+)"\s+y="([\d.\-]+)"\s+width="([\d.\-]+)"'
-        r'\s+height="([\d.\-]+)"(?:\s+rx="([\d.\-]+))?"',
-        svg,
-    ):
+    # <rect ...> -> rounded-rect path (lucide pause/square etc.). Attribute
+    # order varies between lucide versions, so parse the tag generically.
+    for tag in re.findall(r'<rect\s+[^>]*?/?>', svg):
+        def attr(name, default=None):
+            found = re.search(rf'{name}="([\d.\-]+)"', tag)
+            return found.group(1) if found else default
+        x, y = attr("x", "0"), attr("y", "0")
+        w, h = attr("width"), attr("height")
+        rx = attr("rx", "0")
+        if w is None or h is None:
+            continue
         r = float(rx or 0)
         if r == 0:
             paths.append(f"M{x},{y} h{w} v{h} h{-float(w)} Z")

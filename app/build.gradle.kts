@@ -74,7 +74,9 @@ dependencies {
     implementation(project(":core:data"))
     implementation(project(":core:design"))
     implementation(project(":core:sandbox"))
+    implementation(project(":core:agent-bridge"))
     implementation(project(":feature:onboarding"))
+    implementation(project(":feature:workspace"))
     implementation(project(":feature:settings"))
     implementation(project(":feature:bootstrap"))
 
