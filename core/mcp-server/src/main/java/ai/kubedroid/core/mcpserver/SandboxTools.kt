@@ -230,8 +230,8 @@ class SandboxTools(
             printf 'disk='; df -P / 2>/dev/null | awk 'NR==2{print $3"/"$2" ("$5")"}' || echo unknown
             printf 'xvfb='; test -S /tmp/.X11-unix/X1 && echo yes || echo no
             printf 'skills='; ls -1 /root/.agents/skills 2>/dev/null | wc -l
-            printf 'mcp_opencode='; jq '(.mcp//{})|length' "\$HOME/.config/opencode/opencode.json" 2>/dev/null || echo 0
-            printf 'mcp_claude='; jq '(.mcpServers//{})|length' "\$HOME/.claude/.mcp.json" 2>/dev/null || echo 0
+            printf 'mcp_opencode='; jq '(.mcp//{})|length' "${'$'}HOME/.config/opencode/opencode.json" 2>/dev/null || echo 0
+            printf 'mcp_claude='; jq '(.mcpServers//{})|length' "${'$'}HOME/.claude/.mcp.json" 2>/dev/null || echo 0
         """.trimIndent()
 
         internal fun parseMeasurements(output: String): Map<String, String> {

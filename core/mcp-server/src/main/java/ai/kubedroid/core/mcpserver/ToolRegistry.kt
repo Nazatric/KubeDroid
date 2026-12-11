@@ -2,6 +2,7 @@ package ai.kubedroid.core.mcpserver
 
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /**
  * One MCP tool: SDK-free description so Milestone 5 can register every
