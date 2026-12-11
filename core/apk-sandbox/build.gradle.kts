@@ -1,5 +1,7 @@
 plugins {
     alias(libs.plugins.android.library)
+    // @Serializable codegen for AgentProtocol/Snapshot wire types.
+    alias(libs.plugins.serialization)
 }
 
 android {

@@ -23,8 +23,10 @@ object AgentClient {
         withTimeout(timeoutMs) {
             LocalSocket().use { socket ->
                 socket.connect(
-                    LocalSocketAddress(AgentProtocol.SOCKET_NAME),
-                    LocalSocketAddress.Namespace.ABSTRACT,
+                    LocalSocketAddress(
+                        AgentProtocol.SOCKET_NAME,
+                        LocalSocketAddress.Namespace.ABSTRACT,
+                    ),
                 )
                 socket.soTimeout = timeoutMs.toInt()
                 val writer = BufferedWriter(OutputStreamWriter(socket.outputStream, Charsets.UTF_8))
