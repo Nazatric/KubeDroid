@@ -2,7 +2,7 @@ package ai.kubedroid.core.mcpserver
 
 import ai.kubedroid.core.sandbox.ContainerRunner
 import ai.kubedroid.core.sandbox.EngineChoice
-import ai.kubedroid.core.sandbox.EngineProbe
+import ai.kubedroid.core.sandbox.execCapture
 import ai.kubedroid.core.sandbox.SandboxCommand
 import ai.kubedroid.core.sandbox.SandboxPaths
 import java.io.File
@@ -204,7 +204,7 @@ class SandboxTools(
         EngineChoice.PROOT -> File(paths.rootfs, relative)
         EngineChoice.SHROOT -> {
             val result = runCatching {
-                EngineProbe.execCapture(shrootPathCommand(), PATH_RESOLVE_TIMEOUT_MS)
+                execCapture(shrootPathCommand(), PATH_RESOLVE_TIMEOUT_MS)
             }.getOrNull()
             val root = result?.output?.trim()?.takeIf { it.isNotEmpty() && result.exitCode == 0 }
             root?.let { File(it, relative) }
@@ -227,7 +227,7 @@ class SandboxTools(
         /** One-shot `key=value` inventory of the live container. */
         internal val STATUS_SCRIPT = """
             printf 'uptime='; cut -d' ' -f1 /proc/uptime 2>/dev/null || echo unknown
-            printf 'disk='; df -P / 2>/dev/null | awk 'NR==2{print \$3"/"\$2" ("\$5")"}' || echo unknown
+            printf 'disk='; df -P / 2>/dev/null | awk 'NR==2{print $3"/"$2" ("$5")"}' || echo unknown
             printf 'xvfb='; test -S /tmp/.X11-unix/X1 && echo yes || echo no
             printf 'skills='; ls -1 /root/.agents/skills 2>/dev/null | wc -l
             printf 'mcp_opencode='; jq '(.mcp//{})|length' "\$HOME/.config/opencode/opencode.json" 2>/dev/null || echo 0

@@ -124,11 +124,11 @@ object KubedroidMcpHost {
      */
     private fun Application.bearerGate(expected: String) {
         intercept(ApplicationCallPipeline.Call) {
-            val path = call.request.path()
+            val path = context.request.path()
             if (path == McpEndpoint.PATH || path.startsWith("${McpEndpoint.PATH}/")) {
-                val auth = call.request.headers[HttpHeaders.Authorization]
+                val auth = context.request.headers[HttpHeaders.Authorization]
                 if (auth != "Bearer $expected") {
-                    call.respondText(
+                    context.respondText(
                         text = "unauthorized",
                         status = HttpStatusCode.Unauthorized,
                         contentType = ContentType.Text.Plain,
