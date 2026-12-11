@@ -256,6 +256,7 @@ private fun AnthropicKeyRow(vault: ai.kubedroid.core.data.SecretVault) {
     }
 }
 
+@Composable
 private fun SectionHeader(title: String) {
     Text(
         text = title,
