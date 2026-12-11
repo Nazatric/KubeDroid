@@ -1,6 +1,8 @@
 package ai.kubedroid.feature.workspace
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -120,7 +122,7 @@ private fun EnginePill(label: String, selected: Boolean, onClick: () -> Unit) {
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EffortSelector(
     selected: String,
@@ -128,19 +130,17 @@ private fun EffortSelector(
     modifier: Modifier = Modifier,
 ) {
     val efforts = listOf("off", "low", "medium", "high", "max")
-    // Segmented control for engine-normalized effort ids (ARCHITECTURE §5).
-    androidx.compose.material3.SegmentedButtonRow(modifier = modifier) {
-        efforts.forEachIndexed { index, effort ->
-            androidx.compose.material3.SegmentedButton(
+    // Wrapped chips: engine-normalized effort ids (ARCHITECTURE §5).
+    FlowRow(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        efforts.forEach { effort ->
+            FilterChip(
                 selected = selected == effort,
                 onClick = { onSelected(effort) },
-                shape = androidx.compose.material3.SegmentedButtonDefaults.itemShape(
-                    index = index,
-                    count = efforts.size,
-                ),
-            ) {
-                Text(effort, style = MaterialTheme.typography.labelSmall)
-            }
+                label = { Text(effort, style = MaterialTheme.typography.labelSmall) },
+            )
         }
     }
 }

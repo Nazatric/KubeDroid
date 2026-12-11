@@ -66,13 +66,13 @@ fun RawShellDrawer(
         }
         if (open) {
             val tail = lines.takeLast(60)
-            androidx.compose.foundation.lazy.LazyColumn(
+            LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 180.dp)
                     .padding(top = 6.dp),
             ) {
-                androidx.compose.foundation.lazy.items(tail, key = { it.id }) { line ->
+                items(tail, key = { it.id }) { line ->
                     Text(
                         text = line.text,
                         style = MaterialTheme.typography.bodySmall,
