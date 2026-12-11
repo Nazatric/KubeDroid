@@ -159,7 +159,7 @@ class ClaudeCodeAdapter(
         try {
             OutputStreamWriter(process.outputStream, Charsets.UTF_8).use { writer ->
                 writer.write(userMessageLine(text))
-                writer.write('\n')
+                writer.write("\n")
                 writer.flush()
             }
             process.inputStream.bufferedReader().use { reader ->

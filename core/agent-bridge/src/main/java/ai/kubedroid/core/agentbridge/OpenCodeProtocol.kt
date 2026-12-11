@@ -99,6 +99,7 @@ object OpenCodeProtocol {
                 val name = (obj["id"] as? JsonPrimitive)?.contentOrNull ?: defaultProvider
                 collectModels(obj, name, into)
             }
+            else -> Unit
         }
         val models = element["models"]
         when (models) {
@@ -111,6 +112,7 @@ object OpenCodeProtocol {
                 val id = (obj["id"] as? JsonPrimitive)?.contentOrNull ?: continue
                 addModel(obj, id, defaultProvider, into)
             }
+            else -> Unit
         }
         if (providers == null && models == null) {
             for ((key, value) in element) {

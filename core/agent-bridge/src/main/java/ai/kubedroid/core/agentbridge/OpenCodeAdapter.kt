@@ -142,7 +142,7 @@ class OpenCodeAdapter(
         val headers = OpenCodeProtocol.authHeaders(password)
         val body = json.encodeToString(
             JsonObject.serializer(),
-            JsonObject(mapOf("directory" to json.parseToJsonElement(jsonString(projectDir)))),
+            JsonObject(mapOf("directory" to json.parseToJsonElement(OpenCodeProtocol.jsonString(projectDir)))),
         )
         val result = transport.post(baseUrl + "/session", headers, body)
         if (result.status !in 200..299) {

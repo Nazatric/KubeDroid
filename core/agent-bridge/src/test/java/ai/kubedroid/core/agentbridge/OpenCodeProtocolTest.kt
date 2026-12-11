@@ -57,7 +57,7 @@ class OpenCodeProtocolTest {
         )
         val parsed = json.parseToJsonElement(body).jsonObject
         assertEquals("plan", parsed["agent"]?.toString()?.trim('"'))
-        val parts = parsed["parts"]!!.jsonObject
+        val parts = (parsed["parts"] as kotlinx.serialization.json.JsonArray)[0].jsonObject
         assertEquals("hi \"there\"\nline2", parts["text"]?.toString()?.trim('"'))
         val modelObj = parsed["model"]!!.jsonObject
         assertEquals("anthropic", modelObj["provider"]?.toString()?.trim('"'))
