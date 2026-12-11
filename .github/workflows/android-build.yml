@@ -80,6 +80,15 @@ jobs:
           echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/kubedroid-release.keystore" >> "$GITHUB_ENV"
           echo "Release keystore decoded."
 
+      - name: Accept SDK licenses and install NDK
+        run: |
+          set -o pipefail
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n1)
+          if [ -z "$SDKMANAGER" ]; then echo "::error::sdkmanager not found under $ANDROID_HOME"; exit 1; fi
+          yes | "$SDKMANAGER" --licenses > "$RUNNER_TEMP/licenses.log" 2>&1 || true
+          # Vendored Bcore builds with ndkBuild and pins this exact NDK.
+          "$SDKMANAGER" --install "ndk;29.0.13846066"
+
       - name: Gradle configuration check
         run: |
           set -o pipefail
