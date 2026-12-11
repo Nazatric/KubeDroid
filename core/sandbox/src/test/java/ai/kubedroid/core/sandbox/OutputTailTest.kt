@@ -37,14 +37,17 @@ class OutputTailTest {
     @Test
     fun `real npm-style failure keeps the diagnostic end`() {
         val text = buildString {
-            repeat(50) { appendLine("npm sill idealTree") }
+            repeat(50) { appendLine("npm sill idealTree $it") }
             appendLine("npm error code EACCES")
             appendLine("npm error path /usr/local/lib/node_modules")
         }
         val tail = OutputTail.render(text)
         assertTrue(tail.endsWith("npm error path /usr/local/lib/node_modules"))
         assertTrue(tail.contains("npm error code EACCES"))
-        assertTrue("npm sill idealTree" !in tail)
+        // The earliest lines fell out of the window…
+        assertTrue("idealTree 0" !in tail)
+        // …while the last verbose line still made the cut.
+        assertTrue("idealTree 49" in tail)
     }
 
     @Test
@@ -55,7 +58,7 @@ class OutputTailTest {
         ring.offer("   ")
         val lines = ring.render().lines()
         assertEquals(OutputTail.LIMIT, lines.size)
-        assertEquals("line 90", lines.first())
+        assertEquals("line 85", lines.first())
         assertEquals("line 99", lines.last())
     }
 

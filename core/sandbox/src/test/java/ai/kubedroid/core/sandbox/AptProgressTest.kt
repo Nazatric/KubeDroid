@@ -31,15 +31,23 @@ class AptProgressTest {
         val get = parser.onLine("Get:1 http://archive.ubuntu.com noble/main arm64 python3 [50 kB]")
         assertEquals(1, get!!.current)
         assertEquals("downloading", get.phase)
-
+        parser.onLine("Get:2 http://archive.ubuntu.com noble/main arm64 python3.12 [50 kB]")
         val unpack = parser.onLine("Unpacking python3 (3.12.3-0ubuntu2) ...")
+        // High-water mark:2 fetched,1 unpacked → the bar stays at2 and
+        // flips to the unpacking phase (counters never sum or regress).
         assertEquals(2, unpack!!.current)
         assertEquals("unpacking", unpack.phase)
-
         val setup = parser.onLine("Setting up python3 (3.12.3-0ubuntu2) ...")
-        assertEquals(3, setup!!.current)
+        assertEquals(2, setup!!.current)
         assertEquals("configuring", setup.phase)
-        assertEquals(1f, setup.fraction, 0.001f)
+        // Remaining packages unpack, then configure → the bar completes.
+        parser.onLine("Unpacking python3.12 (3.12.3-0ubuntu2) ...")
+        parser.onLine("Unpacking git (1:2.43.0-1ubuntu7) ...")
+        parser.onLine("Setting up python3.12 (3.12.3-0ubuntu2) ...")
+        val done = parser.onLine("Setting up git (1:2.43.0-1ubuntu7) ...")
+        assertEquals(3, done!!.current)
+        assertEquals("configuring", done.phase)
+        assertEquals(1f, done.fraction, 0.001f)
     }
 
     @Test
