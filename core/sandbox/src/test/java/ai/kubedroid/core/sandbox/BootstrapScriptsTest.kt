@@ -145,7 +145,7 @@ class BootstrapScriptsTest {
     fun `looksGzip detects the gzip magic and rejects raw ELF`() {
         val gzip = File.createTempFile("gzip", ".bin").apply {
             deleteOnExit()
-            writeBytes(byteArrayOf(0x1f, 0x8b, 0x08, 0x00))
+            writeBytes(byteArrayOf(0x1f.toByte(), 0x8b.toByte(), 0x08, 0x00))
         }
         val elf = File.createTempFile("elf", ".bin").apply {
             deleteOnExit()
@@ -160,7 +160,7 @@ class BootstrapScriptsTest {
     // ------------------------------------------------------------ skill stage
 
     @Test
-    fun `skill script locates SKILL.md dynamically and links all three agent paths`() {
+    fun `skill script locates the skill file dynamically and links all three agent paths`() {
         val script = BootstrapScripts.skillScript()
         // Dynamic location — never a hardcoded package/… path (the npm
         // tarball nests the skill under skills/unslop-anything/).
