@@ -144,7 +144,7 @@ class ApkTools(private val context: Context?) {
         schema = toolSchema(buildJsonObject {}),
     ) {
         agentGuard() ?: run {
-            val wire = AgentClient.payload(AgentProtocol.Request.Snapshot(newId()))
+            val wire = AgentClient.payload(AgentProtocol.Request(newId(), "snapshot"))
             ToolOutcome.Text(Snapshot.fromWire(wire).toDisplayString())
         }
     }
@@ -158,7 +158,7 @@ class ApkTools(private val context: Context?) {
         val x = args.int("x") ?: return@McpToolSpec argError("apk_tap", "x")
         val y = args.int("y") ?: return@McpToolSpec argError("apk_tap", "y")
         agentGuard() ?: run {
-            ToolOutcome.Text(diffRender(AgentClient.payload(AgentProtocol.Request.Tap(newId(), x, y))))
+            ToolOutcome.Text(diffRender(AgentClient.payload(AgentProtocol.Request(newId(), "tap", x = x, y = y))))
         }
     }
 
@@ -187,7 +187,10 @@ class ApkTools(private val context: Context?) {
         val duration = (args.int("duration_ms") ?: 300).toLong().coerceIn(50, 5_000)
         agentGuard() ?: run {
             val payload = AgentClient.payload(
-                AgentProtocol.Request.Swipe(newId(), x1, y1, x2, y2, duration),
+                AgentProtocol.Request(
+                    newId(), "swipe",
+                    x1 = x1, y1 = y1, x2 = x2, y2 = y2, durationMs = duration,
+                ),
             )
             ToolOutcome.Text(diffRender(payload))
         }
@@ -209,7 +212,7 @@ class ApkTools(private val context: Context?) {
     ) { args ->
         val text = args.string("text") ?: return@McpToolSpec argError("apk_type", "text")
         agentGuard() ?: run {
-            ToolOutcome.Text(diffRender(AgentClient.payload(AgentProtocol.Request.Type(newId(), text))))
+            ToolOutcome.Text(diffRender(AgentClient.payload(AgentProtocol.Request(newId(), "type", text = text))))
         }
     }
 
@@ -235,7 +238,7 @@ class ApkTools(private val context: Context?) {
         val keycode = args.int("keycode") ?: return@McpToolSpec argError("apk_key", "keycode")
         val meta = args.int("meta_state") ?: 0
         agentGuard() ?: run {
-            ToolOutcome.Text(diffRender(AgentClient.payload(AgentProtocol.Request.Key(newId(), keycode, meta))))
+            ToolOutcome.Text(diffRender(AgentClient.payload(AgentProtocol.Request(newId(), "key", keyCode = keycode, metaState = meta))))
         }
     }
 
@@ -254,7 +257,7 @@ class ApkTools(private val context: Context?) {
     ) { args ->
         val maxWidth = (args.int("max_width") ?: 800).coerceIn(64, 1600)
         agentGuard() ?: run {
-            val base64 = AgentClient.payload(AgentProtocol.Request.Screenshot(newId(), maxWidth))
+            val base64 = AgentClient.payload(AgentProtocol.Request(newId(), "screenshot", maxWidth = maxWidth))
             ToolOutcome.Multi(
                 parts = listOf(
                     ToolOutcome.Text("captured sandboxed activity frame (max width $maxWidth px)"),

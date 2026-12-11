@@ -35,7 +35,7 @@ object AgentClient {
                 writer.flush()
                 val reader = BufferedReader(InputStreamReader(socket.inputStream, Charsets.UTF_8))
                 val line = reader.readLine()
-                    ?: return@withTimeout AgentProtocol.Response.Error(
+                    ?: return@withTimeout AgentProtocol.error(
                         request.id,
                         "agent closed the connection without a response",
                     )
@@ -44,11 +44,10 @@ object AgentClient {
         }
     }
 
-    /** Convenience: payload of [AgentProtocol.Response.Ok] or throws the error. */
+    /** Convenience: payload of a successful response or throws the error. */
     suspend fun payload(request: AgentProtocol.Request, timeoutMs: Long = 10_000): String {
-        when (val response = request(request, timeoutMs)) {
-            is AgentProtocol.Response.Ok -> return response.payload
-            is AgentProtocol.Response.Error -> throw IllegalStateException(response.message)
-        }
+        val response = request(request, timeoutMs)
+        if (!response.ok) throw IllegalStateException(response.message)
+        return response.payload
     }
 }

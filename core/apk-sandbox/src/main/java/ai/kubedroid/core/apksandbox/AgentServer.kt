@@ -52,7 +52,7 @@ object AgentServer {
             val response = try {
                 runBlocking { dispatch(AgentProtocol.decodeRequest(line)) }
             } catch (t: Throwable) {
-                AgentProtocol.Response.Error("?", t.message ?: t::class.java.simpleName)
+                AgentProtocol.error("?", t.message ?: t::class.java.simpleName)
             }
             writer.write(AgentProtocol.encodeResponse(response))
             writer.newLine()
@@ -64,32 +64,31 @@ object AgentServer {
 
     private suspend fun dispatch(request: AgentProtocol.Request): AgentProtocol.Response {
         val ok: (String) -> AgentProtocol.Response = { payload ->
-            AgentProtocol.Response.Ok(request.id, payload)
+            AgentProtocol.ok(request.id, payload)
         }
         return try {
-            when (request) {
-                is AgentProtocol.Request.Snapshot -> ok(SandboxUiAgent.snapshot().toWire())
-                is AgentProtocol.Request.SnapshotDiff -> {
+            when (request.op) {
+                "snapshot" -> ok(SandboxUiAgent.snapshot().toWire())
+                "diff" -> {
                     val result = SandboxUiAgent.snapshotDiff()
                     ok(diffPayload(result.previousActivity, result.snapshot, result.diff).toWire())
                 }
-                is AgentProtocol.Request.Tap -> ok(actionDiff {
-                    SandboxUiAgent.tap(request.x, request.y)
-                })
-                is AgentProtocol.Request.Swipe -> ok(actionDiff {
+                "tap" -> ok(actionDiff { SandboxUiAgent.tap(request.x, request.y) })
+                "swipe" -> ok(actionDiff {
                     SandboxUiAgent.swipe(
                         request.x1, request.y1, request.x2, request.y2, request.durationMs,
                     )
                 })
-                is AgentProtocol.Request.Type -> ok(actionDiff { SandboxUiAgent.type(request.text) })
-                is AgentProtocol.Request.Key -> ok(actionDiff {
+                "type" -> ok(actionDiff { SandboxUiAgent.type(request.text) })
+                "key" -> ok(actionDiff {
                     SandboxUiAgent.key(request.keyCode, request.metaState)
                 })
-                is AgentProtocol.Request.Screenshot -> ok(SandboxUiAgent.screenshot(request.maxWidth).first)
-                is AgentProtocol.Request.Status -> ok(SandboxUiAgent.statusJson())
+                "screenshot" -> ok(SandboxUiAgent.screenshot(request.maxWidth).first)
+                "status" -> ok(SandboxUiAgent.statusJson())
+                else -> AgentProtocol.error(request.id, "unknown op '${request.op}'")
             }
         } catch (t: Throwable) {
-            AgentProtocol.Response.Error(request.id, t.message ?: t::class.java.simpleName)
+            AgentProtocol.error(request.id, t.message ?: t::class.java.simpleName)
         }
     }
 }
