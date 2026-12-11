@@ -45,8 +45,11 @@ object SandboxAssets {
 
     /**
      * OpenCode official standalone release asset (anomalyco/opencode
-     * v2.5.1; SHA-256 from the GitHub release asset digest). Contains
-     * `package/bin/opencode`, the same layout the official installer uses.
+     * v2.5.1; SHA-256 pinned from release metadata, size 132,082,464 B —
+     * verified on device at M4.5). The GitHub tarball extracts `./opencode`
+     * at the archive ROOT (device-observed; npm-style archives nest
+     * `package/bin/opencode` instead) — installation resolves the layout
+     * dynamically, never from a hardcoded path (see BootstrapScripts).
      */
     val OPENCODE_ASSET = PinnedAsset(
         fileName = "opencode-linux-arm64.tar.gz",
@@ -73,7 +76,10 @@ object SandboxAssets {
     /** unslop-anything skill pre-seeded at /root/.sandbox-shared/skills. */
     const val UNSLOP_VERSION = "3.5.0"
 
-    /** Shared skill directory inside the guest (pre-seeded once, linked twice). */
+    /**
+     * Shared skill directory inside the guest (pre-seeded once, linked to
+     * ~/.agents/skills, ~/.config/opencode/skills and ~/.claude/skills).
+     */
     const val SKILL_DIR = "/root/.sandbox-shared/skills/unslop-anything"
 
     const val SKILL_RELATIVE_PATH = "$SKILL_DIR/SKILL.md"

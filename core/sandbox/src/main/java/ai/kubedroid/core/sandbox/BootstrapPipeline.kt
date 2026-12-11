@@ -530,46 +530,51 @@ class BootstrapPipeline(
         // straight into the container's /usr/local/bin.
         setDetail("downloading OpenCode ${SandboxAssets.OPENCODE_VERSION} (standalone linux-arm64)")
         val opencodeArchive = download(SandboxAssets.OPENCODE_ASSET)
-        setDetail("installing opencode → /usr/local/bin")
-        val opencodeInstall = runner().feedFile(
+        setDetail("installing opencode → /usr/local/bin (archive layout resolved dynamically)")
+        installArchive(
             engine = engine,
-            command = listOf(
-                "sh", "-c",
-                "set -e; d=\$(mktemp -d); tar -xzf - -C \"\$d\"; " +
-                    "mkdir -p /usr/local/bin; " +
-                    "cp \"\$d\"/package/bin/* /usr/local/bin/; " +
-                    "rm -rf \"\$d\"; echo OPENCODE_OK",
-            ),
-            input = opencodeArchive,
-            timeoutMs = 15 * 60_000,
-            onLine = ::liveDetail,
+            archive = opencodeArchive,
+            binaryName = "opencode",
+            target = "/usr/local/bin/opencode",
+            verifyCommand = "opencode --version",
+            label = "opencode",
         )
-        if (!opencodeInstall.succeeded || "OPENCODE_OK" !in opencodeInstall.output) {
-            throw IOException(
-                "opencode install failed (exit ${opencodeInstall.exitCode}): " +
-                    opencodeInstall.diagnostics(),
-            )
-        }
 
         setDetail("downloading Claude Code ${SandboxAssets.CLAUDE_CODE_VERSION} (linux-arm64)")
         val claudeBinary = download(SandboxAssets.CLAUDE_ASSET)
         setDetail("installing claude → /usr/local/bin")
-        val claudeInstall = runner().feedFile(
-            engine = engine,
-            command = listOf(
-                "sh", "-c",
-                "set -e; cat > /usr/local/bin/claude && " +
-                    "chmod 755 /usr/local/bin/claude && echo CLAUDE_OK",
-            ),
-            input = claudeBinary,
-            timeoutMs = 15 * 60_000,
-            onLine = ::liveDetail,
-        )
-        if (!claudeInstall.succeeded || "CLAUDE_OK" !in claudeInstall.output) {
-            throw IOException(
-                "claude install failed (exit ${claudeInstall.exitCode}): " +
-                    claudeInstall.diagnostics(),
+        // The pinned channel serves the raw ELF (Anthropic bootstrap.sh
+        // downloads it directly); if it ever ships gzipped, extract the
+        // archive dynamically instead of writing a gzip stream to disk.
+        if (BootstrapScripts.looksGzip(claudeBinary)) {
+            installArchive(
+                engine = engine,
+                archive = claudeBinary,
+                binaryName = "claude",
+                target = "/usr/local/bin/claude",
+                verifyCommand = "claude --version",
+                label = "claude",
             )
+        } else {
+            val claudeInstall = runner().feedFile(
+                engine = engine,
+                command = listOf(
+                    "sh", "-c",
+                    BootstrapScripts.rawBinaryInstallScript(
+                        target = "/usr/local/bin/claude",
+                        verifyCommand = "claude --version",
+                    ),
+                ),
+                input = claudeBinary,
+                timeoutMs = 15 * 60_000,
+                onLine = ::liveDetail,
+            )
+            if (!claudeInstall.succeeded || "INSTALL_OK" !in claudeInstall.output) {
+                throw IOException(
+                    "claude install failed (exit ${claudeInstall.exitCode}): " +
+                        claudeInstall.diagnostics(),
+                )
+            }
         }
 
         val verify = runner().sh(
@@ -589,29 +594,17 @@ class BootstrapPipeline(
 
     private suspend fun runSkill() {
         val engine = requireEngine()
-        val script = """
-            set -e
-            cd /tmp
-            npm pack unslop-anything@${SandboxAssets.UNSLOP_VERSION} >/dev/null
-            mkdir -p ${SandboxAssets.SKILL_DIR}
-            tar -xzf unslop-anything-${SandboxAssets.UNSLOP_VERSION}.tgz \
-                -C ${SandboxAssets.SKILL_DIR} --strip-components=1
-            test -f ${SandboxAssets.SKILL_RELATIVE_PATH}
-            mkdir -p /root/.agents/skills /root/.claude/skills
-            ln -sfn ${SandboxAssets.SKILL_DIR} /root/.agents/skills/unslop-anything
-            ln -sfn ${SandboxAssets.SKILL_DIR} /root/.claude/skills/unslop-anything
-            test -f /root/.agents/skills/unslop-anything/SKILL.md
-            test -f /root/.claude/skills/unslop-anything/SKILL.md
-            echo SKILL_OK
-        """.trimIndent()
+        // npm's unslop-anything tarball nests the skill under
+        // skills/unslop-anything/ — the script locates SKILL.md dynamically
+        // and links it into ~/.agents, ~/.config/opencode and ~/.claude.
         setDetail("pre-seeding unslop-anything@${SandboxAssets.UNSLOP_VERSION} skill")
-        val result = runner().sh(engine, script, 5 * 60_000, ::liveDetail)
+        val result = runner().sh(engine, BootstrapScripts.skillScript(), 5 * 60_000, ::liveDetail)
         if (!result.succeeded || "SKILL_OK" !in result.output) {
             throw IOException(
                 "skill pre-seed failed (exit ${result.exitCode}): ${result.diagnostics()}",
             )
         }
-        setDetail("skill installed; ~/.agents/skills and ~/.claude/skills linked")
+        setDetail("skill installed; ~/.agents, ~/.config/opencode and ~/.claude linked")
     }
 
     private suspend fun runDesktop() {
@@ -623,24 +616,11 @@ class BootstrapPipeline(
 
     private suspend fun runSelftest() {
         val engine = requireEngine()
-        val script = """
-            set -e
-            node --version >/dev/null
-            python3 --version >/dev/null
-            git --version >/dev/null
-            rg --version >/dev/null
-            jq --version >/dev/null
-            opencode --version >/dev/null
-            claude --version >/dev/null
-            command -v scrot >/dev/null
-            command -v zstd >/dev/null
-            test -f ${SandboxAssets.SKILL_RELATIVE_PATH}
-            test -f /root/.agents/skills/unslop-anything/SKILL.md
-            test -S /tmp/.X11-unix/X1
-            echo SELFTEST_OK
-        """.trimIndent()
-        setDetail("running boot self-test")
-        val result = runner().sh(engine, script, 120_000)
+        // Runtimes + agent CLIs + skill links + X display, then the two
+        // live probes (host MCP loopback + bounded opencode serve boot).
+        // Every wait inside the script is capped; timeout stays generous.
+        setDetail("running boot self-test (runtimes, MCP, serve, skill, X)")
+        val result = runner().sh(engine, BootstrapScripts.selftestScript(), 5 * 60_000)
         if (!result.succeeded || "SELFTEST_OK" !in result.output) {
             throw IOException(
                 "boot self-test failed (exit ${result.exitCode}): ${result.diagnostics()}",
@@ -649,7 +629,66 @@ class BootstrapPipeline(
         if (!supervisor.desktopAlive()) {
             throw IOException("desktop supervisor processes are not alive after self-test")
         }
-        setDetail("self-test passed: runtimes, agents, skill, X display")
+        setDetail("self-test passed: runtimes, agents, host MCP, opencode serve, skill, X display")
+    }
+
+    /**
+     * Archive install in two phases: unpack + `find` candidates (phase 1,
+     * piped bytes), then host-side layout resolution and `install -m 0755`
+     * (phase 2). Unrecognized layouts fail with a full directory listing —
+     * never with a hardcoded path guess (M6: the pinned OpenCode asset
+     * extracts at the archive root, npm-style archives nest package/bin).
+     */
+    private suspend fun installArchive(
+        engine: EngineChoice,
+        archive: File,
+        binaryName: String,
+        target: String,
+        verifyCommand: String,
+        label: String,
+    ) {
+        val extract = runner().feedFile(
+            engine = engine,
+            command = listOf(
+                "sh", "-c",
+                BootstrapScripts.extractCandidatesScript(binaryName),
+            ),
+            input = archive,
+            timeoutMs = 15 * 60_000,
+            onLine = ::liveDetail,
+        )
+        if (!extract.succeeded) {
+            throw IOException(
+                "$label archive extraction failed (exit ${extract.exitCode}): " +
+                    extract.diagnostics(),
+            )
+        }
+        val lines = extract.output.lines()
+        val dir = lines.firstOrNull { it.startsWith("DIR=") }
+            ?.removePrefix("DIR=")?.trim()
+            ?: throw IOException(
+                "$label archive extraction produced no temp dir: ${extract.diagnostics()}",
+            )
+        val candidates = lines.filter { it.startsWith("$dir/") }
+        val binary = BootstrapScripts.resolveExecutable(dir, binaryName, candidates)
+        if (binary == null) {
+            val listing = runner().sh(engine, BootstrapScripts.listArchiveScript(dir), 30_000)
+            throw IOException(
+                "$label archive layout not recognized — no $binaryName inside $dir. " +
+                    "Archive listing:\n${listing.output.trim()}",
+            )
+        }
+        val install = runner().sh(
+            engine,
+            BootstrapScripts.installExecutableScript(dir, binary, target, verifyCommand),
+            5 * 60_000,
+            ::liveDetail,
+        )
+        if (!install.succeeded || "INSTALL_OK" !in install.output) {
+            throw IOException(
+                "$label install failed (exit ${install.exitCode}): ${install.diagnostics()}",
+            )
+        }
     }
 
     // ------------------------------------------------------------------ shell

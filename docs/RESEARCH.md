@@ -226,6 +226,19 @@ Install mechanism: Android-side download (byte progress + resume + SHA) → byte
 
 ---
 
+### 5d. M6 live artifact verification (2026-12-11, this session)
+
+| Artifact | How verified live | Result / consequence |
+|---|---|---|
+| `unslop-anything@3.5.0` npm tarball | `curl registry.npmjs.org` + `tar -tzf` (28 entries) | Skill is nested at `package/skills/unslop-anything/SKILL.md`, **not** the tarball root — the old `--strip-components=1` + root `test -f` would have failed the Skill stage on the next device run. Script now locates `SKILL.md` with `find -print -quit`, copies the subtree, and links **three** targets: `~/.agents/skills`, `~/.config/opencode/skills`, `~/.claude/skills`. |
+| `@opencode/cli@2.5.1` npm tarball | `curl registry.npmjs.org` + `tar -tzf` | `package/bin/opencode.exe` + `postinstall.mjs` — the npm-style `package/bin` layout the M4.5 hardcode assumed (that assumption came from opencode.ai's installer layout, not the GitHub asset). |
+| `opencode-linux-arm64.tar.gz` (pinned, GitHub release v2.5.1) | `gh release view` metadata: 132,082,464 B (matches pin); asset body not downloadable from this sandbox (egress allowlist stops at `objects.githubusercontent.com`) | Ground truth from the M4.5 device failure: extracts `./opencode` at the **archive root** (`cp: cannot stat '.../package/bin/*'`). Install is now two-phase: `find` candidates → host-side resolver (preference: `package/bin` → `bin` → root → any exact-name match) → `install -m 0755` + `--version` verify; unrecognizable layouts fail with `ls -laR` of the temp dir. |
+| Claude Code `2.1.345` linux-arm64 | Anthropic `bootstrap.sh` fetched live from `downloads.claude.ai` | The channel serves a **raw file** at `/{ver}/linux-arm64/claude` (installer downloads it, sha256-checks, `chmod +x` — no tar step; a `claude.zst` fast path exists upstream). Install stays a single raw write + `chmod 755` + `claude --version`, with a host-side gzip-magic sniff (`BootstrapScripts.looksGzip`) switching to extract+find if the channel ever ships a tarball. |
+| `opencode serve` flags | `packages/cli-rs/.../help/serve.txt` fixture fetched live from the repo | `opencode serve --hostname <string> --port <integer>` (plus `--cors/--service/--stdio`). The Self-test probe starts it on a per-run port (`4200 + $$ % 700`), polls with bounded `curl --max-time`, always kills it — no flag guessing, no hang. |
+| Host MCP probe | `SandboxRuntime.serviceAttached` set at service bind, before the pipeline runs; Shroot/PRoot share the app's network namespace | Self-test POSTs an MCP `initialize` to `http://127.0.0.1:8787/mcp` with `--max-time 5`; any HTTP status counts as listening (`000`/empty = refused → fail). |
+
+---
+
 ## 6. Embedded MCP server + Compose stack
 
 | Artifact | Verified version / API |

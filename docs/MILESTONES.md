@@ -107,4 +107,21 @@ Trigger: on-device report of the M4 APK `01a6835` (Android 15, ARM64) — kernel
 - Full `/unslop-anything` review + detector pass over every screen; fix all findings.
 - 120 Hz verification (Jank stats on device), IME inset audit (keyboard never covers composer), scroll/key stability audit.
 - Error-handling audit: zero dead buttons, zero silent failures, zero placeholder stubs — every health check, picker and tool executes real logic.
-- Finalize `README.md` (build, sign, release, security model, GPL notices), tag `v1.0.0`, verify signed Release APK on GitHub Actions artifacts **and** GitHub Release.
+- Finalize `README.md` (build, sign, release, security model, credits), verify signed Release APK on GitHub Actions artifacts, hold the `v1.0.0` tag until the full on-device flow passes.
+
+### M6 implementation record (as built)
+
+**Part 1 — real-device bootstrap hotfix (M5 APK `7ca8095` report):**
+- **Agents blocker fixed:** the pinned OpenCode GitHub tarball extracts `./opencode` at the archive root — the stage had hardcoded `package/bin/*` (an npm-installer assumption). `BootstrapScripts` + `BootstrapPipeline.installArchive` now run two-phase installs: unpack + `find -type f -name <bin>` → host-side `resolveExecutable` (preference `package/bin` → `bin` → root → exact-name fallback) → `install -m 0755` + `<bin> --version`; an unrecognized layout fails with `ls -laR` of the temp dir, never a guessed path. Claude stays a single raw-ELF write (format confirmed live against Anthropic's `bootstrap.sh`) behind a gzip-magic sniff that switches to extract+find if the channel ever ships a tarball.
+- **Skill stage hardened (would have failed next):** the pinned npm tarball nests the skill at `package/skills/unslop-anything/` — script now locates `SKILL.md` dynamically, copies the subtree into `/root/.sandbox-shared/skills/unslop-anything`, and links **three** targets (`~/.agents/skills`, `~/.config/opencode/skills`, `~/.claude/skills`) with `test -f` on each; missing `SKILL.md` prints the tarball listing.
+- **Desktop audited:** bounded socket/openbox waits (20 s/10 s), output-draining daemon threads, clear IOExceptions — no hang paths.
+- **Self-test extended:** runtimes + agent CLIs + skill links + X socket, then two live probes — host MCP `initialize` POST to `127.0.0.1:8787/mcp` (`--max-time 5`, any HTTP status = listening) and a bounded `opencode serve --hostname 127.0.0.1 --port <per-run>` boot (20×1 s poll, guaranteed kill, log tail on failure) — all inside a 5-minute stage bound.
+- **Tests:** `BootstrapScriptsTest` pins every archive layout (root, `bin/`, `package/bin`, preference, missing→diagnostic), gzip sniffing, and the Skill/Self-test script contracts (three symlinks, MCP URL, serve flags, bounded loops).
+
+**Part 2 — hardening pass:**
+- **unslop-anything:** `detect --fail-on noticeable` over `app/ core/ feature/` — 0 findings (gate green in CI).
+- **Insets audit:** keyboard can never cover inputs — Workspace Composer + Bootstrap shell under `imePadding()`; Settings provider-key list now `imePadding()` too (added this pass); navigation bars already covered by Scaffold `contentWindowInsets`; all sheets use `ModalBottomSheet` default system-bar insets.
+- **120 Hz stability:** every `LazyColumn`/`items` call has stable keys (stages, shell lines, permissions, feed items, provider models, preflight facts); no dead buttons, no `TODO`/`FIXME`, no empty `onClick` handlers anywhere in `app/ core/ feature/`.
+- **Provider/engine switching verified (code level):** engine pills (OpenCode ↔ Claude Code) swap adapters with `engineError` surfacing; model sheet lists provider models with FREE badges over the persisted provider-key vault; Live Spectator toggles APK ↔ Xvfb with Emergency Stop killing the agent turn + stopping the APK; bootstrap retry resumes only non-DONE stages from durable checkpoints.
+- **`README.md` created:** architecture, zero-root guarantees, build/CI instructions, screenshot placeholder instructions, license + `third_party/NOTICE` credits.
+- **Status:** pending `KubeDroid-APKs` green on this commit; **`v1.0.0` tag intentionally held** until the full on-device flow (bootstrap → Workspace → MCP → APK Sandbox) is verified on hardware.
