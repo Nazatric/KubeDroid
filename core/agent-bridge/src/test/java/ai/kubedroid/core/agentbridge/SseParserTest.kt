@@ -52,10 +52,12 @@ class SseParserTest {
     }
 
     @Test
-    fun `field without colon is a bare field`() {
+    fun `bare field with empty value does not dispatch per SSE spec`() {
         val parser = SseParser()
         parser.feed("data")
-        val frame = parser.feed("")
-        assertEquals("", frame?.data)
+        // Spec: an empty data buffer never dispatches a frame.
+        assertNull(parser.feed(""))
+        parser.feed("data: x")
+        assertEquals("x", parser.feed("")?.data)
     }
 }

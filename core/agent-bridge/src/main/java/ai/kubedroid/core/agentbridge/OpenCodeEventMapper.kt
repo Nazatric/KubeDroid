@@ -50,7 +50,7 @@ class OpenCodeEventMapper(
                 val part = props["part"] as? JsonObject
                 val delta = props.string("delta")
                 when {
-                    part != null -> handlePart(part, partial = null, full = null, events)
+                    part != null -> handlePart(part, partial = delta, full = null, events)
                     delta != null -> events += AgentEvent.TextDelta(delta)
                 }
             }
@@ -103,7 +103,8 @@ class OpenCodeEventMapper(
                     events += AgentEvent.ToolCall(id = id, name = name, inputJson = input, status = status)
                 }
                 if (status != AgentEvent.ToolCall.Status.RUNNING) {
-                    val output = state?.get("output")?.toString() ?: ""
+                    val raw = state?.get("output")
+                    val output = (raw as? JsonPrimitive)?.contentOrNull ?: raw?.toString() ?: ""
                     events += AgentEvent.ToolResult(
                         id = id,
                         output = output.take(20_000),
