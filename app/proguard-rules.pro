@@ -1,5 +1,9 @@
 # R8 rules for KubeDroid.
-# Compose, DataStore and the platform ship consumer rules; nothing reflective is used yet,
-# so there are no project-specific keeps. When kotlinx-serialization or OkHttp land
-# (milestones M3/M4) their standard rules go here.
+# Compose, DataStore, kotlinx-serialization and the platform ship consumer rules.
 -keepattributes SourceFile,LineNumberTable
+
+# Ktor (M4 MCP host) probes the JVM debugger via java.lang.management classes
+# that do not exist on Android — silence the missing-class errors; the probe
+# simply reports "not connected" when the classes are absent.
+-dontwarn java.lang.management.**
+-dontwarn javax.management.**
