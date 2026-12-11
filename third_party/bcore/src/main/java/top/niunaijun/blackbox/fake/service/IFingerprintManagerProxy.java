@@ -11,17 +11,17 @@ import top.niunaijun.blackbox.fake.service.base.PkgMethodProxy;
 
 public class IFingerprintManagerProxy extends BinderInvocationStub {
     public IFingerprintManagerProxy() {
-        super(BRServiceManager.get().getService(Context.FINGERPRINT_SERVICE));
+        super(BRServiceManager.get().getService("fingerprint" /* KubeDroid compat: Context.FINGERPRINT_SERVICE removed from public SDK 37; value is stable */));
     }
 
     @Override
     protected Object getWho() {
-        return BRIGraphicsStatsStub.get().asInterface(BRServiceManager.get().getService(Context.FINGERPRINT_SERVICE));
+        return BRIGraphicsStatsStub.get().asInterface(BRServiceManager.get().getService("fingerprint" /* KubeDroid compat: Context.FINGERPRINT_SERVICE removed from public SDK 37; value is stable */));
     }
 
     @Override
     protected void inject(Object baseInvocation, Object proxyInvocation) {
-        replaceSystemService(Context.FINGERPRINT_SERVICE);
+        replaceSystemService("fingerprint" /* KubeDroid compat: Context.FINGERPRINT_SERVICE removed from public SDK 37; value is stable */);
     }
 
     @Override

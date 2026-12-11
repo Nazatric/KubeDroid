@@ -11,8 +11,8 @@ import kotlinx.coroutines.withContext
  * the same pixels through the same code path.
  */
 object DesktopCapture {
-    private const val SHOT_TIMEOUT_MS = 30_000
-    private const val PATH_TIMEOUT_MS = 5_000
+    private const val SHOT_TIMEOUT_MS = 30_000L
+    private const val PATH_TIMEOUT_MS = 5_000L
 
     /** Downscaled PNG bytes, or null when Xvfb/capture/readback fails. */
     suspend fun capturePng(
@@ -24,7 +24,7 @@ object DesktopCapture {
         val up = runner.sh(
             engine,
             "test -S /tmp/.X11-unix/X1 && echo XVFB_UP || echo XVFB_DOWN",
-            5_000,
+            5_000L,
         )
         if (!up.succeeded || "XVFB_UP" !in up.output) return@withContext null
 
