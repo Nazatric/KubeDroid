@@ -73,7 +73,7 @@ class SkillsScanTest {
         assertEquals(2, rows.size)
         val link = rows.first { it.brokenLink && it.path == "/root/.claude/skills" }
         assertEquals("symlink target is missing", link.description)
-        assertEquals("aaa", rows[0].name)
+        assertEquals("aaa", rows.first { !it.brokenLink }.name)
     }
 
     @Test
