@@ -121,7 +121,7 @@ private fun AssistantMessageRow(
         }
         if (item.text.isNotEmpty()) {
             Markdown(
-                markdown = item.text,
+                content = item.text,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
