@@ -145,6 +145,68 @@ object SandboxCommand {
         return ContainerCommand(args, emptyMap())
     }
 
+    /**
+     * Wraps a guest command in the chosen engine and merges extra environment
+     * (secrets, engine tuning) into the invocation. Used by long-running
+     * agent processes (opencode serve, claude -p) that outlive one call.
+     */
+    fun inEngine(
+        paths: SandboxPaths,
+        engine: EngineChoice,
+        command: List<String>,
+        extraEnv: Map<String, String> = emptyMap(),
+    ): ContainerCommand {
+        require(command.isNotEmpty()) { "container command must not be empty" }
+        val base = when (engine) {
+            EngineChoice.SHROOT -> shroot(paths, command, paths.shrootRuntimeDir())
+            EngineChoice.PROOT -> proot(paths, command)
+        }
+        return base.copy(environment = base.environment + extraEnv)
+    }
+
+    /** `opencode serve` — long-running HTTP server; caller owns the Process. */
+    fun opencodeServe(
+        paths: SandboxPaths,
+        engine: EngineChoice,
+        port: Int,
+        username: String,
+        password: String,
+    ): ContainerCommand = inEngine(
+        paths,
+        engine,
+        listOf(
+            "opencode", "serve",
+            "--port", port.toString(),
+            "--hostname", "127.0.0.1",
+        ),
+        mapOf(
+            "OPENCODE_SERVER_USERNAME" to username,
+            "OPENCODE_SERVER_PASSWORD" to password,
+            // Legacy alias still read first by packages/cli/src/env.ts.
+            "OPENCODE_PASSWORD" to password,
+        ),
+    )
+
+    /** `claude -p` headless print mode with stream-json on both ends. */
+    fun claudePrint(
+        paths: SandboxPaths,
+        engine: EngineChoice,
+        claudeArgs: List<String>,
+        extraEnv: Map<String, String> = emptyMap(),
+    ): ContainerCommand {
+        require(claudeArgs.isNotEmpty()) { "claude args must not be empty" }
+        return inEngine(
+            paths,
+            engine,
+            buildList {
+                add("claude")
+                add("-p")
+                addAll(claudeArgs)
+            },
+            extraEnv,
+        )
+    }
+
     /** Copies a resolvable DNS file the PRoot bind source requires. */
     fun writeResolvConf(paths: SandboxPaths): File {
         val resolv = File(paths.root, "etc/resolv.conf")
