@@ -16,28 +16,29 @@ import javax.crypto.spec.GCMParameterSpec
  *
  * Persistence is injected (`save(key, storedOrNull)`) so the class depends
  * on neither Context nor DataStore; the app wires DataStore at composition.
+ * The suspend surface holds no suspension points — crypto is blocking — so
+ * a plain monitor keeps get/set/delete atomic.
  */
 class KeystoreVault(
     private val load: (String) -> String?,
     private val save: (String, String?) -> Unit,
 ) : SecretVault {
 
+    private val lock = Any()
     private val cache = mutableMapOf<String, String>()
 
-    @Synchronized
-    override suspend fun get(key: String): String? {
-        cache[key]?.let { return it }
-        val stored = load(key) ?: return null
-        val (nonce, ciphertext) = VaultCodec.decode(stored) ?: return null
+    override suspend fun get(key: String): String? = synchronized(lock) {
+        cache[key]?.let { return@synchronized it }
+        val stored = load(key) ?: return@synchronized null
+        val (nonce, ciphertext) = VaultCodec.decode(stored) ?: return@synchronized null
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(TAG_BITS, nonce))
         val plaintext = String(cipher.doFinal(ciphertext), Charsets.UTF_8)
         cache[key] = plaintext
-        return plaintext
+        plaintext
     }
 
-    @Synchronized
-    override suspend fun set(key: String, value: String) {
+    override suspend fun set(key: String, value: String): Unit = synchronized(lock) {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, secretKey())
         val stored = VaultCodec.encode(cipher.iv, cipher.doFinal(value.toByteArray(Charsets.UTF_8)))
@@ -45,8 +46,7 @@ class KeystoreVault(
         cache[key] = value
     }
 
-    @Synchronized
-    override suspend fun delete(key: String) {
+    override suspend fun delete(key: String): Unit = synchronized(lock) {
         save(key, null)
         cache.remove(key)
     }
