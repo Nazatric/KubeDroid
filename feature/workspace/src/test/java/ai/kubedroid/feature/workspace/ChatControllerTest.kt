@@ -24,6 +24,8 @@ class ChatControllerTest {
 
     private class FakeEngine(
         private val events: List<AgentEvent>,
+        /** Events for sends after the first — lets retry() succeed after a failure. */
+        var nextTurn: List<AgentEvent> = events,
     ) : AgentEngine {
         var aborts = 0
         var lastText: String? = null
@@ -46,7 +48,8 @@ class ChatControllerTest {
         ): Flow<AgentEvent> = flow {
             sent += 1
             lastText = text
-            for (event in events) {
+            val turnEvents = if (sent == 1) events else nextTurn
+            for (event in turnEvents) {
                 // Keep the stream open long enough for abort() to hit a live turn.
                 if (event is AgentEvent.Completed) kotlinx.coroutines.delay(10_000)
                 emit(event)
@@ -98,9 +101,14 @@ class ChatControllerTest {
     @Test
     fun `failed turn renders a retryable error card and retry resends`() = runTest {
         val (controller, engine) = controllerWith(
-            listOf(
+            events = listOf(
                 AgentEvent.Failed(code = "sse", detail = "dropped", retryable = true),
             ),
+        )
+        // Retry succeeds: second send completes cleanly so no error card remains.
+        engine.nextTurn = listOf(
+            AgentEvent.Started("session-1"),
+            AgentEvent.Completed("ok"),
         )
         controller.send(OutgoingTurn("try again"))
         advanceUntilIdle()
