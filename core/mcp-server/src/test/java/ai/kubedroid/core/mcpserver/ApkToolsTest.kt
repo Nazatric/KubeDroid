@@ -89,11 +89,21 @@ class ApkToolsTest {
     @Test
     fun `ui tools report the unregistered agent instead of crashing`() = runTest {
         assertFalse(SandboxUiAgent.registered)
-        for (name in listOf("apk_snapshot", "apk_screenshot", "apk_type")) {
-            val outcome = registry.snapshot().first { it.name == name }.handler(null)
+        // apk_type needs its required arg to reach the agent guard; the
+        // others take no arguments.
+        val argsByName = mapOf(
+            "apk_snapshot" to null,
+            "apk_screenshot" to null,
+            "apk_type" to buildJsonObject { put("text", JsonPrimitive("hello")) },
+        )
+        for ((name, args) in argsByName) {
+            val outcome = registry.snapshot().first { it.name == name }.handler(args)
             val text = outcome as ToolOutcome.Text
             assertTrue("$name should be an error", text.isError)
-            assertTrue("$name should mention the agent", "agent" in text.text || "sandbox" in text.text)
+            assertTrue(
+                "$name should mention the agent, got: ${text.text}",
+                "agent" in text.text || "sandbox" in text.text,
+            )
         }
     }
 
