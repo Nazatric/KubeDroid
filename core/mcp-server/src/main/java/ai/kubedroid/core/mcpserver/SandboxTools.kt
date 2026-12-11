@@ -70,27 +70,25 @@ class SandboxTools(
             )
         }
 
+        // M4.5: scrot replaces ImageMagick's `import` (apt bloat hotfix);
+        // the downscale happens host-side in Kotlin below.
         val capture = runner.sh(
             engine,
             buildString {
                 append("mkdir -p /root/.kubedroid && ")
-                append("DISPLAY=:1 import -window root /root/.kubedroid/shot.png ")
-                append("2>/root/.kubedroid/shot.err && ")
-                append("convert /root/.kubedroid/shot.png -resize ${maxWidth}x ")
-                append("/root/.kubedroid/shot-small.png ")
-                append("2>>/root/.kubedroid/shot.err && echo SHOT_OK || ")
-                append("{ echo SHOT_FAIL; cat /root/.kubedroid/shot.err; }")
+                append("DISPLAY=:1 scrot -o /root/.kubedroid/shot.png && echo SHOT_OK || ")
+                append("{ echo SHOT_FAIL; }")
             },
             CAPTURE_TIMEOUT_MS,
         )
         if (!capture.succeeded || "SHOT_OK" !in capture.output) {
             return@McpToolSpec ToolOutcome.Text(
-                text = "screenshot failed: " + capture.output.take(400),
+                text = "screenshot failed: " + capture.diagnostics(),
                 isError = true,
             )
         }
 
-        val file = guestFile(engine, "root/.kubedroid/shot-small.png")
+        val file = guestFile(engine, "root/.kubedroid/shot.png")
             ?: return@McpToolSpec ToolOutcome.Text(
                 text = "could not resolve guest filesystem for image readback",
                 isError = true,
@@ -101,13 +99,46 @@ class SandboxTools(
             text = "captured PNG missing at ${file.name} (readback failed)",
             isError = true,
         )
-        val base64 = java.util.Base64.getEncoder().encodeToString(bytes)
+        val png = withContext(Dispatchers.Default) {
+            downscalePng(bytes, maxWidth)
+        } ?: return@McpToolSpec ToolOutcome.Text(
+            text = "captured PNG could not be decoded (${bytes.size} bytes)",
+            isError = true,
+        )
+        val base64 = java.util.Base64.getEncoder().encodeToString(png)
         ToolOutcome.Multi(
             parts = listOf(
-                ToolOutcome.Text("screenshot ${maxWidth}px cap, ${bytes.size} bytes"),
+                ToolOutcome.Text("screenshot ${maxWidth}px cap, ${png.size} bytes"),
                 ToolOutcome.Image(base64),
             ),
         )
+    }
+
+    /**
+     * Decodes the full-resolution capture and scales it down to
+     * [maxWidth] pixels (never up), returning PNG bytes. Replaces the
+     * in-container `convert -resize` step removed with ImageMagick.
+     */
+    private fun downscalePng(bytes: ByteArray, maxWidth: Int): ByteArray? {
+        val decoded = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            ?: return null
+        val scale = (maxWidth.toFloat() / decoded.width).coerceAtMost(1f)
+        val target = if (scale < 1f) {
+            val scaled = android.graphics.Bitmap.createScaledBitmap(
+                decoded,
+                (decoded.width * scale).toInt().coerceAtLeast(1),
+                (decoded.height * scale).toInt().coerceAtLeast(1),
+                true,
+            )
+            if (scaled !== decoded) decoded.recycle()
+            scaled
+        } else {
+            decoded
+        }
+        val output = java.io.ByteArrayOutputStream()
+        target.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output)
+        target.recycle()
+        return output.toByteArray()
     }
 
     // ------------------------------------------------------------------ input

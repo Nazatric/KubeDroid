@@ -20,6 +20,29 @@ object Format {
         else -> "${decimal(value, TB)} TB"
     }
 
+    /** "8.4 MB/s", "850 KB/s", "42 B/s" — transfer-rate readouts. */
+    fun rate(bytesPerSecond: Long): String = when {
+        bytesPerSecond < 0 -> "unknown"
+        bytesPerSecond < KB -> "$bytesPerSecond B/s"
+        bytesPerSecond < MB -> "${decimal(bytesPerSecond, KB)} KB/s"
+        bytesPerSecond < GB -> "${decimal(bytesPerSecond, MB)} MB/s"
+        else -> "${decimal(bytesPerSecond, GB)} GB/s"
+    }
+
+    /**
+     * "07:05", "105:03" — MM:SS stage timer for the bootstrap progress
+     * block. Minutes are not capped at 59 (a slow toolset stage may run
+     * past an hour); locale-free padding, no String.format.
+     */
+    fun clock(millis: Long): String {
+        val totalSeconds = millis.coerceAtLeast(0L) / 1000
+        val minutes = totalSeconds / 60
+        val seconds = totalSeconds % 60
+        val minuteText = if (minutes < 10) "0$minutes" else minutes.toString()
+        val secondText = if (seconds < 10) "0$seconds" else seconds.toString()
+        return "$minuteText:$secondText"
+    }
+
     /** "3d 4h", "12m 30s", "45s" — for uptime readouts. */
     fun duration(millis: Long): String {
         if (millis < 0) return "unknown"

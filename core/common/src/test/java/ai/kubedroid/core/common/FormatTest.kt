@@ -38,4 +38,23 @@ class FormatTest {
         assertEquals("1d 1h", Format.duration(90_000_000))
         assertEquals("unknown", Format.duration(-5))
     }
+
+    @Test
+    fun rate_formatsTransferSpeeds() {
+        assertEquals("0 B/s", Format.rate(0))
+        assertEquals("850 B/s", Format.rate(850))
+        assertEquals("1.5 KB/s", Format.rate(1536))
+        assertEquals("8.4 MB/s", Format.rate(8_766_464))
+        assertEquals("2 GB/s", Format.rate(2L * 1024 * 1024 * 1024))
+        assertEquals("unknown", Format.rate(-1))
+    }
+
+    @Test
+    fun clock_formatsStageTimersAsMinutesSeconds() {
+        assertEquals("00:00", Format.clock(0))
+        assertEquals("00:45", Format.clock(45_000))
+        assertEquals("07:05", Format.clock(425_000))
+        assertEquals("105:03", Format.clock(6_303_000))
+        assertEquals("00:00", Format.clock(-5))
+    }
 }

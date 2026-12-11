@@ -15,6 +15,8 @@
     <string name="bootstrap_pause">Pause</string>
     <string name="bootstrap_resume">Resume</string>
     <string name="bootstrap_retry">Retry</string>
+    <string name="bootstrap_copy_error">Copy error</string>
+    <string name="bootstrap_copy_done">Copied</string>
     <string name="bootstrap_continue">Continue</string>
 
     <string name="bootstrap_build_pack">OpenJDK 17 build pack</string>

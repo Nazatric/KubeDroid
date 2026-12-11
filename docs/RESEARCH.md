@@ -204,6 +204,18 @@ All required flags exist in the current release:
 - Event stream = NDJSON on stdout: `assistant`/`user`/`result` messages with `content_block_delta` partials when `--include-partial-messages`; tool_use / tool_result / thinking blocks parse per `stream-json` schema. `--replay-user-messages` acks stdin writes (flow control).
 - Auth: `ANTHROPIC_API_KEY` env or `~/.claude` OAuth keychain — our Keystore vault writes the key to env at spawn.
 
+### 5c. M4.5 standalone-binary install channels (verified live 2026-12-10)
+
+Real-device M4 showed `npm install -g` takes ~25 min and apt's `npm`+`imagemagick` drag in hundreds of recommends debs (18 min). Replacements, all SHA-256 pinned:
+
+| Tool | Channel | Pin |
+|---|---|---|
+| Node.js 22 LTS | `nodejs.org/dist/v22.24.0/node-v22.24.0-linux-arm64.tar.gz` — checksum from `dist/latest-v22.x/SHASUMS256.txt` | `c43161714546e5d65752727747aa2cec49248b03429bc26d406a8c1b097cee85` |
+| OpenCode 2.5.1 | official GitHub release asset `anomalyco/opencode/releases/download/v2.5.1/opencode-linux-arm64.tar.gz` (layout `package/bin/opencode`, same as `opencode.ai/v2/install`); SHA from the release asset digest | `6afc1b953127381518082622e338aec53d4f11f4840d99c3123e3b8845f23372` |
+| Claude Code 2.1.345 | scheme read from live `https://claude.ai/install.sh` (= `downloads.claude.ai/claude-code-releases/bootstrap.sh`): `…/{version}/linux-arm64/claude`, checksum in `…/{version}/manifest.json` → `platforms["linux-arm64"].checksum` | `15c947b38f057fae24a172a02f236e5d08dab8377f2c7b152c41905f59975ac1` (325 969 664 bytes) |
+
+Install mechanism: Android-side download (byte progress + resume + SHA) → bytes piped into the container over stdin (`ContainerRunner.feedFile`) → `tar -x`/`cat >` into `/usr/local{,/bin}` — no host-path bind, works identically under Shroot and PRoot.
+
 ---
 
 ## 6. Embedded MCP server + Compose stack

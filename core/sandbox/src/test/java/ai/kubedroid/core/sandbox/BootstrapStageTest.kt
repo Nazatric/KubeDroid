@@ -66,6 +66,66 @@ class BootstrapStageTest {
     }
 
     @Test
+    fun `apt fraction progress renders determinate without bytes`() {
+        val state = SandboxUiState(
+            phase = BootstrapPhase.RUNNING,
+            activeStage = BootstrapStage.TOOLSET,
+            stages = listOf(
+                StageUiState(
+                    stage = BootstrapStage.TOOLSET,
+                    status = StageStatus.RUNNING,
+                    progressFraction = 0.4f,
+                    progressLabel = "12 / 30 packages · unpacking",
+                ),
+            ),
+        )
+        assertEquals(0.4f, state.activeProgress, 0.001f)
+        assertTrue(state.activeHasDeterminateProgress)
+        assertEquals("12 / 30 packages · unpacking", state.activeProgressLabel)
+        assertNull(state.activeBytesTotal)
+        assertNull(state.activeBytesRate)
+    }
+
+    @Test
+    fun `byte progress wins over fraction and exposes the rate`() {
+        val state = SandboxUiState(
+            phase = BootstrapPhase.RUNNING,
+            activeStage = BootstrapStage.ROOTFS,
+            stages = listOf(
+                StageUiState(
+                    stage = BootstrapStage.ROOTFS,
+                    status = StageStatus.RUNNING,
+                    bytesCurrent = 50L,
+                    bytesTotal = 100L,
+                    bytesRate = 1_048_576L,
+                    progressFraction = 0.99f,
+                ),
+            ),
+        )
+        assertEquals(0.5f, state.activeProgress, 0.001f)
+        assertTrue(state.activeHasDeterminateProgress)
+        assertEquals(1_048_576L, state.activeBytesRate)
+    }
+
+    @Test
+    fun `indeterminate stage reports no determinate progress`() {
+        val state = SandboxUiState(
+            phase = BootstrapPhase.RUNNING,
+            activeStage = BootstrapStage.KERNEL_PROBE,
+            stages = listOf(
+                StageUiState(
+                    stage = BootstrapStage.KERNEL_PROBE,
+                    status = StageStatus.RUNNING,
+                    startedAtMs = 1_000L,
+                    preview = listOf("line one", "line two"),
+                ),
+            ),
+        )
+        assertTrue(!state.activeHasDeterminateProgress)
+        assertEquals(listOf("line one", "line two"), state.stageState(BootstrapStage.KERNEL_PROBE).preview)
+    }
+
+    @Test
     fun `stage lookup throws on unknown stage rather than returning null`() {
         val state = SandboxUiState()
         assertEquals(BootstrapStage.AGENTS, state.stageState(BootstrapStage.AGENTS).stage)

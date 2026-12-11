@@ -256,6 +256,8 @@ any state --fatal--> ERROR(technicalCause, retryAction) --retry--> resumes at fa
 ```
 
 - Downloads are **resumable**: `.part` files + HTTP `Range`; progress drives `LinearWavyProgressIndicator` with real byte counts; each step checkpoints to DataStore (`bootstrap_step`, `bytes_done`) so process death continues cleanly.
+- **M4.5 progress model** (real-device hotfix): the progress block stays alive for *every* running stage — determinate `XX.X MB / YY.Y MB · Z.Z MB/s` for Android-side host downloads (rootfs, Node, opencode, claude — the existing resumable Range/SHA-256 downloader), a determinate package-count bar for apt (denominator from `apt-get -s`, phases parsed from `Get:`/`Unpacking:`/`Setting up`), and an indeterminate bar + live `MM:SS` timer + 3-line rolling output preview for everything else. Failures render `OutputTail` (last 15 non-empty lines of merged stdout+stderr) in the stage row, with a **Copy error** action next to Retry. Retry resumes at the failed stage; completed stages and partial downloads are never wiped.
+- **M4.5 agent install**: apt ships no `nodejs`/`npm`/`imagemagick` — Node **22.24.0** arrives as the pinned official `linux-arm64` tarball extracted into `/usr/local`, OpenCode **2.5.1** and Claude Code **2.1.345** arrive as pinned standalone native binaries piped into `/usr/local/bin` (SHA-256 verified host-side); `linux_gui_screenshot` captures with `scrot` and downscales in Kotlin.
 - `SELF_TEST` failure is never swallowed: shows the exact probe response (e.g. `MCP initialize: connection refused`), Retry re-runs only the failed probe.
 
 ### 7.2 Agent session

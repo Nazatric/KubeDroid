@@ -52,12 +52,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 import ai.kubedroid.core.design.R as DesignR
 import ai.kubedroid.core.sandbox.R as SandboxR
 
@@ -158,26 +160,78 @@ private fun Header(state: ai.kubedroid.core.sandbox.SandboxUiState) {
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ProgressBlock(state: ai.kubedroid.core.sandbox.SandboxUiState) {
-    val current = state.activeBytesCurrent
-    val total = state.activeBytesTotal
-    if (state.phase == BootstrapPhase.RUNNING && total != null && total > 0) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-        ) {
+    // M4.5: the block stays alive for EVERY running stage — determinate for
+    // downloads (bytes + rate) and apt (package count), indeterminate with a
+    // live MM:SS timer and a 3-line output preview for everything else.
+    val active = state.activeStage ?: return
+    if (state.phase != BootstrapPhase.RUNNING) return
+    val stageState = state.stageState(active)
+    val determinate = state.activeHasDeterminateProgress
+
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(state.phase, active) {
+        while (state.phase == BootstrapPhase.RUNNING) {
+            now = System.currentTimeMillis()
+            delay(1_000)
+        }
+    }
+    val elapsed = stageState.startedAtMs?.let { Format.clock(now - it) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+    ) {
+        if (determinate) {
             LinearWavyProgressIndicator(
                 progress = { state.activeProgress },
                 modifier = Modifier.fillMaxWidth(),
             )
-            Spacer(Modifier.height(4.dp))
+        } else {
+            LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
             Text(
-                text = "${Format.bytes(current ?: 0L)} / ${Format.bytes(total)}",
+                text = progressText(state),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (elapsed != null) {
+                Text(
+                    text = elapsed,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (stageState.preview.isNotEmpty()) {
+            Spacer(Modifier.height(2.dp))
+            for (line in stageState.preview) {
+                Text(
+                    text = line,
+                    style = KdTerminalStyle.copy(fontSize = 11.sp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
+}
+
+/** "12.3 MB / 50.0 MB · 8.4 MB/s" | "12 / 40 packages · unpacking" | "". */
+private fun progressText(state: ai.kubedroid.core.sandbox.SandboxUiState): String {
+    val total = state.activeBytesTotal
+    if (total != null && total > 0) {
+        val rate = state.activeBytesRate
+        val rateSuffix = if (rate != null && rate > 0) " · ${Format.rate(rate)}" else ""
+        return "${Format.bytes(state.activeBytesCurrent ?: 0L)} / ${Format.bytes(total)}$rateSuffix"
+    }
+    return state.activeProgressLabel.orEmpty()
 }
 
 @Composable
@@ -350,16 +404,49 @@ private fun Controls(
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.bootstrap_resume))
             }
-            BootstrapPhase.FAILED -> Button(
-                onClick = { SandboxRuntime.retry() },
-            ) {
-                Icon(
-                    painter = painterResource(DesignR.drawable.refresh_cw),
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.bootstrap_retry))
+            BootstrapPhase.FAILED -> {
+                val context = LocalContext.current
+                var copied by remember { mutableStateOf(false) }
+                LaunchedEffect(copied) {
+                    if (copied) {
+                        delay(2_000)
+                        copied = false
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(
+                        onClick = { SandboxRuntime.retry() },
+                    ) {
+                        Icon(
+                            painter = painterResource(DesignR.drawable.refresh_cw),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.bootstrap_retry))
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val clipboard =
+                                context.getSystemService(android.content.ClipboardManager::class.java)
+                            clipboard?.setPrimaryClip(
+                                android.content.ClipData.newPlainText(
+                                    "KubeDroid bootstrap error",
+                                    state.error.orEmpty(),
+                                ),
+                            )
+                            copied = true
+                        },
+                        enabled = !state.error.isNullOrBlank(),
+                    ) {
+                        Text(
+                            stringResource(
+                                if (copied) R.string.bootstrap_copy_done
+                                else R.string.bootstrap_copy_error,
+                            ),
+                        )
+                    }
+                }
             }
             BootstrapPhase.COMPLETE -> Button(onClick = onDone) {
                 Text(stringResource(R.string.bootstrap_continue))

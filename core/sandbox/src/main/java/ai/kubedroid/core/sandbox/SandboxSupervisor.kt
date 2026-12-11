@@ -1,5 +1,6 @@
 package ai.kubedroid.core.sandbox
 
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -7,9 +8,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
-/** Result of a container command: exit code plus captured combined output. */
-data class ContainerResult(val exitCode: Long, val output: String) {
+/**
+ * Result of a container command: exit code plus captured combined output.
+ * [tail] holds the last [OutputTail.LIMIT] non-empty lines exactly (the
+ * [output] capture is capped head-first, so failure messages read the
+ * tail, never the wrong end of a long log).
+ */
+data class ContainerResult(val exitCode: Long, val output: String, val tail: String = "") {
     val succeeded: Boolean get() = exitCode == 0L
+
+    /** Best diagnostic text: exact tail, falling back to the raw capture. */
+    fun diagnostics(): String = tail.ifBlank { OutputTail.render(output) }
 }
 
 /**
@@ -27,13 +36,17 @@ class ContainerRunner(private val paths: SandboxPaths) {
         extraEnv: Map<String, String> = emptyMap(),
     ): ContainerResult = withContext(Dispatchers.IO) {
         val container = SandboxCommand.inEngine(paths, engine, command, extraEnv)
-        val process = container.processBuilder.start()
+        // M4.5: merge stderr — npm/apt failures write their diagnostics to
+        // stderr only, and an unread stderr pipe is also a latent deadlock.
+        val process = container.processBuilder.redirectErrorStream(true).start()
         val output = StringBuilder()
+        val tail = OutputTail.Ring()
         try {
             process.inputStream.bufferedReader().use { reader ->
                 while (isActive) {
                     val line = reader.readLine() ?: break
                     if (onLine != null) onLine(line)
+                    tail.offer(line)
                     if (output.length < MAX_CAPTURE) output.appendLine(line)
                 }
             }
@@ -45,7 +58,7 @@ class ContainerRunner(private val paths: SandboxPaths) {
                         "${command.joinToString(" ").take(200)}",
                 )
             }
-            ContainerResult(process.exitValue().toLong(), output.toString().trim())
+            ContainerResult(process.exitValue().toLong(), output.toString().trim(), tail.render())
         } finally {
             if (process.isAlive) process.destroyForcibly()
         }
@@ -59,6 +72,62 @@ class ContainerRunner(private val paths: SandboxPaths) {
         onLine: ((String) -> Unit)? = null,
         extraEnv: Map<String, String> = emptyMap(),
     ): ContainerResult = run(engine, listOf("sh", "-c", script), timeoutMs, onLine, extraEnv)
+
+    /**
+     * Streams [input] into the command's stdin while draining merged
+     * output — how host-side downloads (Node tarball, agent binaries)
+     * reach the container without any host-path bind: the artifact bytes
+     * pipe straight into `tar -x`/`cat` in-process. Stdin closes when the
+     * copy finishes, so readers see a clean EOF.
+     */
+    suspend fun feedFile(
+        engine: EngineChoice,
+        command: List<String>,
+        input: File,
+        timeoutMs: Long,
+        onLine: ((String) -> Unit)? = null,
+    ): ContainerResult = withContext(Dispatchers.IO) {
+        val container = SandboxCommand.inEngine(paths, engine, command)
+        val process = container.processBuilder.redirectErrorStream(true).start()
+        val output = StringBuilder()
+        val tail = OutputTail.Ring()
+        val feeder = Thread {
+            try {
+                input.inputStream().use { source ->
+                    process.outputStream.use { sink -> source.copyTo(sink) }
+                }
+            } catch (_: IOException) {
+                // The command exited before consuming everything — its exit
+                // code (and captured output) decide the outcome.
+            }
+        }.apply {
+            isDaemon = true
+            name = "sandbox-feed"
+            start()
+        }
+        try {
+            process.inputStream.bufferedReader().use { reader ->
+                while (isActive) {
+                    val line = reader.readLine() ?: break
+                    if (onLine != null) onLine(line)
+                    tail.offer(line)
+                    if (output.length < MAX_CAPTURE) output.appendLine(line)
+                }
+            }
+            val finished = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+            if (!finished) {
+                process.destroyForcibly()
+                throw IOException(
+                    "feed timed out after ${timeoutMs}ms: " +
+                        "${command.joinToString(" ").take(200)}",
+                )
+            }
+            feeder.join(2_000)
+            ContainerResult(process.exitValue().toLong(), output.toString().trim(), tail.render())
+        } finally {
+            if (process.isAlive) process.destroyForcibly()
+        }
+    }
 
     companion object {
         private const val MAX_CAPTURE = 32 * 1024

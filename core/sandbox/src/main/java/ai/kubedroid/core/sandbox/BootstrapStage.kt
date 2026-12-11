@@ -37,12 +37,24 @@ enum class BootstrapStage(val id: String) {
 
 enum class StageStatus { PENDING, RUNNING, PAUSED, DONE, FAILED }
 
-/** Immutable per-stage UI state (stable keys for LazyColumn). */
+/**
+ * Immutable per-stage UI state (stable keys for LazyColumn).
+ *
+ * M4.5 progress model: downloads report [bytesCurrent]/[bytesTotal] plus a
+ * smoothed [bytesRate]; apt reports a package-count [progressFraction] with
+ * a human [progressLabel]; everything else runs indeterminate with a live
+ * [startedAtMs] timer and a [preview] of the last streamed output lines.
+ */
 data class StageUiState(
     val stage: BootstrapStage,
     val status: StageStatus = StageStatus.PENDING,
     val bytesCurrent: Long? = null,
     val bytesTotal: Long? = null,
+    val bytesRate: Long? = null,
+    val progressFraction: Float? = null,
+    val progressLabel: String? = null,
+    val startedAtMs: Long? = null,
+    val preview: List<String> = emptyList(),
     val detail: String? = null,
     val error: String? = null,
 )
@@ -69,11 +81,24 @@ data class SandboxUiState(
         get() {
             val active = activeStage ?: return 0f
             val state = stageState(active)
-            val total = state.bytesTotal ?: return 0f
-            if (total <= 0) return 0f
-            return ((state.bytesCurrent ?: 0).toFloat() / total).coerceIn(0f, 1f)
+            val total = state.bytesTotal
+            if (total != null && total > 0) {
+                return ((state.bytesCurrent ?: 0).toFloat() / total).coerceIn(0f, 1f)
+            }
+            val fraction = state.progressFraction ?: return 0f
+            return fraction.coerceIn(0f, 1f)
+        }
+
+    /** True when the active stage can render a determinate bar. */
+    val activeHasDeterminateProgress: Boolean
+        get() {
+            val active = activeStage ?: return false
+            val state = stageState(active)
+            return (state.bytesTotal ?: 0L) > 0L || state.progressFraction != null
         }
 
     val activeBytesCurrent: Long? get() = activeStage?.let { stageState(it).bytesCurrent }
     val activeBytesTotal: Long? get() = activeStage?.let { stageState(it).bytesTotal }
+    val activeBytesRate: Long? get() = activeStage?.let { stageState(it).bytesRate }
+    val activeProgressLabel: String? get() = activeStage?.let { stageState(it).progressLabel }
 }

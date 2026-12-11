@@ -15,8 +15,11 @@ object NativeEngine {
     const val PROBE_TIMEOUT_MS = 15_000L
 }
 
-data class ExecResult(val exitCode: Int, val output: String) {
+data class ExecResult(val exitCode: Int, val output: String, val tail: String = "") {
     val succeeded: Boolean get() = exitCode == 0
+
+    /** Best diagnostic text: exact rolling tail, else the raw capture. */
+    fun diagnostics(): String = tail.ifBlank { OutputTail.render(output) }
 }
 
 /**

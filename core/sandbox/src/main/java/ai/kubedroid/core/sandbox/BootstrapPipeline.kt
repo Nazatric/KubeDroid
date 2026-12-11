@@ -47,6 +47,7 @@ class BootstrapPipeline(
     private var resumeWaiter: CompletableDeferred<Unit>? = null
     private val shellProcesses = ArrayList<Process>()
     private var lastDetailAt = 0L
+    private val stagePreview = ArrayDeque<String>()
 
     // ---------------------------------------------------------------- hydrate
 
@@ -263,6 +264,7 @@ class BootstrapPipeline(
     }
 
     private fun markRunning(stage: BootstrapStage) {
+        stagePreview.clear()
         _state.update { s ->
             s.copy(
                 phase = BootstrapPhase.RUNNING,
@@ -275,6 +277,11 @@ class BootstrapPipeline(
                             error = null,
                             bytesCurrent = null,
                             bytesTotal = null,
+                            bytesRate = null,
+                            progressFraction = null,
+                            progressLabel = null,
+                            startedAtMs = System.currentTimeMillis(),
+                            preview = emptyList(),
                         )
                     } else {
                         it
@@ -369,7 +376,7 @@ class BootstrapPipeline(
                 if (!File(paths.rootfs, "bin/sh").isFile) {
                     throw IOException(
                         "rootfs extraction incomplete (exit ${extract.exitCode}): " +
-                            extract.output.take(800),
+                            extract.diagnostics(),
                     )
                 }
                 setDetail("rootfs ready at ${paths.rootfs.name} (bin/sh verified)")
@@ -402,7 +409,7 @@ class BootstrapPipeline(
                     if (!check.succeeded) {
                         throw IOException(
                             "shroot install failed (exit ${install.exitCode}): " +
-                                install.output.take(1_200),
+                                install.diagnostics(),
                         )
                     }
                     setDetail("environment '${SandboxCommand.ENV_NAME}' already imported")
@@ -420,52 +427,151 @@ class BootstrapPipeline(
         } else {
             emptyList()
         }
-        setDetail("apt-get install (${packages.size} packages)")
-        val script = buildString {
-            append("export DEBIAN_FRONTEND=noninteractive; ")
-            append("apt-get update -qq && ")
-            append("apt-get install -y -qq --no-install-recommends ")
-            append(packages.joinToString(" "))
-        }
-        val install = runner().sh(engine, script, 20 * 60_000, ::liveDetail)
-        if (!install.succeeded) {
+        val packageList = packages.joinToString(" ")
+
+        setDetail("apt-get update")
+        val update = runner().sh(
+            engine,
+            "export DEBIAN_FRONTEND=noninteractive; apt-get update -qq",
+            10 * 60_000,
+            ::liveDetail,
+        )
+        if (!update.succeeded) {
             throw IOException(
-                "apt-get failed (exit ${install.exitCode}): ${install.output.take(1_200)}",
+                "apt-get update failed (exit ${update.exitCode}): ${update.diagnostics()}",
             )
         }
+
+        // Dry run first: exact package count becomes the determinate bar's
+        // denominator (AptProgress parses the live lines against it).
+        val simulation = runner().sh(
+            engine,
+            "apt-get -s --no-install-recommends install $packageList",
+            5 * 60_000,
+        )
+        val total = AptProgress.simulateTotal(simulation.output)
+        val parser = AptProgress.Parser(total)
+        setDetail("apt-get install ($total packages, no recommends)")
+
+        val install = runner().sh(
+            engine = engine,
+            script = "export DEBIAN_FRONTEND=noninteractive; " +
+                "apt-get install -y -q --no-install-recommends $packageList",
+            timeoutMs = 20 * 60_000,
+            onLine = { line ->
+                liveDetail(line)
+                parser.onLine(line)?.let { snapshot ->
+                    setAptProgress(
+                        "${snapshot.current} / ${snapshot.total} packages · ${snapshot.phase}",
+                        snapshot.fraction,
+                    )
+                }
+            },
+        )
+        if (!install.succeeded) {
+            throw IOException(
+                "apt-get failed (exit ${install.exitCode}): ${install.diagnostics()}",
+            )
+        }
+
         val verify = runner().sh(
             engine,
-            "command -v node python3 git rg curl jq Xvfb openbox xdotool scrot >/dev/null " +
+            "command -v python3 git rg curl jq Xvfb openbox xdotool scrot zstd >/dev/null " +
                 "&& echo TOOLS_OK",
             60_000,
         )
         if (!verify.succeeded || "TOOLS_OK" !in verify.output) {
             throw IOException(
-                "toolset verification failed (exit ${verify.exitCode}): ${verify.output.take(800)}",
+                "toolset verification failed (exit ${verify.exitCode}): ${verify.diagnostics()}",
             )
         }
-        setDetail("${packages.size} packages installed and verified")
+
+        // Node 22 LTS as the official ARM64 tarball — replaces Ubuntu's
+        // nodejs/npm debs and their recommends chains (M4.5 hotfix).
+        setDetail("downloading Node ${SandboxAssets.NODE_VERSION} (official linux-arm64 tarball)")
+        val nodeArchive = download(SandboxAssets.NODE_ASSET)
+        setDetail("extracting Node ${SandboxAssets.NODE_VERSION} into /usr/local")
+        val extract = runner().feedFile(
+            engine,
+            listOf(
+                "sh", "-c",
+                "tar -xz -C /usr/local --strip-components=1 && echo NODE_OK",
+            ),
+            nodeArchive,
+            10 * 60_000,
+            ::liveDetail,
+        )
+        if (!extract.succeeded || "NODE_OK" !in extract.output) {
+            throw IOException(
+                "node extraction failed (exit ${extract.exitCode}): ${extract.diagnostics()}",
+            )
+        }
+        val nodeCheck = runner().sh(
+            engine,
+            "node --version && npm --version && echo NODE_TOOLS_OK",
+            60_000,
+        )
+        val nodeVersion = nodeCheck.output.lineSequence().firstOrNull { it.startsWith("v") }.orEmpty()
+        if (!nodeCheck.succeeded || "NODE_TOOLS_OK" !in nodeCheck.output || !nodeVersion.startsWith("v22")) {
+            throw IOException(
+                "node verification failed (exit ${nodeCheck.exitCode}, got '$nodeVersion'): " +
+                    nodeCheck.diagnostics(),
+            )
+        }
+        setDetail("$total packages + Node $nodeVersion installed and verified")
     }
 
     private suspend fun runAgents() {
         val engine = requireEngine()
-        val spec =
-            // npm `opencode` does not exist at this version — the CLI ships as
-            // @opencode/cli (bin: opencode), verified against the registry.
-            "@opencode/cli@${SandboxAssets.OPENCODE_VERSION} " +
-            "@anthropic-ai/claude-code@${SandboxAssets.CLAUDE_CODE_VERSION}"
-        setDetail("npm install -g $spec")
-        val install = runner().sh(
-            engine,
-            "npm install -g $spec",
-            10 * 60_000,
-            ::liveDetail,
+
+        // M4.5: no more `npm install -g` (25 minutes on device, opaque
+        // failures). Both CLIs are official standalone native binaries,
+        // downloaded host-side with byte progress + SHA-256 and piped
+        // straight into the container's /usr/local/bin.
+        setDetail("downloading OpenCode ${SandboxAssets.OPENCODE_VERSION} (standalone linux-arm64)")
+        val opencodeArchive = download(SandboxAssets.OPENCODE_ASSET)
+        setDetail("installing opencode → /usr/local/bin")
+        val opencodeInstall = runner().feedFile(
+            engine = engine,
+            command = listOf(
+                "sh", "-c",
+                "set -e; d=\$(mktemp -d); tar -xzf - -C \"\$d\"; " +
+                    "mkdir -p /usr/local/bin; " +
+                    "cp \"\$d\"/package/bin/* /usr/local/bin/; " +
+                    "rm -rf \"\$d\"; echo OPENCODE_OK",
+            ),
+            input = opencodeArchive,
+            timeoutMs = 15 * 60_000,
+            onLine = ::liveDetail,
         )
-        if (!install.succeeded) {
+        if (!opencodeInstall.succeeded || "OPENCODE_OK" !in opencodeInstall.output) {
             throw IOException(
-                "npm install failed (exit ${install.exitCode}): ${install.output.take(1_200)}",
+                "opencode install failed (exit ${opencodeInstall.exitCode}): " +
+                    opencodeInstall.diagnostics(),
             )
         }
+
+        setDetail("downloading Claude Code ${SandboxAssets.CLAUDE_CODE_VERSION} (linux-arm64)")
+        val claudeBinary = download(SandboxAssets.CLAUDE_ASSET)
+        setDetail("installing claude → /usr/local/bin")
+        val claudeInstall = runner().feedFile(
+            engine = engine,
+            command = listOf(
+                "sh", "-c",
+                "set -e; cat > /usr/local/bin/claude && " +
+                    "chmod 755 /usr/local/bin/claude && echo CLAUDE_OK",
+            ),
+            input = claudeBinary,
+            timeoutMs = 15 * 60_000,
+            onLine = ::liveDetail,
+        )
+        if (!claudeInstall.succeeded || "CLAUDE_OK" !in claudeInstall.output) {
+            throw IOException(
+                "claude install failed (exit ${claudeInstall.exitCode}): " +
+                    claudeInstall.diagnostics(),
+            )
+        }
+
         val verify = runner().sh(
             engine,
             "opencode --version && claude --version && echo AGENTS_OK",
@@ -474,7 +580,7 @@ class BootstrapPipeline(
         if (!verify.succeeded || "AGENTS_OK" !in verify.output) {
             throw IOException(
                 "agent CLI verification failed (exit ${verify.exitCode}): " +
-                    verify.output.take(800),
+                    verify.diagnostics(),
             )
         }
         setDetail("OpenCode ${SandboxAssets.OPENCODE_VERSION} + Claude Code " +
@@ -502,7 +608,7 @@ class BootstrapPipeline(
         val result = runner().sh(engine, script, 5 * 60_000, ::liveDetail)
         if (!result.succeeded || "SKILL_OK" !in result.output) {
             throw IOException(
-                "skill pre-seed failed (exit ${result.exitCode}): ${result.output.take(1_200)}",
+                "skill pre-seed failed (exit ${result.exitCode}): ${result.diagnostics()}",
             )
         }
         setDetail("skill installed; ~/.agents/skills and ~/.claude/skills linked")
@@ -526,6 +632,8 @@ class BootstrapPipeline(
             jq --version >/dev/null
             opencode --version >/dev/null
             claude --version >/dev/null
+            command -v scrot >/dev/null
+            command -v zstd >/dev/null
             test -f ${SandboxAssets.SKILL_RELATIVE_PATH}
             test -f /root/.agents/skills/unslop-anything/SKILL.md
             test -S /tmp/.X11-unix/X1
@@ -535,7 +643,7 @@ class BootstrapPipeline(
         val result = runner().sh(engine, script, 120_000)
         if (!result.succeeded || "SELFTEST_OK" !in result.output) {
             throw IOException(
-                "boot self-test failed (exit ${result.exitCode}): ${result.output.take(1_200)}",
+                "boot self-test failed (exit ${result.exitCode}): ${result.diagnostics()}",
             )
         }
         if (!supervisor.desktopAlive()) {
@@ -613,12 +721,18 @@ class BootstrapPipeline(
 
     private suspend fun download(asset: SandboxAssets.PinnedAsset): File {
         setDetail("downloading ${asset.fileName}")
+        val rate = DownloadRate()
         val result = downloader.fetch(asset.url, asset.sha256, asset.fileName) { current, total ->
+            val bytesPerSecond = rate.sample(current, System.currentTimeMillis())
             _state.update { state ->
                 state.copy(
                     stages = state.stages.map {
                         if (it.stage == state.activeStage) {
-                            it.copy(bytesCurrent = current, bytesTotal = total)
+                            it.copy(
+                                bytesCurrent = current,
+                                bytesTotal = total,
+                                bytesRate = bytesPerSecond ?: it.bytesRate,
+                            )
                         } else {
                             it
                         }
@@ -666,10 +780,12 @@ class BootstrapPipeline(
     ): ExecResult = withContext(Dispatchers.IO) {
         val process = ProcessBuilder(command).redirectErrorStream(true).start()
         val output = StringBuilder()
+        val tail = OutputTail.Ring()
         val drainer = Thread {
             try {
                 process.inputStream.bufferedReader().forEachLine { line ->
                     if (onLine != null) onLine(line)
+                    tail.offer(line)
                     if (output.length < 16_384) output.appendLine(line)
                 }
             } catch (_: IOException) {
@@ -687,10 +803,11 @@ class BootstrapPipeline(
                 return@withContext ExecResult(
                     -1,
                     "host command timed out after ${timeoutMs}ms: ${command.joinToString(" ").take(200)}",
+                    tail.render(),
                 )
             }
             drainer.join(2_000)
-            ExecResult(process.exitValue(), output.toString().trim())
+            ExecResult(process.exitValue(), output.toString().trim(), tail.render())
         } finally {
             if (process.isAlive) process.destroyForcibly()
         }
@@ -707,11 +824,50 @@ class BootstrapPipeline(
         }
     }
 
+    /** Determinate apt progress: package-count fraction + human label. */
+    private fun setAptProgress(label: String, fraction: Float) {
+        val stage = _state.value.activeStage ?: return
+        _state.update { state ->
+            state.copy(
+                stages = state.stages.map {
+                    if (it.stage == stage) {
+                        it.copy(progressFraction = fraction, progressLabel = label)
+                    } else {
+                        it
+                    }
+                },
+            )
+        }
+    }
+
     private fun liveDetail(line: String) {
+        val trimmed = line.trim()
+        if (trimmed.isNotEmpty()) {
+            // Rolling3-line preview shown under the progress bar; survives
+            // the detail throttle so the block never goes blank mid-stage.
+            stagePreview.addLast(trimmed.take(160))
+            while (stagePreview.size > PREVIEW_LINES) stagePreview.removeFirst()
+        }
         val now = System.currentTimeMillis()
         if (now - lastDetailAt < 150) return
         lastDetailAt = now
-        setDetail(line.trim().take(240))
+        setDetailAndPreview(trimmed)
+    }
+
+    private fun setDetailAndPreview(detail: String) {
+        val stage = _state.value.activeStage ?: return
+        val preview = stagePreview.toList()
+        _state.update { state ->
+            state.copy(
+                stages = state.stages.map {
+                    if (it.stage == stage) {
+                        it.copy(detail = detail.take(240), preview = preview)
+                    } else {
+                        it
+                    }
+                },
+            )
+        }
     }
 
     private fun technical(failure: Throwable): String {
@@ -723,5 +879,8 @@ class BootstrapPipeline(
     companion object {
         private const val TAG = "KubeDroidSandbox"
         private const val RUNTIME_ASSETS_DIR = "runtime"
+
+        /** Live output lines kept in the stage preview under the bar. */
+        private const val PREVIEW_LINES = 3
     }
 }
