@@ -24,16 +24,16 @@ object AgentProtocol {
      * by hand — compile-time checked, no reflection at runtime.
      */
     private val module = SerializersModule {
-        subclass(Request.Snapshot::class, Request.Snapshot.serializer())
-        subclass(Request.SnapshotDiff::class, Request.SnapshotDiff.serializer())
-        subclass(Request.Tap::class, Request.Tap.serializer())
-        subclass(Request.Swipe::class, Request.Swipe.serializer())
-        subclass(Request.Type::class, Request.Type.serializer())
-        subclass(Request.Key::class, Request.Key.serializer())
-        subclass(Request.Screenshot::class, Request.Screenshot.serializer())
-        subclass(Request.Status::class, Request.Status.serializer())
-        subclass(Response.Ok::class, Response.Ok.serializer())
-        subclass(Response.Error::class, Response.Error.serializer())
+        subclass(Request.Snapshot::class)
+        subclass(Request.SnapshotDiff::class)
+        subclass(Request.Tap::class)
+        subclass(Request.Swipe::class)
+        subclass(Request.Type::class)
+        subclass(Request.Key::class)
+        subclass(Request.Screenshot::class)
+        subclass(Request.Status::class)
+        subclass(Response.Ok::class)
+        subclass(Response.Error::class)
     }
 
     private val requestSerializer = PolymorphicSerializer(Request::class)
