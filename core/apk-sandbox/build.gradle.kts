@@ -10,7 +10,9 @@ android {
 
 dependencies {
     // Vendored BlackBox virtual engine (Apache-2.0, third_party/NOTICE).
-    implementation(project(":third_party:bcore"))
+    // `api`: SandboxUiAgent's supertype (AppLifecycleCallback) and the
+    // BlackBoxCore types in public signatures must reach consumers.
+    api(project(":third_party:bcore"))
     implementation(project(":core:common"))
 
     implementation(libs.androidx.core.ktx)
