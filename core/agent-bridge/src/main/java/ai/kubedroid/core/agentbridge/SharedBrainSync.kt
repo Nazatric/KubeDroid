@@ -37,7 +37,7 @@ object SharedBrainSync {
      */
     fun skillsScript(): String = """
         set -e
-        shared="${'$'}SHARED_SKILLS_DIR"
+        shared="$SHARED_SKILLS_DIR"
         mkdir -p "${'$'}shared"
         for d in /root/.agents/skills /root/.config/opencode/skills /root/.claude/skills; do
           mkdir -p "${'$'}(dirname "${'$'}d")"
