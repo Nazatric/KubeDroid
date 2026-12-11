@@ -227,9 +227,10 @@ fun LivePreviewSheet(
 private suspend fun fetchApkFrame(): Bitmap? = runCatching {
     if (!SandboxUiAgent.registered) return null
     val base64 = ai.kubedroid.core.apksandbox.AgentClient.payload(
-        ai.kubedroid.core.apksandbox.AgentProtocol.Request.Screenshot(
+        ai.kubedroid.core.apksandbox.AgentProtocol.Request(
             UUID.randomUUID().toString(),
-            800,
+            "screenshot",
+            maxWidth = 800,
         ),
     )
     val bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
