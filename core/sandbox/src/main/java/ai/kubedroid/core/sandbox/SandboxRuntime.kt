@@ -2,6 +2,8 @@ package ai.kubedroid.core.sandbox
 
 import android.content.Context
 import android.content.Intent
+import java.io.File
+import kotlinx.coroutines.withContext
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -100,6 +102,19 @@ object SandboxRuntime {
             svc.stopSelf()
         }
         service = null
+    }
+
+    /**
+     * Inspector "Reset Sandbox": stop every container process and the
+     * foreground service, wipe `filesDir/sandbox`, clear all bootstrap
+     * checkpoints, then re-hydrate the pipeline to a clean IDLE state so
+     * the bootstrap flow runs again from scratch.
+     */
+    suspend fun resetSandbox() = withContext(Dispatchers.IO) {
+        stopSandbox()
+        store.reset()
+        runCatching { File(appContext.filesDir, SandboxPaths.ROOT_DIR).deleteRecursively() }
+        pipeline.hydrate()
     }
 
     /** True while the foreground service is attached (notification visible). */

@@ -50,6 +50,9 @@ import ai.kubedroid.core.data.SettingsRepository
 import ai.kubedroid.core.data.VaultKeys
 import ai.kubedroid.core.data.VaultStore
 import ai.kubedroid.core.design.R as DesignR
+import ai.kubedroid.feature.settings.inspector.InspectorSection
+import ai.kubedroid.feature.settings.inspector.InspectorViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
 
 /**
@@ -60,8 +63,12 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(
     onBack: () -> Unit,
     settingsRepository: SettingsRepository,
+    onSandboxReset: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val inspectorViewModel: InspectorViewModel = viewModel(
+        factory = InspectorViewModel.factory(context),
+    )
     val settings by settingsRepository.settings.collectAsStateWithLifecycle(
         initialValue = SettingsDefaults.defaultSettings(),
     )
@@ -139,6 +146,12 @@ fun SettingsScreen(
                 ProviderKeys(vault = remember { VaultStore(context).vault })
             }
 
+            item(key = "section-inspector") {
+                InspectorSection(
+                    vm = inspectorViewModel,
+                    onSandboxReset = onSandboxReset,
+                )
+            }
             item(key = "section-about") {
                 SectionHeader(stringResource(R.string.section_about))
             }

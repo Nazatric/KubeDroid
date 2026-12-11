@@ -41,6 +41,10 @@ fun AppRoot(graph: AppGraph, settings: UserSettings) {
         settingsOpen -> SettingsScreen(
             onBack = { settingsOpen = false },
             settingsRepository = graph.settings,
+            onSandboxReset = {
+                settingsOpen = false
+                mainRoute = Route.BOOTSTRAP
+            },
         )
         mainRoute == Route.ONBOARDING -> OnboardingScreen(
             checker = graph.permissionChecker,

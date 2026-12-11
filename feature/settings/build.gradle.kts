@@ -14,6 +14,9 @@ android {
 dependencies {
     implementation(project(":core:data"))
     implementation(project(":core:design"))
+    // Live AI Ecosystem Inspector: container exec + config scan + MCP probe.
+    implementation(project(":core:sandbox"))
+    implementation(project(":core:mcp-server"))
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.runtime)
@@ -21,7 +24,11 @@ dependencies {
     implementation(libs.compose.foundation)
     implementation(libs.compose.material3)
     implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.core.ktx)
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.markdown.renderer.m3)
 
     testImplementation(libs.junit)
 }
