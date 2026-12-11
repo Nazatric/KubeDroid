@@ -13,10 +13,17 @@
     <string name="section_agents">Agents</string>
     <string name="free_mode_title">Free models only</string>
     <string name="free_mode_desc">Show only no-login FREE models in the OpenCode picker.</string>
-    <string name="anthropic_key_label">Anthropic API key</string>
-    <string name="anthropic_key_hint">sk-ant-...</string>
-    <string name="anthropic_key_save">Save key</string>
-    <string name="anthropic_key_saved">Saved to keystore vault</string>
+    <string name="key_anthropic">Anthropic API key</string>
+    <string name="key_anthropic_hint">sk-ant-...</string>
+    <string name="key_deepseek">DeepSeek API key</string>
+    <string name="key_openai">OpenAI API key</string>
+    <string name="key_openrouter">OpenRouter API key</string>
+    <string name="key_gemini">Gemini API key</string>
+    <string name="key_api_hint">API key…</string>
+    <string name="key_custom_title">Custom OpenAI-compatible</string>
+    <string name="key_custom_base_hint">Base URL (http://host:port/v1)</string>
+    <string name="key_save">Save</string>
+    <string name="key_saved">Saved to keystore vault</string>
 
     <string name="section_about">About</string>
     <string name="label_version">Version</string>

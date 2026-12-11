@@ -16,6 +16,23 @@ interface SecretVault {
 object VaultKeys {
     const val OPENCODE_SERVER_PASSWORD = "opencode_server_password"
     const val ANTHROPIC_API_KEY = "anthropic_api_key"
+    const val OPENAI_API_KEY = "openai_api_key"
+    const val DEEPSEEK_API_KEY = "deepseek_api_key"
+    const val OPENROUTER_API_KEY = "openrouter_api_key"
+    const val GEMINI_API_KEY = "gemini_api_key"
+    const val CUSTOM_OPENAI_BASE_URL = "custom_openai_base_url"
+    const val CUSTOM_OPENAI_API_KEY = "custom_openai_api_key"
+
+    /** Every provider secret the settings UI can write and the bridge reads. */
+    val PROVIDER_KEYS: List<String> = listOf(
+        ANTHROPIC_API_KEY,
+        OPENAI_API_KEY,
+        DEEPSEEK_API_KEY,
+        OPENROUTER_API_KEY,
+        GEMINI_API_KEY,
+        CUSTOM_OPENAI_BASE_URL,
+        CUSTOM_OPENAI_API_KEY,
+    )
 }
 
 /** Test/preview vault — never used by production code paths. */

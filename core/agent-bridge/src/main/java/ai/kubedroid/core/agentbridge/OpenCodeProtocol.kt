@@ -46,28 +46,38 @@ object OpenCodeProtocol {
     }
 
     /**
-     * `POST /session/:id/prompt_async` body. `agent` carries BUILD|PLAN;
-     * `model` is omitted for the server default; `effort` is passed through
-     * for engines that accept it (unknown fields are ignored upstream).
+     * `POST /session/:id/prompt` body for OpenCode v2.5.1 — verified against
+     * the shipped `openapi.json` (PromptInput, `additionalProperties:false`)
+     * and the published `@opencode/cli` 2.5.1 binary:
+     *
+     *  - the endpoint is `/prompt`, **not** `prompt_async` (removed; `/prompt`
+     *    already returns as soon as the message is queued — it IS async);
+     *  - the body is strict `{text}` — legacy `parts`/`agent`/`model`/
+     *    `effort` keys are rejected with HTTP 400;
+     *  - agent/model/effort selection happen through their own endpoints
+     *    (see [agentBody] / [modelBody]).
      */
-    fun promptBody(
-        text: String,
-        model: ModelRef?,
-        effort: ReasoningEffort?,
-        mode: AgentMode,
-    ): String = buildString {
-        append("{\"parts\":[{\"type\":\"text\",\"text\":")
-        append(jsonString(text))
-        append("}]")
-        append(",\"agent\":").append(jsonString(mode.name.lowercase()))
-        if (model != null) {
-            append(",\"model\":{\"provider\":").append(jsonString(model.provider))
-            append(",\"id\":").append(jsonString(model.id)).append('}')
-        }
+    fun promptBody(text: String): String = buildString {
+        append("{\"text\":").append(jsonString(text)).append('}')
+    }
+
+    /** `POST /session/:id/agent` — `{"agent":"build"|"plan"}` (Agent.ID). */
+    fun agentBody(mode: AgentMode): String =
+        "{\"agent\":" + jsonString(mode.name.lowercase()) + "}"
+
+    /**
+     * `POST /session/:id/model` — `Model.Ref` is strictly
+     * `{providerID, id, variant?}` (`additionalProperties:false`).
+     * Reasoning effort maps to the optional `variant` (effort levels are
+     * model variants upstream); omitted when null/OFF.
+     */
+    fun modelBody(model: ModelRef, effort: ReasoningEffort?): String = buildString {
+        append("{\"model\":{\"providerID\":").append(jsonString(model.provider))
+        append(",\"id\":").append(jsonString(model.id))
         if (effort != null && effort != ReasoningEffort.OFF) {
-            append(",\"effort\":").append(jsonString(effort.id))
+            append(",\"variant\":").append(jsonString(effort.id))
         }
-        append('}')
+        append("}}")
     }
 
     /**

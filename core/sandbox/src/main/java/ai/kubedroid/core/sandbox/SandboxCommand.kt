@@ -171,6 +171,7 @@ object SandboxCommand {
         port: Int,
         username: String,
         password: String,
+        extraEnv: Map<String, String> = emptyMap(),
     ): ContainerCommand = inEngine(
         paths,
         engine,
@@ -184,7 +185,7 @@ object SandboxCommand {
             "OPENCODE_SERVER_PASSWORD" to password,
             // Legacy alias still read first by packages/cli/src/env.ts.
             "OPENCODE_PASSWORD" to password,
-        ),
+        ) + extraEnv,
     )
 
     /** `claude -p` headless print mode with stream-json on both ends. */

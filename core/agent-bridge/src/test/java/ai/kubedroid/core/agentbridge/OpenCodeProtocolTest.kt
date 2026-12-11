@@ -47,32 +47,45 @@ class OpenCodeProtocolTest {
     }
 
     @Test
-    fun `promptBody carries agent model effort and escapes text`() {
-        val model = ModelRef("anthropic", "sonnet", "Sonnet", false, null, true)
-        val body = OpenCodeProtocol.promptBody(
-            text = "hi \"there\"\nline2",
-            model = model,
-            effort = ReasoningEffort.HIGH,
-            mode = AgentMode.PLAN,
-        )
+    fun `prompt body is strict text-only and escapes text`() {
+        // OpenCode v2.5.1 PromptInput: additionalProperties:false — a legacy
+        // parts/agent/model/effort key would400 on device.
+        val body = OpenCodeProtocol.promptBody("hi \"there\"\nline2")
         val parsed = json.parseToJsonElement(body).jsonObject
-        assertEquals("plan", parsed["agent"]?.toString()?.trim('"'))
-        val parts = (parsed["parts"] as kotlinx.serialization.json.JsonArray)[0].jsonObject
-        val text = (parts["text"] as kotlinx.serialization.json.JsonPrimitive).content
-        assertEquals("hi \"there\"\nline2", text)
-        val modelObj = parsed["model"]!!.jsonObject
-        assertEquals("anthropic", modelObj["provider"]?.toString()?.trim('"'))
-        assertEquals("sonnet", modelObj["id"]?.toString()?.trim('"'))
-        assertEquals("high", parsed["effort"]?.toString()?.trim('"'))
+        assertEquals(setOf("text"), parsed.keys)
+        assertEquals(
+            "hi \"there\"\nline2",
+            (parsed["text"] as kotlinx.serialization.json.JsonPrimitive).content,
+        )
+        // Exact wire shape — the contract test for the live openapi.json.
+        assertEquals("{\"text\":\"hi \\\"there\\\"\\nline2\"}", body)
     }
 
     @Test
-    fun `promptBody omits model and effort defaults`() {
-        val body = OpenCodeProtocol.promptBody("x", null, ReasoningEffort.OFF, AgentMode.BUILD)
-        val parsed = json.parseToJsonElement(body).jsonObject
-        assertFalse(parsed.containsKey("model"))
-        assertFalse(parsed.containsKey("effort"))
-        assertEquals("build", parsed["agent"]?.toString()?.trim('"'))
+    fun `agent body maps build and plan`() {
+        assertEquals("{\"agent\":\"build\"}", OpenCodeProtocol.agentBody(AgentMode.BUILD))
+        assertEquals("{\"agent\":\"plan\"}", OpenCodeProtocol.agentBody(AgentMode.PLAN))
+    }
+
+    @Test
+    fun `model body uses providerID id and variant for effort`() {
+        val model = ModelRef("anthropic", "sonnet", "Sonnet", false, null, true)
+        // Strict Model.Ref: {providerID, id, variant?} — never {provider,id}
+        // and never modelID.
+        assertEquals(
+            "{\"model\":{\"providerID\":\"anthropic\",\"id\":\"sonnet\"}}",
+            OpenCodeProtocol.modelBody(model, null),
+        )
+        assertEquals(
+            "{\"model\":{\"providerID\":\"anthropic\",\"id\":\"sonnet\"," +
+                "\"variant\":\"high\"}}",
+            OpenCodeProtocol.modelBody(model, ReasoningEffort.HIGH),
+        )
+        // OFF effort never becomes a variant.
+        assertEquals(
+            "{\"model\":{\"providerID\":\"anthropic\",\"id\":\"sonnet\"}}",
+            OpenCodeProtocol.modelBody(model, ReasoningEffort.OFF),
+        )
     }
 
     @Test

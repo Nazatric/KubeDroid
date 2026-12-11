@@ -3,6 +3,7 @@ package ai.kubedroid.core.agentbridge
 import ai.kubedroid.core.data.SecretVault
 import ai.kubedroid.core.data.VaultKeys
 import ai.kubedroid.core.sandbox.ContainerCommand
+import ai.kubedroid.core.sandbox.ContainerRunner
 import ai.kubedroid.core.sandbox.EngineChoice
 import ai.kubedroid.core.sandbox.SandboxCommand
 import ai.kubedroid.core.sandbox.SandboxPaths
@@ -41,6 +42,7 @@ class OpenCodeAdapter(
     private var prefix: String? = null
     private var password: String = ""
     private var lastBootError: String? = null
+    private var providerConfigNote: String? = null
     private val serveLog = StringBuilder()
 
     private val baseUrl: String get() = "http://127.0.0.1:$port${prefix ?: ""}"
@@ -49,13 +51,55 @@ class OpenCodeAdapter(
         runCatching {
             password = vault.get(VaultKeys.OPENCODE_SERVER_PASSWORD)
                 ?: error("opencode server password missing from vault")
-            ensureServe()
+            val secrets = readProviderSecrets()
+            providerConfigNote = syncProviderConfig(secrets)
+            ensureServe(extraEnv = ProviderConfigSync.providerEnv(secrets))
             probePrefix()
             lastBootError = null
         }.onFailure { lastBootError = it.message ?: it::class.java.simpleName }
     }
 
-    private fun ensureServe() {
+    /** Snapshot of every provider secret the settings UI can write. */
+    private suspend fun readProviderSecrets(): Map<String, String> {
+        val values = LinkedHashMap<String, String>()
+        for (key in VaultKeys.PROVIDER_KEYS) {
+            val value = vault.get(key)
+            if (!value.isNullOrBlank()) values[key] = value
+        }
+        return values
+    }
+
+    /**
+     * Non-destructive `provider` merge into opencode.json, in-container.
+     * Failure never blocks boot (env keys still cover the built-in
+     * providers) — but it is recorded and surfaced through [health].
+     */
+    private suspend fun syncProviderConfig(secrets: Map<String, String>): String {
+        val block = ProviderConfigSync.providerBlock(secrets)
+        if (!ProviderConfigSync.hasEntries(block)) return "provider config: unchanged"
+        return try {
+            val payload = ProviderConfigSync.mergePayload(block)
+            val result = ContainerRunner(paths).sh(
+                engine = engine,
+                script = ProviderConfigSync.mergeScript(),
+                timeoutMs = CONFIG_SYNC_TIMEOUT_MS,
+                extraEnv = mapOf("KUBE_PROVIDER_JSON" to payload),
+            )
+            when {
+                !result.succeeded ->
+                    "provider config: merge failed (exit ${result.exitCode})"
+                ProviderConfigSync.MERGED_MARKER in result.output ->
+                    "provider config: merged"
+                ProviderConfigSync.CORRUPT_MARKER in result.output ->
+                    "provider config: skipped (corrupt file left untouched)"
+                else -> "provider config: merge produced no marker"
+            }
+        } catch (error: Exception) {
+            "provider config: ${error.message ?: error::class.java.simpleName}"
+        }
+    }
+
+    private fun ensureServe(extraEnv: Map<String, String> = emptyMap()) {
         val existing = serveProcess
         if (existing != null && existing.isAlive) return
         val command = SandboxCommand.opencodeServe(
@@ -64,6 +108,7 @@ class OpenCodeAdapter(
             port = port,
             username = OpenCodeProtocol.USERNAME,
             password = password,
+            extraEnv = extraEnv,
         )
         val process = spawn(command)
         // Drain stderr on a daemon thread so health() can quote a real
@@ -172,9 +217,49 @@ class OpenCodeAdapter(
             return@flow
         }
         val headers = OpenCodeProtocol.authHeaders(password)
-        val body = OpenCodeProtocol.promptBody(text, model, effort, mode)
+
+        // v2.5.1 contract (verified against openapi.json + shipped binary):
+        // agent and model are their own strict endpoints; the prompt itself
+        // takes exactly {"text": ...}. Any failure here is surfaced with a
+        // precise code — a wrong key would400 on device, never silently drop
+        // the user's model/mode selection.
+        suspend fun select(path: String, body: String, code: String) {
+            val post = runCatching {
+                transport.post("$baseUrl/session/$sessionId$path", headers, body)
+            }.getOrElse { error ->
+                emit(
+                    AgentEvent.Failed(
+                        code = "${code}_post",
+                        detail = error.message ?: error::class.java.simpleName,
+                        retryable = true,
+                    ),
+                )
+                throw AbortFlow()
+            }
+            if (post.status !in 200..299) {
+                emit(
+                    AgentEvent.Failed(
+                        code = "${code}_http_${post.status}",
+                        detail = post.body.take(500),
+                        retryable = post.status >= 500,
+                    ),
+                )
+                throw AbortFlow()
+            }
+        }
+
+        try {
+            select("/agent", OpenCodeProtocol.agentBody(mode), "agent")
+            if (model != null) {
+                select("/model", OpenCodeProtocol.modelBody(model, effort), "model")
+            }
+        } catch (abort: AbortFlow) {
+            return@flow
+        }
+
+        val body = OpenCodeProtocol.promptBody(text)
         val post = runCatching {
-            transport.post("$baseUrl/session/$sessionId/prompt_async", headers, body)
+            transport.post("$baseUrl/session/$sessionId/prompt", headers, body)
         }.getOrElse { error ->
             emit(
                 AgentEvent.Failed(
@@ -286,7 +371,8 @@ class OpenCodeAdapter(
         val version = runCatching {
             json.parseToJsonElement(result.body).jsonObject.string("version")
         }.getOrNull() ?: "unknown"
-        Health.Up(version)
+        val note = providerConfigNote
+        Health.Up(if (note == null) version else "$version · $note")
     }
 
     override suspend fun shutdown() = withContext(Dispatchers.IO) {
@@ -309,8 +395,12 @@ class OpenCodeAdapter(
             if (it.isString) it.content else null
         }
 
+    /** Flow-internal control signal: a selection call already emitted Failed. */
+    private class AbortFlow : Exception()
+
     private companion object {
         const val BOOT_RETRIES = 20
         const val BOOT_RETRY_DELAY_MS = 500L
+        const val CONFIG_SYNC_TIMEOUT_MS = 15_000L
     }
 }

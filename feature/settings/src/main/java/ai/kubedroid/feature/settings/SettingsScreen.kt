@@ -135,8 +135,8 @@ fun SettingsScreen(
                     },
                 )
             }
-            item(key = "anthropic-key") {
-                AnthropicKeyRow(vault = remember { VaultStore(context).vault })
+            item(key = "provider-keys") {
+                ProviderKeys(vault = remember { VaultStore(context).vault })
             }
 
             item(key = "section-about") {
@@ -205,18 +205,44 @@ fun SettingsScreen(
     }
 }
 
-/** Anthropic key entry: writes AES-256-GCM ciphertext into the keystore vault. */
+/**
+ * Provider credential rows — every value is sealed as AES-256-GCM
+ * ciphertext in the keystore vault ([VaultStore]) and injected into the
+ * OpenCode/Claude launch environment on boot ([ProviderConfigSync]).
+ * Empty input deletes the stored secret.
+ */
 @Composable
-private fun AnthropicKeyRow(vault: ai.kubedroid.core.data.SecretVault) {
+private fun ProviderKeys(vault: ai.kubedroid.core.data.SecretVault) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        SecretKeyRow(vault, VaultKeys.ANTHROPIC_API_KEY, R.string.key_anthropic, R.string.key_anthropic_hint)
+        SecretKeyRow(vault, VaultKeys.DEEPSEEK_API_KEY, R.string.key_deepseek, R.string.key_api_hint)
+        SecretKeyRow(vault, VaultKeys.OPENAI_API_KEY, R.string.key_openai, R.string.key_api_hint)
+        SecretKeyRow(vault, VaultKeys.OPENROUTER_API_KEY, R.string.key_openrouter, R.string.key_api_hint)
+        SecretKeyRow(vault, VaultKeys.GEMINI_API_KEY, R.string.key_gemini, R.string.key_api_hint)
+        CustomEndpointRow(vault)
+    }
+}
+
+/** One password-style key field with Save; blank input wipes the secret. */
+@Composable
+private fun SecretKeyRow(
+    vault: ai.kubedroid.core.data.SecretVault,
+    vaultKey: String,
+    labelRes: Int,
+    hintRes: Int,
+) {
     val scope = rememberCoroutineScope()
     var key by remember { mutableStateOf("") }
     var saved by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(
-            text = stringResource(R.string.anthropic_key_label),
+            text = stringResource(labelRes),
             style = MaterialTheme.typography.labelLarge,
         )
         OutlinedTextField(
@@ -225,7 +251,7 @@ private fun AnthropicKeyRow(vault: ai.kubedroid.core.data.SecretVault) {
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             visualTransformation = PasswordVisualTransformation(),
-            placeholder = { Text(stringResource(R.string.anthropic_key_hint)) },
+            placeholder = { Text(stringResource(hintRes)) },
             textStyle = MaterialTheme.typography.bodyMedium,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -233,20 +259,85 @@ private fun AnthropicKeyRow(vault: ai.kubedroid.core.data.SecretVault) {
                 onClick = {
                     scope.launch {
                         if (key.isBlank()) {
-                            vault.delete(VaultKeys.ANTHROPIC_API_KEY)
+                            vault.delete(vaultKey)
                         } else {
-                            vault.set(VaultKeys.ANTHROPIC_API_KEY, key.trim())
+                            vault.set(vaultKey, key.trim())
                         }
                         saved = true
                         key = ""
                     }
                 },
             ) {
-                Text(stringResource(R.string.anthropic_key_save))
+                Text(stringResource(R.string.key_save))
             }
             if (saved) {
                 Text(
-                    text = stringResource(R.string.anthropic_key_saved),
+                    text = stringResource(R.string.key_saved),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                )
+            }
+        }
+    }
+}
+
+/** Custom OpenAI-compatible endpoint: visible base URL + sealed key. */
+@Composable
+private fun CustomEndpointRow(vault: ai.kubedroid.core.data.SecretVault) {
+    val scope = rememberCoroutineScope()
+    var baseUrl by remember { mutableStateOf("") }
+    var apiKey by remember { mutableStateOf("") }
+    var saved by remember { mutableStateOf(false) }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.key_custom_title),
+            style = MaterialTheme.typography.labelLarge,
+        )
+        OutlinedTextField(
+            value = baseUrl,
+            onValueChange = { baseUrl = it; saved = false },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            placeholder = { Text(stringResource(R.string.key_custom_base_hint)) },
+            textStyle = MaterialTheme.typography.bodyMedium,
+        )
+        OutlinedTextField(
+            value = apiKey,
+            onValueChange = { apiKey = it; saved = false },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            placeholder = { Text(stringResource(R.string.key_api_hint)) },
+            textStyle = MaterialTheme.typography.bodyMedium,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = {
+                    scope.launch {
+                        if (baseUrl.isBlank()) {
+                            vault.delete(VaultKeys.CUSTOM_OPENAI_BASE_URL)
+                            vault.delete(VaultKeys.CUSTOM_OPENAI_API_KEY)
+                        } else {
+                            vault.set(VaultKeys.CUSTOM_OPENAI_BASE_URL, baseUrl.trim())
+                            if (apiKey.isNotBlank()) {
+                                vault.set(VaultKeys.CUSTOM_OPENAI_API_KEY, apiKey.trim())
+                            }
+                        }
+                        saved = true
+                        baseUrl = ""
+                        apiKey = ""
+                    }
+                },
+            ) {
+                Text(stringResource(R.string.key_save))
+            }
+            if (saved) {
+                Text(
+                    text = stringResource(R.string.key_saved),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.align(Alignment.CenterVertically),

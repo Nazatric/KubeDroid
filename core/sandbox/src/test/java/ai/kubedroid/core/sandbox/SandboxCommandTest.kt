@@ -134,6 +134,21 @@ class SandboxCommandTest {
     }
 
     @Test
+    fun `opencode serve forwards provider env into the guest`() {
+        val cmd = SandboxCommand.opencodeServe(
+            paths = paths(),
+            engine = EngineChoice.PROOT,
+            port = 4096,
+            username = "opencode",
+            password = "secret",
+            extraEnv = mapOf("OPENAI_API_KEY" to "sk-x", "GEMINI_API_KEY" to "g-x"),
+        )
+        assertEquals("sk-x", cmd.environment["OPENAI_API_KEY"])
+        assertEquals("g-x", cmd.environment["GEMINI_API_KEY"])
+        assertEquals("secret", cmd.environment["OPENCODE_SERVER_PASSWORD"])
+    }
+
+    @Test
     fun `inEngine merges extra env without dropping engine env`() {
         val cmd = SandboxCommand.inEngine(
             paths = paths(),

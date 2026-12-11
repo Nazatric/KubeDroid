@@ -24,12 +24,9 @@ class ContainerRunner(private val paths: SandboxPaths) {
         command: List<String>,
         timeoutMs: Long,
         onLine: ((String) -> Unit)? = null,
+        extraEnv: Map<String, String> = emptyMap(),
     ): ContainerResult = withContext(Dispatchers.IO) {
-        val container = when (engine) {
-            EngineChoice.SHROOT ->
-                SandboxCommand.shroot(paths, command, paths.shrootRuntimeDir())
-            EngineChoice.PROOT -> SandboxCommand.proot(paths, command)
-        }
+        val container = SandboxCommand.inEngine(paths, engine, command, extraEnv)
         val process = container.processBuilder.start()
         val output = StringBuilder()
         try {
@@ -60,7 +57,8 @@ class ContainerRunner(private val paths: SandboxPaths) {
         script: String,
         timeoutMs: Long,
         onLine: ((String) -> Unit)? = null,
-    ): ContainerResult = run(engine, listOf("sh", "-c", script), timeoutMs, onLine)
+        extraEnv: Map<String, String> = emptyMap(),
+    ): ContainerResult = run(engine, listOf("sh", "-c", script), timeoutMs, onLine, extraEnv)
 
     companion object {
         private const val MAX_CAPTURE = 32 * 1024
