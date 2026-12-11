@@ -1,7 +1,10 @@
 package ai.kubedroid.core.apksandbox
 
+import kotlinx.serialization.PolymorphicSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.modules.SerializersModule
+import kotlinx.serialization.modules.subclass
 
 /**
  * Wire protocol between the MCP tool handlers and [SandboxUiAgent] over a
@@ -15,7 +18,32 @@ import kotlinx.serialization.json.Json
 object AgentProtocol {
     const val SOCKET_NAME = "kubedroid-apk-agent"
 
-    val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    /**
+     * Explicit polymorphic registration: the sealed parents declare no
+     * generated `serializer()` in this setup, so every subclass is bound
+     * by hand — compile-time checked, no reflection at runtime.
+     */
+    private val module = SerializersModule {
+        subclass(Request.Snapshot::class, Request.Snapshot.serializer())
+        subclass(Request.SnapshotDiff::class, Request.SnapshotDiff.serializer())
+        subclass(Request.Tap::class, Request.Tap.serializer())
+        subclass(Request.Swipe::class, Request.Swipe.serializer())
+        subclass(Request.Type::class, Request.Type.serializer())
+        subclass(Request.Key::class, Request.Key.serializer())
+        subclass(Request.Screenshot::class, Request.Screenshot.serializer())
+        subclass(Request.Status::class, Request.Status.serializer())
+        subclass(Response.Ok::class, Response.Ok.serializer())
+        subclass(Response.Error::class, Response.Error.serializer())
+    }
+
+    private val requestSerializer = PolymorphicSerializer(Request::class)
+    private val responseSerializer = PolymorphicSerializer(Response::class)
+
+    val json = Json {
+        serializersModule = module
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
 
     sealed interface Request {
         val id: String
@@ -72,14 +100,14 @@ object AgentProtocol {
 
     /** Request line → object. Throws [kotlinx.serialization.SerializationException]. */
     fun decodeRequest(line: String): Request =
-        json.decodeFromString(Request.serializer(), line)
+        json.decodeFromString(requestSerializer, line)
 
     fun encodeRequest(request: Request): String =
-        json.encodeToString(Request.serializer(), request)
+        json.encodeToString(requestSerializer, request)
 
     fun decodeResponse(line: String): Response =
-        json.decodeFromString(Response.serializer(), line)
+        json.decodeFromString(responseSerializer, line)
 
     fun encodeResponse(response: Response): String =
-        json.encodeToString(Response.serializer(), response)
+        json.encodeToString(responseSerializer, response)
 }
