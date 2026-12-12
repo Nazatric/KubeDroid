@@ -69,7 +69,7 @@ class OpenCodeProtocolTest {
 
     @Test
     fun `model body uses providerID id and variant for effort`() {
-        val model = ModelRef("anthropic", "sonnet", "Sonnet", false, null, true)
+        val model = ModelRef("anthropic", "sonnet", "Sonnet", false, null, true, engine = EngineId.CLAUDE_CODE)
         // Strict Model.Ref: {providerID, id, variant?} — never {provider,id}
         // and never modelID.
         assertEquals(

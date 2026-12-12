@@ -193,7 +193,13 @@ object BootstrapScripts {
         appendLine("  sleep 1")
         appendLine("  i=\$((i + 1))")
         appendLine("done")
+        // P1.1: TERM, bounded reap, KILL fallback, then waitpid — an
+        // interrupted self-test must never leak the probe serve (it would
+        // hold a loopback port against the real adapter boot later).
         appendLine("kill \"\$ocpid\" 2>/dev/null || true")
+        appendLine("i=0")
+        appendLine("while kill -0 \"\$ocpid\" 2>/dev/null && [ \"\$i\" -lt 5 ]; do sleep 1; i=\$((i + 1)); done")
+        appendLine("if kill -0 \"\$ocpid\" 2>/dev/null; then kill -9 \"\$ocpid\" 2>/dev/null || true; fi")
         appendLine("wait \"\$ocpid\" 2>/dev/null || true")
         appendLine("if [ -z \"\$serve_ok\" ]; then")
         appendLine("  echo \"opencode serve did not answer on :\$port\" >&2")

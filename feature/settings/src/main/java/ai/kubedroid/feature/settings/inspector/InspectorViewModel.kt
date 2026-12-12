@@ -96,6 +96,12 @@ class InspectorViewModel(
     private val appContext: Context,
 ) : ViewModel() {
 
+    /** P1.4: vault access for token persistence + sign-out. */
+    private val vault: ai.kubedroid.core.data.SecretVault by lazy {
+        ai.kubedroid.core.data.VaultStore(appContext).vault
+    }
+
+
     private val _state = MutableStateFlow(InspectorUiState())
     val state: StateFlow<InspectorUiState> = _state.asStateFlow()
 
@@ -170,11 +176,21 @@ class InspectorViewModel(
             val result = runCatching {
                 runner.sh(engine, script, 6 * 60_000, onLine = { line ->
                     val update = ai.kubedroid.feature.settings.parseLoginLine(line) ?: return@sh
+                    // P1.4: the GitHub device flow's ACCESS token goes
+                    // straight into the vault — it used to be parsed and
+                    // thrown away, so `gh`/env never saw the login.
+                    update.token?.let { token ->
+                        runCatching { vault.set(ai.kubedroid.core.data.VaultKeys.GITHUB_API_KEY, token) }
+                        runCatching {
+                            ai.kubedroid.core.data.ProviderKeyEvents.keysChanged()
+                        }
+                    }
                     _login.update { current ->
                         val base = current ?: return@update null
                         base.copy(
                             url = update.url ?: base.url,
                             code = update.code ?: base.code,
+                            detail = update.detail ?: base.detail,
                             status = when (update.ok) {
                                 true -> ai.kubedroid.feature.settings.LoginStatus.OK
                                 false -> ai.kubedroid.feature.settings.LoginStatus.FAILED
@@ -209,6 +225,136 @@ class InspectorViewModel(
 
     fun dismissLogin() {
         _login.value = null
+    }
+
+    /**
+     * P1.4: REAL connected state — credential files inside the container
+     * (plus the GitHub vault token), never "a profile exists" and never
+     * `auth list`'s exit 0 (which passes with zero accounts).
+     */
+    private val _verified = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    val verified: StateFlow<Map<String, Boolean>> = _verified.asStateFlow()
+    private var verifyJob: kotlinx.coroutines.Job? = null
+
+    fun refreshAccountStatus() {
+        if (verifyJob?.isActive == true) return
+        verifyJob = viewModelScope.launch {
+            val states = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+            states["github"] = runCatching {
+                vault.get(ai.kubedroid.core.data.VaultKeys.GITHUB_API_KEY)?.isNotBlank() == true
+            }.getOrDefault(false)
+            val engine = SandboxRuntime.state.value.engine
+            if (engine != null) {
+                runCatching {
+                    val paths = SandboxPaths.from(appContext)
+                    val runner = ContainerRunner(paths)
+                    runner.sh(
+                        engine = engine,
+                        script = ai.kubedroid.feature.settings.accountVerifyScript(),
+                        timeoutMs = 20_000,
+                        onLine = { line ->
+                            val id = line.trim().substringAfter("VERIFIED=", "")
+                            if (id.isNotEmpty() && id != line.trim() && id != "_DONE") {
+                                states[id] = true
+                            }
+                        },
+                    )
+                }
+            }
+            _verified.value = states.toMap()
+        }
+    }
+
+    /**
+     * P1.4: the card's Paste-authorization-code Submit — writes `CODE\n`
+     * to the login FIFO the live child (`agy login --no-browser`) reads
+     * as stdin. The code must pass the strict [deviceCode] grammar first
+     * ("Paste" never reaches the CLI).
+     */
+    fun submitLoginCode(code: String) {
+        val engine = SandboxRuntime.state.value.engine
+        if (engine == null) {
+            fail("sandbox not running — boot it before submitting a code")
+            return
+        }
+        val clean = ai.kubedroid.feature.settings.deviceCode(code)
+        if (clean == null) {
+            _login.update {
+                it?.copy(
+                    status = ai.kubedroid.feature.settings.LoginStatus.FAILED,
+                    detail = "not an authorization code (expected ABCD-1234 style)",
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            val paths = SandboxPaths.from(appContext)
+            val runner = ContainerRunner(paths)
+            val result = runCatching {
+                runner.sh(
+                    engine = engine,
+                    script = "printf '%s\\n' '$clean' > /tmp/kd_login_in",
+                    timeoutMs = 10_000,
+                )
+            }.getOrElse { error ->
+                _login.update {
+                    it?.copy(
+                        status = ai.kubedroid.feature.settings.LoginStatus.FAILED,
+                        detail = "could not send code: " +
+                            (error.message ?: error::class.java.simpleName),
+                    )
+                }
+                return@launch
+            }
+            _login.update { current ->
+                current?.copy(
+                    // Not a terminal status — the script's own poll is.
+                    detail = if (result.succeeded) {
+                        "code sent — finish the sign-in in the browser"
+                    } else {
+                        result.diagnostics().take(400)
+                    },
+                )
+            }
+        }
+    }
+
+    /**
+     * P1.4: working Sign Out — removes exactly what the login created
+     * (credential file in the container + host vault key for GitHub)
+     * and emits a key event so a running opencode serve restarts without
+     * the stale credential.
+     */
+    fun signOutProvider(provider: String) {
+        val engine = SandboxRuntime.state.value.engine
+        if (engine == null) {
+            fail("sandbox not running — boot it before signing out")
+            return
+        }
+        val script = ai.kubedroid.feature.settings.signOutScript(provider)
+        val isGithub = ai.kubedroid.feature.settings.loginProviderId(provider) == "github"
+        viewModelScope.launch {
+            val paths = SandboxPaths.from(appContext)
+            val runner = ContainerRunner(paths)
+            val error = if (script == null) {
+                null
+            } else {
+                runCatching { runner.sh(engine, script, 20_000) }
+                    .exceptionOrNull()
+                    ?.message
+            }
+            if (isGithub) runCatching { vault.delete(ai.kubedroid.core.data.VaultKeys.GITHUB_API_KEY) }
+            runCatching { ai.kubedroid.core.data.ProviderKeyEvents.keysChanged() }
+            _login.value = if (error == null) {
+                null
+            } else {
+                ai.kubedroid.feature.settings.ProviderLoginState(
+                    provider = provider,
+                    status = ai.kubedroid.feature.settings.LoginStatus.FAILED,
+                    detail = "sign-out failed: $error",
+                )
+            }
+        }
     }
 
 

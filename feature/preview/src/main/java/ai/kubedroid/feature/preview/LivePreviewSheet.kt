@@ -229,24 +229,56 @@ fun LivePreviewSheet(
                         if (state.surface == SpectatorState.Surface.LINUX) {
                             val scope = rememberCoroutineScope()
                             var starting by remember { mutableStateOf(false) }
+                            var desktopError by remember { mutableStateOf<String?>(null) }
                             Button(
                                 enabled = !starting,
                                 onClick = {
+                                    if (starting) return@Button
                                     starting = true
+                                    desktopError = null
                                     scope.launch {
-                                        runCatching { SandboxRuntime.ensureDesktop() }
+                                        // P1.5: the Result is the whole point —
+                                        // progress while starting, the EXACT
+                                        // failure text in the frame area after.
+                                        val result = SandboxRuntime.ensureDesktop()
+                                        desktopError = when {
+                                            result.isFailure -> result.exceptionOrNull()?.message
+                                                ?: "could not start the desktop"
+                                            !SandboxRuntime.desktopAlive() ->
+                                                "Xvfb did not create /tmp/.X11-unix/X1"
+                                            else -> null
+                                        }
                                         starting = false
                                     }
                                 },
                             ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    if (starting) {
+                                        androidx.compose.material3.CircularWavyProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                        )
+                                    }
+                                    Text(
+                                        text = stringResource(
+                                            if (starting) {
+                                                R.string.preview_starting_desktop
+                                            } else {
+                                                R.string.preview_start_desktop
+                                            },
+                                        ),
+                                    )
+                                }
+                            }
+                            desktopError?.let { message ->
                                 Text(
-                                    text = stringResource(
-                                        if (starting) {
-                                            R.string.preview_starting_desktop
-                                        } else {
-                                            R.string.preview_start_desktop
-                                        },
-                                    ),
+                                    text = stringResource(R.string.preview_desktop_failed, message),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.padding(top = 6.dp),
                                 )
                             }
                         }

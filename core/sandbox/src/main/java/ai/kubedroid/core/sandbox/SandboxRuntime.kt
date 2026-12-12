@@ -124,16 +124,24 @@ object SandboxRuntime {
      */
     suspend fun ensureGuestSession() {
         if (!initialized) return
+        // Best-effort by design (attach flows surface their own errors).
         withContext(Dispatchers.IO) { pipeline.ensureRuntimeSession() }
     }
 
     /**
-     * P0-4: Live Preview "Start Desktop" — idempotent revive of the
-     * guest session + Xvfb :1 + openbox when the desktop is not running.
+     * P0-4 + P1.5 (device video_2 01:07): Live Preview "Start Desktop" —
+     * idempotent revive of the guest session + Xvfb :1 + openbox, now as
+     * a Result: every guard and every startDesktop IOException (Xvfb
+     * socket never created, openbox refused) reaches the sheet, which
+     * shows progress while starting and the exact failure after.
      */
-    suspend fun ensureDesktop() {
-        if (!initialized) return
-        withContext(Dispatchers.IO) { pipeline.ensureRuntimeSession() }
+    suspend fun ensureDesktop(): Result<Unit> {
+        if (!initialized) {
+            return Result.failure(
+                IllegalStateException("runtime not initialized — finish bootstrap first"),
+            )
+        }
+        return withContext(Dispatchers.IO) { pipeline.ensureRuntimeSession() }
     }
 
     /**

@@ -97,17 +97,20 @@ class ClaudeCodeAdapter(
         ModelRef(
             "anthropic", "sonnet", "Claude Sonnet",
             isFree = false, contextWindow = null, reasoning = true,
-            sourceEngine = EngineId.CLAUDE_CODE,
+            engine = EngineId.CLAUDE_CODE,
+            authSource = AuthSource.ACCOUNT,
         ),
         ModelRef(
             "anthropic", "opus", "Claude Opus",
             isFree = false, contextWindow = null, reasoning = true,
-            sourceEngine = EngineId.CLAUDE_CODE,
+            engine = EngineId.CLAUDE_CODE,
+            authSource = AuthSource.ACCOUNT,
         ),
         ModelRef(
             "anthropic", "haiku", "Claude Haiku",
             isFree = false, contextWindow = null, reasoning = false,
-            sourceEngine = EngineId.CLAUDE_CODE,
+            engine = EngineId.CLAUDE_CODE,
+            authSource = AuthSource.ACCOUNT,
         ),
     )
 

@@ -120,6 +120,11 @@ class ChatController(
         if (_state.value.streaming) return false
         val text = turn.text.trim()
         if (text.isEmpty() && turn.attachments.isEmpty()) return false
+        // P1.2: never dispatch a model to the engine that does not serve
+        // it (device: Claude serving an OpenCode Free pick → "Not logged
+        // in"). Refuse loudly with a retryable=false error card instead
+        // of silently routing to the wrong engine.
+        if (refuseOnEngineMismatch(activeEngine)) return false
 
         lastUserTurn = turn
         val userKey = "user-${System.nanoTime()}"
@@ -143,12 +148,33 @@ class ChatController(
         return true
     }
 
+    /**
+     * P1.2 gate: the selected model must be served by the attached
+     * engine. On mismatch an ErrorCard is emitted and the turn is NOT
+     * queued — [WorkspaceViewModel.onModelPicked] heals the divergence
+     * by switching the engine atomically.
+     */
+    private fun refuseOnEngineMismatch(activeEngine: AgentEngine): Boolean {
+        val selected = _state.value.selectedModel
+        if (selected == null || selected.engine == activeEngine.id) return false
+        onEvent(
+            AgentEvent.Failed(
+                code = "engine_mismatch",
+                detail = "model ${selected.displayName} runs on ${selected.engine}, " +
+                    "but the active engine is ${activeEngine.id} — pick the model again",
+                retryable = false,
+            ),
+        )
+        return true
+    }
+
     /** Re-sends the last user turn on the same session (error-card Retry). */
     fun retry(): Boolean {
         if (_state.value.streaming) return false
         val turn = lastUserTurn ?: return false
         val activeEngine = engine ?: return false
         val sid = sessionId ?: return false
+        if (refuseOnEngineMismatch(activeEngine)) return false
         errorAttempt += 1
 
         _state.update { state ->
@@ -351,11 +377,19 @@ class ChatController(
                         null
                     }
                     if (hit != null && state.autoFallback) {
+                        // P1.2: auto-continue only with a candidate the
+                        // ATTACHED engine serves — a cross-engine jump
+                        // must go through WorkspaceViewModel.quotaSwitch
+                        // (attach + session), never through retry().
+                        val attachedEngine = engine?.id
+                        val sameEngine = hit.candidates.filter { candidate ->
+                            attachedEngine == null || candidate.engine == attachedEngine
+                        }
                         val order = state.fallbackOrder
-                        val next = hit.candidates.firstOrNull { candidate ->
+                        val next = sameEngine.firstOrNull { candidate ->
                             order.isEmpty() ||
                                 order.contains("${candidate.provider}/${candidate.id}")
-                        } ?: hit.candidates.firstOrNull()
+                        } ?: sameEngine.firstOrNull()
                         autoFallbackModel = next
                     }
                     state.copy(items = items, quotaHit = hit)

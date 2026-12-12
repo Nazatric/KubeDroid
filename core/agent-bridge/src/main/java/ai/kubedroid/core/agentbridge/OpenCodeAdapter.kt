@@ -33,12 +33,28 @@ class OpenCodeAdapter(
     private val engine: EngineChoice,
     private val vault: SecretVault,
     private val transport: HttpTransport = UrlHttpTransport(),
+    /** Preferred loopback port (P1.1: probed at boot, never trusted blindly). */
     private val port: Int = OpenCodeProtocol.DEFAULT_PORT,
     private val spawn: (ContainerCommand) -> Process = { command ->
         // M6: children ride the single guest session when it is live —
         // never a second engine exec against the leased store.
         ai.kubedroid.core.sandbox.GuestSession.spawnFor(command)
             ?: command.processBuilder.start()
+    },
+    /**
+     * P1.1: stops every stale KubeDroid `opencode serve` (guest-session
+     * children outlive the app process and hold 4096 — the exact
+     * `Is port 4096 in use?` device crash) BEFORE the port probe.
+     * Injectable so unit tests never touch a real container.
+     */
+    private val killStaleServes: suspend () -> Unit = {
+        ContainerRunner(paths).sh(
+            engine = engine,
+            // Bracketed pattern: the wrapper `sh -c` cmdline contains the
+            // literal text and must never match itself.
+            script = "pkill -f 'opencode[ ]serve' 2>/dev/null || true\nsleep 1",
+            timeoutMs = 5_000,
+        )
     },
 ) : AgentEngine {
 
@@ -47,6 +63,15 @@ class OpenCodeAdapter(
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private var serveProcess: Process? = null
     private var prefix: String? = null
+
+    /**
+     * P1.1: the port THIS adapter actually bound — chosen at boot by
+     * [pickServePort] (4096 when free, else an OS-assigned loopback
+     * port). Every request goes to `127.0.0.1:<activePort>` so a stale
+     * server on another port can never be talked to.
+     */
+    @Volatile
+    private var activePort: Int = port
     private var password: String = ""
     private var lastBootError: String? = null
     private var providerConfigNote: String? = null
@@ -60,7 +85,7 @@ class OpenCodeAdapter(
      */
     private val bootMutex = kotlinx.coroutines.sync.Mutex()
 
-    private val baseUrl: String get() = "http://127.0.0.1:$port${prefix ?: ""}"
+    private val baseUrl: String get() = "http://127.0.0.1:$activePort${prefix ?: ""}"
 
     override suspend fun boot(): Result<Unit> = withContext(Dispatchers.IO) {
         bootMutex.withLock {
@@ -153,13 +178,18 @@ class OpenCodeAdapter(
         return "shared brain: ${report.skills} · ${report.brain}"
     }
 
-    private fun ensureServe(extraEnv: Map<String, String> = emptyMap()) {
+    private suspend fun ensureServe(extraEnv: Map<String, String> = emptyMap()) {
         val existing = serveProcess
         if (existing != null && existing.isAlive) return
+        // P1.1: clear stale serves FIRST (they hold 4096), then probe —
+        // 4096 when free, an OS-assigned loopback port otherwise.
+        runCatching { killStaleServes() }
+        val chosen = pickServePort()
+        activePort = chosen
         val command = SandboxCommand.opencodeServe(
             paths = paths,
             engine = engine,
-            port = port,
+            port = chosen,
             username = OpenCodeProtocol.USERNAME,
             password = password,
             extraEnv = extraEnv,
@@ -189,15 +219,40 @@ class OpenCodeAdapter(
         serveProcess = process
     }
 
+    /**
+     * P1.1: preferred port when it binds right now, otherwise an
+     * OS-assigned loopback port. `ServerSocket(0)` binds in the
+     * constructor — start UNBOUND (no-arg) and bind exactly once (the
+     * `KubedroidMcpHost` "Already bound" lesson). Same network namespace
+     * as the container (proot/shroot never isolate loopback), so a host
+     * probe proves what `opencode serve` can bind inside the guest.
+     */
+    internal fun pickServePort(): Int {
+        try {
+            java.net.ServerSocket().use { probe ->
+                probe.reuseAddress = true
+                probe.bind(java.net.InetSocketAddress("127.0.0.1", port))
+                return port
+            }
+        } catch (_: java.net.BindException) {
+            // Occupied by a process the kill could not reap — fall through.
+        }
+        return java.net.ServerSocket().use { probe ->
+            probe.reuseAddress = true
+            probe.bind(java.net.InetSocketAddress("127.0.0.1", 0))
+            probe.localPort
+        }
+    }
+
     private suspend fun probePrefix() {
         val headers = OpenCodeProtocol.authHeaders(password)
         var lastStatus = "no response"
         repeat(BOOT_RETRIES) { attempt ->
             val unprefixed = runCatching {
-                transport.get("http://127.0.0.1:$port/global/health", headers)
+                transport.get("http://127.0.0.1:$activePort/global/health", headers)
             }.getOrNull()
             val prefixed = runCatching {
-                transport.get("http://127.0.0.1:$port/api/global/health", headers)
+                transport.get("http://127.0.0.1:$activePort/api/global/health", headers)
             }.getOrNull()
             val picked = OpenCodeProtocol.pickPrefix(
                 unprefixed?.status ?: 0,
@@ -453,7 +508,7 @@ class OpenCodeAdapter(
         if (p == null) return@withContext Health.Down(lastBootError ?: "handshake incomplete")
         val headers = OpenCodeProtocol.authHeaders(password)
         val result = runCatching {
-            transport.get("http://127.0.0.1:$port$p/global/health", headers)
+            transport.get("http://127.0.0.1:$activePort$p/global/health", headers)
         }.getOrNull() ?: return@withContext Health.Down("health endpoint unreachable")
         if (result.status !in 200..299) {
             return@withContext Health.Down("health HTTP ${result.status}")

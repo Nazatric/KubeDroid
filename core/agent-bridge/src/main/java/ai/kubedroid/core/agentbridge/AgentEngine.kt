@@ -3,6 +3,13 @@ package ai.kubedroid.core.agentbridge
 /** Engine identities surfaced in the UI and persisted with sessions. */
 enum class EngineId { OPENCODE, CLAUDE_CODE }
 
+/**
+ * How a model is authenticated (P1.2): FREE = no-login OpenCode catalog,
+ * ACCOUNT = browser/device OAuth credential in the engine's auth file,
+ * API_KEY = a vault key configured in Providers & Auth.
+ */
+enum class AuthSource { FREE, ACCOUNT, API_KEY }
+
 /** Model identity + the metadata the picker renders. */
 data class ModelRef(
     val provider: String,
@@ -19,13 +26,18 @@ data class ModelRef(
      */
     val reasoningEfforts: List<String> = emptyList(),
     /**
-     * Which engine SERVED this model (P0-4): picking a model in the
-     * unified picker auto-switches the active engine to it — OpenCode
-     * Free catalog / opencode endpoints -> [EngineId.OPENCODE], the
-     * Claude list -> [EngineId.CLAUDE_CODE]. Null = unknown, resolved
-     * from [provider] heuristics.
+     * P1.2: NON-NULL — every model knows the engine that serves it.
+     * Picking a model switches `activeEngine` to exactly this value and
+     * prompts are dispatched only to it (OpenCode Free / opencode
+     * endpoints / API-key providers -> [EngineId.OPENCODE], the Claude
+     * list -> [EngineId.CLAUDE_CODE]). No provider heuristics at send
+     * time — a mismatch is refused, never routed to the wrong engine.
      */
-    val sourceEngine: EngineId? = null,
+    val engine: EngineId,
+    /** P1.2: FREE / ACCOUNT / API_KEY — drives the picker auth badge. */
+    val authSource: AuthSource = if (isFree) AuthSource.FREE else AuthSource.API_KEY,
+    /** Optional picker group header (e.g. `Gemini (API)`), else [provider]. */
+    val groupLabel: String? = null,
 )
 
 /** Engine-normalized reasoning effort (`off|low|medium|high|max`). */

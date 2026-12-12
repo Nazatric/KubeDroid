@@ -152,7 +152,7 @@ object OpenCodeProtocol {
                 contextWindow = (obj["contextWindow"] as? JsonPrimitive)
                     ?.contentOrNull?.toLongOrNull(),
                 reasoning = (obj["reasoning"] as? JsonPrimitive)?.contentOrNull == "true",
-                sourceEngine = EngineId.OPENCODE,
+                engine = EngineId.OPENCODE,
             ),
         )
     }

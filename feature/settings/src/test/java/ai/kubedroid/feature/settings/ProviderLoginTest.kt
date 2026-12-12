@@ -67,12 +67,14 @@ class ProviderLoginTest {
     }
 
     @Test
-    fun `scripts are dollar free raw strings and poll auth status`() {
+    fun `scripts are dollar free raw strings and gate on credential files`() {
         val script = loginScript("anthropic")!!
         assertFalse("no shell expansion to escape in the Kotlin raw string",
             script.contains('$'))
         assertTrue(script.contains("claude auth login"))
-        assertTrue(script.contains("claude auth status"))
+        // P1.4: success = real credentials on disk, never `auth status` /
+        // `auth list` exit codes (device: fake Connected in 3 s).
+        assertTrue(script.contains("/root/.claude/.credentials.json"))
         assertTrue(script.contains("LOGIN_OK"))
     }
 }

@@ -530,17 +530,12 @@ private fun ProvidersContent(
     val profileStore = remember { ai.kubedroid.core.data.AuthProfileStore(context, vault) }
     var accountConnected by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     LaunchedEffect(vault, login) {
-        val states = mutableMapOf<String, Boolean>()
-        for (row in accountRows) {
-            val provider = row.loginId
-            val key = row.keyOption?.key ?: provider
-            val active = profileStore.activeId(key)
-            states[provider] = active != null &&
-                profileStore.list(key).any {
-                    it.id == active && it.kind == ai.kubedroid.core.data.AuthProfileKind.ACCOUNT
-                }
-        }
-        accountConnected = states
+        // P1.4: the badge must be REAL — credential files in the
+        // container (or the GitHub vault token), not "a profile exists".
+        inspectorVm.refreshAccountStatus()
+    }
+    LaunchedEffect(inspectorVm) {
+        inspectorVm.verified.collect { states -> accountConnected = states }
     }
     SectionHeader(stringResource(R.string.section_account_logins))
     accountRows.forEach { row ->
@@ -569,6 +564,8 @@ private fun ProvidersContent(
                     }
                 },
                 onDismiss = { inspectorVm.dismissLogin() },
+                onSubmitCode = inspectorVm::submitLoginCode,
+                onSignOut = { inspectorVm.signOutProvider(row.loginId) },
                 modifier = Modifier.padding(top = 6.dp),
             )
         }
@@ -734,10 +731,17 @@ private fun LoginFlowPanel(
     loginState: ai.kubedroid.feature.settings.ProviderLoginState,
     onSaveAccount: () -> Unit,
     onDismiss: () -> Unit,
+    /** P1.4: Paste-authorization-code Submit → live child stdin (FIFO). */
+    onSubmitCode: (String) -> Unit,
+    /** P1.4: working Sign Out — removes the credential this flow created. */
+    onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    var pasteCode by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf("")
+    }
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -780,6 +784,36 @@ private fun LoginFlowPanel(
                             fontFamily = FontFamily.Monospace,
                         )
                     }
+                    // P1.4: real paste-back channel — the code goes to the
+                    // CLI's stdin (FIFO), not just into the clipboard.
+                    androidx.compose.material3.OutlinedTextField(
+                        value = pasteCode,
+                        onValueChange = { pasteCode = it },
+                        label = {
+                            Text(stringResource(R.string.login_paste_code))
+                        },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp),
+                    )
+                    Row {
+                        TextButton(
+                            onClick = {
+                                onSubmitCode(pasteCode)
+                                pasteCode = ""
+                            },
+                            enabled = pasteCode.isNotBlank(),
+                        ) { Text(stringResource(R.string.login_submit)) }
+                        loginState.detail?.let { detail ->
+                            Text(
+                                text = detail,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 8.dp, top = 12.dp),
+                            )
+                        }
+                    }
                 }
                 LoginStatus.OK -> {
                     Text(
@@ -787,8 +821,13 @@ private fun LoginFlowPanel(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
-                    TextButton(onClick = onSaveAccount) {
-                        Text(stringResource(R.string.login_save_account))
+                    Row {
+                        TextButton(onClick = onSaveAccount) {
+                            Text(stringResource(R.string.login_save_account))
+                        }
+                        TextButton(onClick = onSignOut) {
+                            Text(stringResource(R.string.login_sign_out))
+                        }
                     }
                 }
                 LoginStatus.FAILED -> {
@@ -800,8 +839,13 @@ private fun LoginFlowPanel(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
-                    TextButton(onClick = onDismiss) {
-                        Text(stringResource(R.string.inspector_cancel))
+                    Row {
+                        TextButton(onClick = onDismiss) {
+                            Text(stringResource(R.string.inspector_cancel))
+                        }
+                        TextButton(onClick = onSignOut) {
+                            Text(stringResource(R.string.login_sign_out))
+                        }
                     }
                 }
             }
@@ -972,6 +1016,8 @@ private fun ProviderKeyDialog(
                             }
                         },
                         onDismiss = { inspectorVm.dismissLogin() },
+                        onSubmitCode = inspectorVm::submitLoginCode,
+                        onSignOut = { inspectorVm.signOutProvider(option.key) },
                     )
                 }
             }
@@ -1009,6 +1055,10 @@ private fun ProviderKeyDialog(
                         } else {
                             vault.set(option.key, input.trim())
                         }
+                        // P1.3: a key only unlocks its provider's models
+                        // if the RUNNING opencode serve is restarted with
+                        // the new env — tell WorkspaceViewModel now.
+                        ai.kubedroid.core.data.ProviderKeyEvents.keysChanged()
                         onDone(true)
                     }
                 },

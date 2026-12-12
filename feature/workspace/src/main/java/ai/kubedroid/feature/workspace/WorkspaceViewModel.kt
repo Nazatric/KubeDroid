@@ -77,6 +77,46 @@ class WorkspaceViewModel(
         )
     }
 
+    /** P1.3: debounces vault mutations into one serve restart. */
+    private var keyRestartInFlight = false
+
+    init {
+        // P1.3 (device video_2 00:00): a saved API key must reach the
+        // RUNNING opencode serve — providerEnv is baked at boot, so the
+        // Providers dialog's vault write restarts the serve and the
+        // `Gemini (API)` group appears without an app restart.
+        viewModelScope.launch(crashHandler) {
+            ai.kubedroid.core.data.ProviderKeyEvents.events.collect {
+                restartOpenCodeForKeys()
+            }
+        }
+    }
+
+    private suspend fun restartOpenCodeForKeys() {
+        if (keyRestartInFlight || !started) return
+        if (SandboxRuntime.state.value.phase != ai.kubedroid.core.sandbox.SandboxPhase.READY) return
+        // Adapter not built yet? The next boot reads the vault itself.
+        adapters[EngineId.OPENCODE] ?: return
+        keyRestartInFlight = true
+        try {
+            val stale = adapters.remove(EngineId.OPENCODE)
+            runCatching { stale?.shutdown() }
+            sessions.remove(EngineId.OPENCODE)
+            val fresh = ensureAdapter(EngineId.OPENCODE) ?: return // banner set
+            if (currentEngineId == EngineId.OPENCODE) {
+                attachEngine(EngineId.OPENCODE, fresh)
+                reportHealth(fresh)
+                refreshModels(fresh)
+            } else {
+                // Claude is active — still refresh so the configured
+                // provider groups show up in the unified picker.
+                adapters[currentEngineId]?.let { active -> refreshModels(active) }
+            }
+        } finally {
+            keyRestartInFlight = false
+        }
+    }
+
     /** Idempotent: boots the sandbox's chosen engine and loads its models. */
     fun start() {
         val boundNow = SandboxRuntime.workspaceBind?.second
@@ -151,7 +191,15 @@ class WorkspaceViewModel(
         viewModelScope.launch(crashHandler) {
             try {
                 val adapter = ensureAdapter(target) ?: run {
+                    // P1.2: a silent null left the pill on the old engine.
                     resumeAfterSwitch = false
+                    pendingSwitch = null
+                    if (_error.value == null) {
+                        _error.value = WorkspaceError(
+                            message = "could not start $target",
+                            detail = "see bootstrap state, then Retry",
+                        )
+                    }
                     return@launch
                 }
                 attachEngine(target, adapter)
@@ -242,20 +290,40 @@ class WorkspaceViewModel(
             runCatching { ai.kubedroid.core.agentbridge.FreeModelCatalog.fetch() }
                 .getOrDefault(emptyList())
         }
-        if (engineModels.isEmpty() && free.isEmpty()) return
-        // P0-4: dedupe by provider/id — OpenCodeAdapter.listModels now
-        // carries the free catalog itself, and Claude merges it too.
-        val merged = LinkedHashMap<String, ai.kubedroid.core.agentbridge.ModelRef>()
-        for (model in engineModels + free) {
-            merged.putIfAbsent("${model.provider}/${model.id}", model)
-        }
-        chat.setModels(merged.values.toList(), chat.state.value.selectedModel)
+        // P1.3: curated fallback for every configured API key — the
+        // picker keeps a `Gemini (API)` group even while the restarted
+        // serve boots or the live endpoint is unreachable; live entries
+        // with the same provider+id always win over the curated copy.
+        val curated = runCatching {
+            ai.kubedroid.core.agentbridge.ConfiguredProviderCatalog.forVault(vault)
+        }.getOrDefault(emptyList())
+        if (engineModels.isEmpty() && free.isEmpty() && curated.isEmpty()) return
+        // P0-4 dedupe + P1.2 engine/auth + P1.3 curated/API headers —
+        // one pure, tested merge (ModelMerge.kt).
+        chat.setModels(
+            mergeModelLists(engineModels, free, curated),
+            chat.state.value.selectedModel,
+        )
     }
 
     private suspend fun ensureAdapter(target: EngineId): AgentEngine? {
         adapters[target]?.let { return it }
-        val sandboxPaths = paths ?: return null
-        val engineChoice = SandboxRuntime.state.value.engine ?: return null
+        // P1.2: these used to return null SILENTLY — the engine never
+        // switched while the model pill did (device: "Not logged in").
+        val sandboxPaths = paths ?: run {
+            _error.value = WorkspaceError(
+                message = "workspace paths not ready — cannot start $target",
+                detail = "finish bootstrap, then Retry",
+            )
+            return null
+        }
+        val engineChoice = SandboxRuntime.state.value.engine ?: run {
+            _error.value = WorkspaceError(
+                message = "sandbox engine is not decided — cannot start $target",
+                detail = "phase=${SandboxRuntime.state.value.phase}",
+            )
+            return null
+        }
         // Single-session rule: bring up the guest multiplexer (+ desktop)
         // before any adapter spawns serve/claude children.
         SandboxRuntime.ensureGuestSession()
@@ -294,11 +362,26 @@ class WorkspaceViewModel(
      * engine to the one that serves it — OpenCode Free -> OpenCode,
      * Claude -> Claude Code.
      */
+    /**
+     * P1.2 (device video_1 01:57): picking a model must be ATOMIC with
+     * the engine switch — the old code committed the model first and
+     * switched asynchronously (silently giving up on failure), so the
+     * pill said `Flint 1.1 Free` while prompts still went to Claude
+     * (`Not logged in · Please run /login`). Now: ensure + attach the
+     * model's engine FIRST, commit the selection only when the switch
+     * succeeded, and never leave model/engine divergent.
+     */
     fun onModelPicked(model: ai.kubedroid.core.agentbridge.ModelRef) {
-        chat.selectModel(model)
         val target = engineForModel(model)
-        if (target != currentEngineId) {
-            switchEngine(target)
+        if (target == currentEngineId) {
+            chat.selectModel(model)
+            return
+        }
+        viewModelScope.launch(crashHandler) {
+            val adapter = ensureAdapter(target) ?: return@launch // banner already set
+            attachEngine(target, adapter)
+            chat.selectModel(model)
+            reportHealth(adapter)
         }
     }
 
@@ -466,13 +549,9 @@ class WorkspaceViewModel(
          * engine; anything unattributed falls back to the provider name
          * (anthropic = Claude Code, everything else = OpenCode).
          */
+        /** P1.2: explicit on every ModelRef — no provider heuristics. */
         fun engineForModel(model: ai.kubedroid.core.agentbridge.ModelRef): EngineId =
-            model.sourceEngine
-                ?: if (model.provider.equals("anthropic", ignoreCase = true)) {
-                    EngineId.CLAUDE_CODE
-                } else {
-                    EngineId.OPENCODE
-                }
+            model.engine
 
         fun factory(context: Context, vault: SecretVault): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {

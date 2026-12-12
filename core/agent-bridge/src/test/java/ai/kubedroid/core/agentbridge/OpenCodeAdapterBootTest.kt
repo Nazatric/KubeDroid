@@ -98,7 +98,7 @@ class OpenCodeAdapterBootTest {
         }
         assertTrue("auto-boot must yield the live model list", models.isNotEmpty())
         assertEquals("Live Model", models.first().displayName)
-        assertEquals(EngineId.OPENCODE, models.first().sourceEngine)
+        assertEquals(EngineId.OPENCODE, models.first().engine)
     }
 
     @Test

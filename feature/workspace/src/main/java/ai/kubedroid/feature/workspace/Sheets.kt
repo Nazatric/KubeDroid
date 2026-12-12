@@ -99,7 +99,8 @@ fun ModelSheetContent(
             // FREE (no-login catalog) always leads; then the rest.
             val grouped = filtered
                 .sortedByDescending { it.provider == FreeModelCatalog.PROVIDER }
-                .groupBy { it.provider }
+                // P1.3: `Gemini (API)` style headers for API-key groups.
+                .groupBy { it.groupLabel ?: it.provider }
             for ((provider, providerModels) in grouped) {
                 item(key = "header-$provider") {
                     Text(
@@ -123,14 +124,18 @@ fun ModelSheetContent(
                                 style = MaterialTheme.typography.bodyLarge,
                                 modifier = Modifier.weight(1f),
                             )
-                            if (model.isFree) {
-                                Text(
+                            when (model.authSource) {
+                                ai.kubedroid.core.agentbridge.AuthSource.FREE -> Text(
                                     text = stringResource(R.string.badge_free),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.tertiary,
                                 )
-                            } else {
-                                Text(
+                                ai.kubedroid.core.agentbridge.AuthSource.ACCOUNT -> Text(
+                                    text = stringResource(R.string.badge_account),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                ai.kubedroid.core.agentbridge.AuthSource.API_KEY -> Text(
                                     text = stringResource(R.string.badge_api),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,

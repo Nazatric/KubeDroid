@@ -636,14 +636,38 @@ class BootstrapPipeline(
      * while a bootstrap job is mid-flight (its Desktop stage starts the
      * session itself).
      */
-    suspend fun ensureRuntimeSession() {
-        val engine = _state.value.engine ?: return
-        if (pipelineJob?.isActive == true) return
+    /**
+     * P1.5: every guard reports WHY it cannot bring the session/desktop
+     * up (device: Start Desktop did nothing, no error anywhere).
+     */
+    suspend fun ensureRuntimeSession(): Result<Unit> {
+        val engine = _state.value.engine ?: return Result.failure(
+            IllegalStateException(
+                "sandbox engine is not decided yet — bootstrap still starting " +
+                    "(phase=${_state.value.phase})",
+            ),
+        )
+        if (pipelineJob?.isActive == true) {
+            return Result.failure(
+                IllegalStateException(
+                    "bootstrap self-test is still running — the desktop starts with it, " +
+                        "retry in a moment",
+                ),
+            )
+        }
         val rootfsDone = _state.value.stageState(BootstrapStage.ROOTFS).status == StageStatus.DONE
-        if (!rootfsDone) return
-        GuestSession.start(paths, engine)
-        if (!supervisor.desktopAlive()) {
-            supervisor.startDesktop(engine, runner())
+        if (!rootfsDone) {
+            return Result.failure(
+                IllegalStateException(
+                    "root filesystem is not ready yet — wait for bootstrap to finish",
+                ),
+            )
+        }
+        return runCatching {
+            GuestSession.start(paths, engine)
+            if (!supervisor.desktopAlive()) {
+                supervisor.startDesktop(engine, runner())
+            }
         }
     }
 

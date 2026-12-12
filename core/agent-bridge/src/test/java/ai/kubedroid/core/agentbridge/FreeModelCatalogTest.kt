@@ -87,6 +87,7 @@ class FreeModelCatalogTest {
             provider = "p", id = "p/m", displayName = "M",
             isFree = false, contextWindow = null, reasoning = true,
             reasoningEfforts = listOf("low", "high"),
+            engine = EngineId.OPENCODE,
         )
         assertEquals(listOf("low", "high"), FreeModelCatalog.thinkingLevels(declared))
 

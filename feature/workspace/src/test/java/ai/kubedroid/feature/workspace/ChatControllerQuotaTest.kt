@@ -22,6 +22,7 @@ class ChatControllerQuotaTest {
     private fun model(provider: String, id: String, free: Boolean = false) = ModelRef(
         provider = provider, id = id, displayName = id.substringAfterLast('/'),
         isFree = free, contextWindow = null, reasoning = false,
+        engine = ai.kubedroid.core.agentbridge.EngineId.OPENCODE,
     )
 
     @Test
