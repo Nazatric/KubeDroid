@@ -93,6 +93,7 @@ fun WorkspaceScreen(
         }
     }
 
+    val opencodeLabel = stringResource(R.string.engine_opencode)
     Scaffold(
         topBar = {
             WorkspaceTopBar(
@@ -128,9 +129,7 @@ fun WorkspaceScreen(
                     engineLabel = state.engineLabel,
                     onCommands = { viewModel.chat.openSheet(WorkspaceUiState.Sheet.SLASH) },
                     onSwitchEngine = {
-                        val target = if (state.engineLabel ==
-                            stringResource(R.string.engine_opencode)
-                        ) {
+                        val target = if (state.engineLabel == opencodeLabel) {
                             EngineId.CLAUDE_CODE
                         } else {
                             EngineId.OPENCODE
