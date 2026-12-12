@@ -38,10 +38,12 @@ class OpenCodeProtocolTest {
     }
 
     @Test
-    fun `pickPrefix prefers the unprefixed endpoint when both answer JSON`() {
-        assertEquals("", OpenCodeProtocol.pickPrefix(json(), json()))
+    fun `pickPrefix prefers the api prefix when both answer JSON`() {
+        // /api is probed FIRST — a JSON answer there always wins.
+        assertEquals("/api", OpenCodeProtocol.pickPrefix(json(), json()))
+        // Unprefixed only wins when /api failed: 204 counts as answered,
+        // a 4xx with a JSON body does not.
         assertEquals("", OpenCodeProtocol.pickPrefix(json(status = 204), HttpResult(500, "", "")))
-        // Real unprefixed build: /api 404, unprefixed JSON wins.
         assertEquals("", OpenCodeProtocol.pickPrefix(json(), HttpResult(404, "nf", "text/plain")))
     }
 
