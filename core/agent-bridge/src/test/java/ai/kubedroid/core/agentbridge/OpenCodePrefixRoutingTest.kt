@@ -44,7 +44,7 @@ class OpenCodePrefixRoutingTest {
 
     /**
      * Simulates the device: the unprefixed health probe is the SPA's
-     * `200 text/html` catch-all, `/api/*` is the real JSON API.
+     * `200 text/html` catch-all; the `/api` prefix is the real JSON API.
      */
     private class RecordingTransport : HttpTransport {
         val urls = mutableListOf<String>()

@@ -18,7 +18,7 @@ class OpenCodeProtocolTest {
         HttpResult(200, "<!DOCTYPE html><html><head></head><body>opencode</body></html>", "text/html")
 
     @Test
-    fun `SPA 200 text/html can never win the prefix probe`() {
+    fun `SPA 200 text-html can never win the prefix probe`() {
         // Device (711aba4): the Web-UI SPA answered 200 HTML on the
         // unprefixed route, pickPrefix cached "", POST /session -> 405.
         // /api answers JSON FIRST — the HTML fallback loses.
