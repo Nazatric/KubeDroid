@@ -136,4 +136,130 @@ class OpenCodeEventMapperTest {
         assertTrue(mapper.map(frame("not json at all"), "s").isEmpty())
         assertTrue(mapper.map(frame("""{"type":42}"""), "s").isEmpty())
     }
+
+    // ---- P1.6-b1: opencode v2.5.1 V2Event envelope (openapi.json@v2.5.1) ----
+
+    @Test
+    fun `v2 5 1 envelope streams text deltas from the data payload`() {
+        val mapper = OpenCodeEventMapper()
+        val events = mapper.map(
+            frame(
+                """{"id":"e","created":1,"type":"session.text.delta","location":"session","data":{"sessionID":"s","assistantMessageID":"m1","delta":"Hel"}}""",
+            ),
+            sessionId = "s",
+        )
+        assertEquals("Hel", (events.single() as AgentEvent.TextDelta).text)
+    }
+
+    @Test
+    fun `v2 5 1 ended snapshot contributes only the missing suffix`() {
+        val mapper = OpenCodeEventMapper()
+        mapper.map(
+            frame(
+                """{"type":"session.text.delta","data":{"sessionID":"s","assistantMessageID":"m1","delta":"Hello"}}""",
+            ),
+            sessionId = "s",
+        )
+        val events = mapper.map(
+            frame(
+                """{"type":"session.text.ended","data":{"sessionID":"s","assistantMessageID":"m1","text":"Hello world"}}""",
+            ),
+            sessionId = "s",
+        )
+        assertEquals(" world", (events.single() as AgentEvent.TextDelta).text)
+    }
+
+    @Test
+    fun `v2 5 1 reasoning delta maps to thinking not text`() {
+        val mapper = OpenCodeEventMapper()
+        val events = mapper.map(
+            frame(
+                """{"type":"session.reasoning.delta","data":{"sessionID":"s","assistantMessageID":"m1","delta":"pondering"}}""",
+            ),
+            sessionId = "s",
+        )
+        assertEquals("pondering", (events.single() as AgentEvent.Thinking).text)
+    }
+
+    @Test
+    fun `execution failed surfaces once and the trailing idle is suppressed`() {
+        val mapper = OpenCodeEventMapper()
+        val failed = mapper.map(
+            frame(
+                """{"type":"session.execution.failed","data":{"sessionID":"s","error":{"type":"api","message":"boom"}}}""",
+            ),
+            sessionId = "s",
+        )
+        val card = failed.single() as AgentEvent.Failed
+        assertEquals("session.execution.failed", card.code)
+        assertTrue("exact server error text", card.detail.contains("boom"))
+        val after = mapper.map(
+            frame("""{"type":"session.idle","data":{"sessionID":"s"}}"""),
+            sessionId = "s",
+        )
+        assertTrue("idle must not mask the failure as success", after.isEmpty())
+    }
+
+    @Test
+    fun `v2 5 1 idle still closes a clean turn`() {
+        val mapper = OpenCodeEventMapper()
+        val events = mapper.map(
+            frame("""{"type":"session.idle","data":{"sessionID":"s"}}"""),
+            sessionId = "s",
+        )
+        assertEquals(AgentEvent.Completed("idle"), events.single())
+    }
+
+    @Test
+    fun `tool lifecycle over the v2 5 1 wire renames from the content snapshot`() {
+        val mapper = OpenCodeEventMapper()
+        val called = mapper.map(
+            frame(
+                """{"type":"session.tool.called","data":{"sessionID":"s","id":"t1","input":{"command":"ls"}}}""",
+            ),
+            sessionId = "s",
+        )
+        val running = called.single() as AgentEvent.ToolCall
+        assertEquals(AgentEvent.ToolCall.Status.RUNNING, running.status)
+
+        // The tool NAME only ships in the content snapshot.
+        val updated = mapper.map(
+            frame(
+                """{"type":"session.message.content.updated","data":{"sessionID":"s","content":[{"type":"tool","id":"t1","name":"bash","state":{"status":"running","input":{"command":"ls"}}}]}}""",
+            ),
+            sessionId = "s",
+        )
+        val renamed = updated.single() as AgentEvent.ToolCall
+        assertEquals("bash", renamed.name)
+
+        val ok = mapper.map(
+            frame(
+                """{"type":"session.tool.success","data":{"sessionID":"s","id":"t1","content":[{"type":"text","text":"file.txt"}]}}""",
+            ),
+            sessionId = "s",
+        )
+        assertEquals(AgentEvent.ToolCall.Status.OK, (ok[0] as AgentEvent.ToolCall).status)
+        assertEquals("file.txt", (ok[1] as AgentEvent.ToolResult).output)
+    }
+
+    @Test
+    fun `a failed tool never kills the turn - only execution failures do`() {
+        val mapper = OpenCodeEventMapper()
+        val failedTool = mapper.map(
+            frame(
+                """{"type":"session.tool.failed","data":{"sessionID":"s","id":"t2","error":{"message":"cmd blew up"}}}""",
+            ),
+            sessionId = "s",
+        )
+        assertTrue(failedTool.none { it is AgentEvent.Failed })
+        val result = failedTool.filterIsInstance<AgentEvent.ToolResult>().single()
+        assertTrue(result.isError)
+        assertTrue(result.output.contains("cmd blew up"))
+        // The turn can still end normally afterwards.
+        val idle = mapper.map(
+            frame("""{"type":"session.idle","data":{"sessionID":"s"}}"""),
+            sessionId = "s",
+        )
+        assertEquals(AgentEvent.Completed("idle"), idle.single())
+    }
 }

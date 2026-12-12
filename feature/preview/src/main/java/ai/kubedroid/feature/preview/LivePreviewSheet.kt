@@ -68,23 +68,35 @@ fun LivePreviewSheet(
     val context = LocalContext.current
     var frame by remember { mutableStateOf<ImageBitmap?>(null) }
     var stale by remember { mutableStateOf(false) }
+
+    // P1.6-b3: the EXACT capture failure (scrot stderr / socket state) —
+    // replaces the old unconditional "not running" guess.
+    var frameError by remember { mutableStateOf<String?>(null) }
     val frameTimes = remember { ArrayDeque<Long>() }
 
     LaunchedEffect(state.surface) {
         frame = null
         stale = false
+        frameError = null
         frameTimes.clear()
         if (state.surface == SpectatorState.Surface.CLOSED) return@LaunchedEffect
         while (true) {
+            var captureError: String? = null
             val bitmap = when (state.surface) {
                 SpectatorState.Surface.APK -> fetchApkFrame()
                 SpectatorState.Surface.LINUX -> fetchLinuxFrame(context)
+                    .also { captureError = it.error }
+                    .bitmap
                 SpectatorState.Surface.CLOSED -> null
+            }
+            if (state.surface == SpectatorState.Surface.LINUX) {
+                frameError = captureError
             }
             val now = System.currentTimeMillis()
             if (bitmap != null) {
                 frame = bitmap.asImageBitmap()
                 stale = false
+                frameError = null
                 frameTimes.addLast(now)
                 while (frameTimes.size > 1 && now - frameTimes.first() > 3_000) {
                     frameTimes.removeFirst()
@@ -216,8 +228,24 @@ fun LivePreviewSheet(
                             text = when {
                                 state.surface == SpectatorState.Surface.APK ->
                                     stringResource(R.string.preview_hint_apk)
-                                state.surface == SpectatorState.Surface.LINUX ->
-                                    stringResource(R.string.preview_hint_linux)
+                                state.surface == SpectatorState.Surface.LINUX -> {
+                                    // P1.6-b3: ONE source of truth — the
+                                    // socket probe decides "not running",
+                                    // never the absence of a frame alone.
+                                    when (
+                                        DesktopUiLogic.linuxHint(
+                                            desktopAlive = SandboxRuntime.desktopAlive(),
+                                            frameError = frameError,
+                                        )
+                                    ) {
+                                        LinuxHint.FRAME_ERROR ->
+                                            frameError ?: stringResource(R.string.preview_stale)
+                                        LinuxHint.WAITING ->
+                                            stringResource(R.string.preview_frame_waiting)
+                                        LinuxHint.NOT_RUNNING ->
+                                            stringResource(R.string.preview_hint_linux)
+                                    }
+                                }
                                 stale -> stringResource(R.string.preview_stale)
                                 else -> stringResource(R.string.preview_idle)
                             },
@@ -330,12 +358,22 @@ private suspend fun fetchApkFrame(): Bitmap? = runCatching {
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
 }.getOrNull()
 
+/** P1.6-b3: frame plus the EXACT failure reason (never a guess). */
+private data class LinuxFrame(val bitmap: Bitmap?, val error: String?)
+
 /** Poll source: Xvfb framebuffer through the shared DesktopCapture path. */
-private suspend fun fetchLinuxFrame(context: Context): Bitmap? = runCatching {
-    val engine = SandboxRuntime.state.value.engine ?: return null
-    val png = DesktopCapture.capturePng(SandboxPaths.from(context), engine, 800) ?: return null
-    BitmapFactory.decodeByteArray(png, 0, png.size)
-}.getOrNull()
+private suspend fun fetchLinuxFrame(context: Context): LinuxFrame = try {
+    val engine = SandboxRuntime.state.value.engine
+        ?: return LinuxFrame(null, "sandbox engine is not ready yet")
+    val outcome = DesktopCapture.captureDetailed(SandboxPaths.from(context), engine, 800)
+    val png = outcome.png
+        ?: return LinuxFrame(null, outcome.error ?: "frame capture failed")
+    val bitmap = BitmapFactory.decodeByteArray(png, 0, png.size)
+        ?: return LinuxFrame(null, "decoded frame was empty")
+    LinuxFrame(bitmap, null)
+} catch (error: Exception) {
+    LinuxFrame(null, error.message ?: error::class.java.simpleName)
+}
 
 private fun Long.toClockTime(): String {
     if (this <= 0L) return "--:--:--"

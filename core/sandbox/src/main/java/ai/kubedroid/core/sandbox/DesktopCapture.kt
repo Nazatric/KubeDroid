@@ -15,19 +15,35 @@ object DesktopCapture {
     private const val SHOT_TIMEOUT_MS = 30_000L
     private const val PATH_TIMEOUT_MS = 5_000L
 
-    /** Downscaled PNG bytes, or null when Xvfb/capture/readback fails. */
-    suspend fun capturePng(
+    /**
+     * P1.6-b3: capture WITH the exact failure reason. The Live Preview
+     * used to render "Linux desktop is not running" for every failure —
+     * including scrot errors while /tmp/.X11-unix/X1 was verified — so
+     * the pane now shows the real stderr instead of a wrong guess.
+     */
+    data class CaptureOutcome(val png: ByteArray?, val error: String?) {
+        override fun equals(other: Any?): Boolean =
+            other is CaptureOutcome && png.contentEquals(other.png) && error == other.error
+        override fun hashCode(): Int = (png?.contentHashCode() ?: 0) * 31 + (error?.hashCode() ?: 0)
+    }
+
+    suspend fun captureDetailed(
         paths: SandboxPaths,
         engine: EngineChoice,
         maxWidth: Int,
-    ): ByteArray? = withContext(Dispatchers.IO) {
+    ): CaptureOutcome = withContext(Dispatchers.IO) {
         val runner = ContainerRunner(paths)
         val up = runner.sh(
             engine,
             "test -S /tmp/.X11-unix/X1 && echo XVFB_UP || echo XVFB_DOWN",
             5_000L,
         )
-        if (!up.succeeded || "XVFB_UP" !in up.output) return@withContext null
+        if (!up.succeeded || "XVFB_UP" !in up.output) {
+            return@withContext CaptureOutcome(
+                null,
+                "display socket /tmp/.X11-unix/X1 is not present (Xvfb not running)",
+            )
+        }
 
         val capture = runner.sh(
             engine,
@@ -38,14 +54,33 @@ object DesktopCapture {
             },
             SHOT_TIMEOUT_MS,
         )
-        if (!capture.succeeded || "SHOT_OK" !in capture.output) return@withContext null
+        if (!capture.succeeded || "SHOT_OK" !in capture.output) {
+            // stderr is merged into output (ContainerRunner M4.5) — the
+            // pane shows it verbatim, never a "not running" guess.
+            val detail = capture.output.trim().takeLast(400).ifEmpty {
+                "scrot exited ${capture.exitCode} with no output"
+            }
+            return@withContext CaptureOutcome(null, detail)
+        }
 
         val file = guestFile(paths, engine, "root/.kubedroid/shot.png")
-            ?: return@withContext null
+            ?: return@withContext CaptureOutcome(
+                null,
+                "shot.png not readable from the guest filesystem",
+            )
         val bytes = runCatching { file.readBytes() }.getOrNull()
-            ?: return@withContext null
-        downscalePng(bytes, maxWidth)
+            ?: return@withContext CaptureOutcome(null, "shot.png read failed")
+        val png = downscalePng(bytes, maxWidth)
+            ?: return@withContext CaptureOutcome(null, "PNG decode failed (corrupt frame)")
+        CaptureOutcome(png, null)
     }
+
+    /** Downscaled PNG bytes, or null when Xvfb/capture/readback fails. */
+    suspend fun capturePng(
+        paths: SandboxPaths,
+        engine: EngineChoice,
+        maxWidth: Int,
+    ): ByteArray? = captureDetailed(paths, engine, maxWidth).png
 
     /** Host-visible path of a guest file (proot rootfs; shroot store via `path`). */
     private fun guestFile(paths: SandboxPaths, engine: EngineChoice, relative: String): File? =

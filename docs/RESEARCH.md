@@ -597,3 +597,96 @@ from source before any edit (ZERO GUESSING), then fixed with tests.
   `Desktop ready · /tmp/.X11-unix/X1 verified` (after `desktopAlive()`
   confirms both processes), or the exact error text; the frame poll loop
   fetches within its next 800 ms tick once the desktop is up.
+
+---
+
+## Round 8 — Phase 1.6: four on-device bugs from `video_1.mp4` (build `81ed0d0`)
+
+### R8.1 P0 silent no-reply after "hi" — v2.5.1 wire envelope (01:17–01:35)
+
+- **Root cause (NO GUESSING — openapi.json@v2.5.1 fetched via gh
+  `git/blobs/ac9bd7d8…`, 1,095,744 B):** `GET /api/event` frames are
+  `event:` + `data:` where data is a **V2Event**
+  `{id, created, type, location, data}` — the payload lives under
+  `data`, NOT `properties`. `OpenCodeEventMapper` only understood the
+  legacy `{type, properties}` shape, so `root["delta"]` was null for
+  every `session.text.delta` → **zero TextDelta events → the assistant
+  message stayed EMPTY** (looks exactly like "no reply"), and no error
+  ever fired. Second defect: `send()` connected SSE **after** the prompt
+  POST — the openapi contract states "events during disconnection are
+  missed".
+- **Event catalog (v2.5.1):** `server.connected` (first frame),
+  `session.text.started/delta/ended`, `session.reasoning.*`,
+  `session.tool.called` (data: id/input/executed — **no name**; the name
+  only ships in `session.message.content.updated` →
+  `content[].name`), `tool.input.delta`, `tool.progress`,
+  `tool.success` (content: Tool.Content[]), `tool.failed`
+  (error.message), `session.message.content.updated`,
+  `session.execution.started/succeeded/failed/interrupted`,
+  `session.step.*`, `session.idle`.
+- **Fix:** mapper reads `data ?: properties ?: root`; explicit branches
+  for every catalog event; `session.execution.failed`/`step.failed` →
+  one visible `AgentEvent.Failed` + `turnFailed` suppresses the trailing
+  `session.idle` (a failed turn can never render as silent success);
+  failed TOOLS are non-fatal (ToolCall ERROR + ToolResult). `send()`
+  rebuilt on `channelFlow`: launch SSE FIRST, await the first frame
+  (documented `server.connected`) with a 1.5 s grace, THEN POST the
+  strict `{"text": ...}` prompt; terminal event (idle/failed) closes the
+  flow — never an open-socket hang; a stream that dies emits
+  `sse_closed` AFTER `Started` (ordering-safe via `prompted`).
+- **Proof (mandatory):** `OpenCodeV2WireTest` (feature/workspace) —
+  real adapter + V2Event frames → `ChatController` shows
+  `Hello from opencode!` exactly once (`.ended` snapshot reconciled),
+  prompt body is `{"text":"hi"}`; second case: `execution.failed` →
+  visible ErrorCard with the exact server text, `session.idle` after it
+  adds nothing. Plus 7 new v2-shape cases in `OpenCodeEventMapperTest`
+  (17 total).
+
+### R8.2 Cold-boot probe died at 20 tries (00:00–01:15)
+
+- **Root cause:** `probePrefix` ran `repeat(BOOT_RETRIES=20)` ×
+  `Thread.sleep(500)` ≈ 10 s worst case while `opencode serve` needs
+  10–15 s on the POCO X7 Pro → `health probe failed after 20 tries` and
+  `This engine reported no models` (child-exit fail-fast already
+  existed).
+- **Fix:** wall-clock budget `BOOT_BUDGET_MS = 45_000` with backoff
+  `300 + attempt*25` capped at `500` ms (in the mandated 300–500 ms
+  band), fail-fast unchanged; `boot()` publishes
+  `_bootNote: StateFlow<String?>` ("Starting OpenCode…") →
+  `AgentEngine.bootNoteFlow()` (default `flowOf(null)`) →
+  `WorkspaceViewModel` collector → `WorkspaceUiState.bootNote` → calm
+  pill under the header row (`WorkspaceTopBar.BootPill`) — never a red
+  banner for an expected warm-up. `listModels` already merges
+  `/provider` + `/config/providers` + `/model` per-path with
+  `runCatching` continue (partial answers always populate) — no change
+  needed.
+
+### R8.3 Live Preview "not running" + "ready" simultaneously (00:05)
+
+- **Root cause:** two independent sources of truth — the frame-area hint
+  keyed off `frame == null` (always "Linux desktop is not running" on
+  the LINUX surface) while the status line keyed off the socket probe
+  ("Desktop ready · /tmp/.X11-unix/X1 verified"); `DesktopCapture`
+  returned a silent `null` on any failure (no scrot stderr).
+- **Fix:** ONE decision function `DesktopUiLogic.linuxHint(alive,
+  frameError)` → `NOT_RUNNING` only when the socket is unverified;
+  `WAITING` when verified with no frame yet; `FRAME_ERROR` renders the
+  EXACT capture error. `DesktopCapture.captureDetailed` returns
+  `CaptureOutcome(png, error)` (socket-missing / merged scrot stderr /
+  guest-file read / decode), `capturePng` delegates. Proof:
+  `DesktopUiLogicTest` (4 cases — "never not-running when verified").
+
+### R8.4 Dead Sign in / API key taps (00:10–00:15)
+
+- **Audit result:** the P1.5 wiring is statically correct
+  (`SettingsScreen` collects `login`, panel gated per-provider,
+  `startProviderLogin` sets state synchronously) — the defect class is
+  STRUCTURAL: cramped in-row dual buttons with ambiguous feedback.
+- **Fix (mandate):** rows are now ONE whole-row tap target (≥64 dp,
+  ripple, chevron, Connected badge) navigating to a dedicated
+  `SettingsRoute.PROVIDER_AUTH` page per provider
+  (`ProviderAuthContent`): status card, full-width ≥48 dp **Sign in**
+  and **API key** buttons, the live `LoginFlowPanel` for that provider
+  only, CLI-install pill on failure. `P0ProvidersSectionGuardTest`
+  updated to the new contract (row navigates; page carries both
+  ≥48 dp controls; GitHub pair still mapped to `GITHUB_API_KEY`).

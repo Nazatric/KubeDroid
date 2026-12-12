@@ -31,7 +31,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedTextField
@@ -115,6 +117,14 @@ fun SettingsScreen(
     fun navigate(target: SettingsRoute) {
         routeName = SettingsNavState(SettingsRoute.HUB).open(target).route.name
     }
+
+    // P1.6-b4: which provider's dedicated auth page is open (plain
+    // string — Bundle-safe like routeName).
+    var providerArg by rememberSaveable { mutableStateOf("") }
+    fun navigateToProvider(loginId: String) {
+        providerArg = loginId
+        navigate(SettingsRoute.PROVIDER_AUTH)
+    }
     BackHandler(enabled = route != SettingsRoute.HUB) {
         routeName = SettingsRoute.HUB.name
     }
@@ -131,7 +141,27 @@ fun SettingsScreen(
             title = stringResource(R.string.settings_providers),
             onBack = { routeName = SettingsRoute.HUB.name },
         ) {
-            ProvidersContent(settings = settings, repository = settingsRepository, scope = scope)
+            ProvidersContent(
+                settings = settings,
+                repository = settingsRepository,
+                scope = scope,
+                onOpenProvider = { loginId -> navigateToProvider(loginId) },
+            )
+        }
+        SettingsRoute.PROVIDER_AUTH -> {
+            val providerTitleRes = accountRows
+                .firstOrNull { it.loginId == providerArg }
+                ?.titleRes ?: R.string.settings_providers
+            SubPage(
+                title = stringResource(providerTitleRes),
+                onBack = { routeName = SettingsRoute.HUB.name },
+            ) {
+                ProviderAuthContent(
+                    providerId = providerArg,
+                    inspectorVm = inspectorViewModel,
+                    scope = scope,
+                )
+            }
         }
         SettingsRoute.EXTENSIONS -> SubPage(
             title = stringResource(R.string.settings_extensions),
@@ -482,6 +512,8 @@ private fun ProvidersContent(
     settings: ai.kubedroid.core.data.UserSettings,
     repository: SettingsRepository,
     scope: kotlinx.coroutines.CoroutineScope,
+    // P1.6-b4: rows open a dedicated per-provider auth page.
+    onOpenProvider: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val vault = remember { VaultStore(context).vault }
@@ -536,7 +568,6 @@ private fun ProvidersContent(
     // ---- P0-6 section 2: Account Logins (browser / device-code) ----
     val inspectorVm: InspectorViewModel = viewModel()
     val login by inspectorVm.login.collectAsStateWithLifecycle()
-    val profileStore = remember { ai.kubedroid.core.data.AuthProfileStore(context, vault) }
     var accountConnected by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     LaunchedEffect(vault, login) {
         // P1.4: the badge must be REAL — credential files in the
@@ -548,45 +579,14 @@ private fun ProvidersContent(
     }
     SectionHeader(stringResource(R.string.section_account_logins))
     accountRows.forEach { row ->
-        val saveName = stringResource(row.titleRes)
+        // P1.6-b4: the whole row is ONE big tap target that opens the
+        // provider's dedicated auth page (full-size actions there) —
+        // the cramped dual-button row from video_1.mp4 00:10 is gone.
         AccountLoginRow(
             row = row,
             connected = accountConnected[row.loginId] == true,
-            onSignIn = {
-                // P1.5-b5: a null script must never be a silent dead tap —
-                // surface it on the login panel instead.
-                val script = loginScript(row.loginId)
-                if (script != null) {
-                    inspectorVm.startProviderLogin(row.loginId, script)
-                } else {
-                    inspectorVm.showLoginError(
-                        row.loginId,
-                        "no sign-in flow for this provider in this build",
-                    )
-                }
-            },
-            onApiKey = row.keyOption?.let { option -> { editing = option } },
+            onClick = { onOpenProvider(row.loginId) },
         )
-        val rowLogin = login
-        if (rowLogin != null && rowLogin.provider == row.loginId) {
-            LoginFlowPanel(
-                loginState = rowLogin,
-                onSaveAccount = {
-                    scope.launch {
-                        profileStore.saveAccount(
-                            row.keyOption?.key ?: row.loginId,
-                            saveName,
-                        )
-                        inspectorVm.dismissLogin()
-                    }
-                },
-                onInstallCli = { inspectorVm.installCli(row.loginId) },
-                onDismiss = { inspectorVm.dismissLogin() },
-                onSubmitCode = inspectorVm::submitLoginCode,
-                onSignOut = { inspectorVm.signOutProvider(row.loginId) },
-                modifier = Modifier.padding(top = 6.dp),
-            )
-        }
     }
 
     // ---- P0-6 section 3: API Keys (named multi-profile rows) ----
@@ -665,97 +665,201 @@ private fun ProvidersContent(
 }
 
 /**
- * P0-6 Account Logins row: title + browser/device-code subtitle, the
- * Connected badge, then the Sign in and API-key controls SIDE BY SIDE
- * (the GitHub device-code row and its API-key action live together —
- * never in two different sections).
+ * P1.6-b4: ONE whole-row tap target (≥64dp, ripple feedback) that opens
+ * the provider's dedicated auth page — the cramped dual-button row
+ * (video_1.mp4 00:10–00:15 dead taps) is gone. The page carries a
+ * full-width ≥48dp Sign in and API key plus the live login flow.
  */
 @Composable
 private fun AccountLoginRow(
     row: AccountRow,
     connected: Boolean,
-    onSignIn: () -> Unit,
-    onApiKey: (() -> Unit)?,
+    onClick: () -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        // P1.5-b5: the title/subtitle get their OWN line — the old
-        // single Row squeezed them against two buttons (device: clipped
-        // "Claude Account (Pro/" titles). Actions sit on a dedicated
-        // full-width row as 48dp pills, end-aligned, never next to the
-        // text.
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .padding(start = 8.dp, end = 8.dp),
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(row.titleRes),
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                )
+                Text(
+                    text = stringResource(R.string.account_oauth_desc),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+            if (connected) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
                 ) {
                     Text(
-                        text = stringResource(row.titleRes),
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                    )
-                    Text(
-                        text = stringResource(R.string.account_oauth_desc),
+                        text = stringResource(R.string.account_connected),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                     )
-                }
-                if (connected) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.account_connected),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        )
-                    }
                 }
             }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 2.dp),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(
-                    onClick = onSignIn,
-                    modifier = Modifier.heightIn(min = 48.dp),
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                painter = painterResource(DesignR.drawable.chevron_right),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+/**
+ * P1.6-b4: dedicated per-provider auth page (video_1.mp4 00:10–00:15 —
+ * taps "did nothing"). Phase 3.2 grows it with CLI status/update and
+ * multi-profile management; the 1.6 contract is: full-width ≥48dp
+ * actions with immediate feedback, the live login flow for THIS
+ * provider only, and a visible Connected/Not-signed-in status.
+ */
+@Composable
+private fun ProviderAuthContent(
+    providerId: String,
+    inspectorVm: InspectorViewModel,
+    scope: kotlinx.coroutines.CoroutineScope,
+) {
+    val context = LocalContext.current
+    val vault = remember { VaultStore(context).vault }
+    val row = accountRows.firstOrNull { it.loginId == providerId } ?: return
+    val saveName = stringResource(row.titleRes)
+    val login by inspectorVm.login.collectAsStateWithLifecycle()
+    var connected by remember { mutableStateOf(false) }
+    var editingKey by remember { mutableStateOf<ProviderOption?>(null) }
+    val profileStore = remember { ai.kubedroid.core.data.AuthProfileStore(context, vault) }
+
+    LaunchedEffect(vault, login) {
+        inspectorVm.refreshAccountStatus()
+    }
+    LaunchedEffect(inspectorVm) {
+        inspectorVm.verified.collect { states ->
+            connected = states[providerId] == true
+        }
+    }
+
+    // Status card — connected state at a glance (the row badge lives on).
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(row.titleRes),
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                )
+                Text(
+                    text = stringResource(
+                        if (connected) R.string.account_status_signed_in
+                        else R.string.account_status_none,
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+            if (connected) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
                 ) {
                     Text(
-                        text = stringResource(R.string.account_sign_in),
-                        style = MaterialTheme.typography.labelMedium,
+                        text = stringResource(R.string.account_connected),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                     )
-                }
-                if (onApiKey != null) {
-                    TextButton(
-                        onClick = onApiKey,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.account_api_key),
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                    }
                 }
             }
         }
+    }
+
+    // Sign in — full-width, ≥48dp, immediate ripple + progress feedback.
+    Button(
+        onClick = {
+            // P1.5-b5: a null script must never be a silent dead tap.
+            val script = loginScript(providerId)
+            if (script != null) {
+                inspectorVm.startProviderLogin(providerId, script)
+            } else {
+                inspectorVm.showLoginError(
+                    providerId,
+                    "no sign-in flow for this provider in this build",
+                )
+            }
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp),
+    ) {
+        Text(stringResource(R.string.account_sign_in))
+    }
+
+    // API key — full-width, ≥48dp (paired key only; OpenCode has none).
+    row.keyOption?.let { option ->
+        OutlinedButton(
+            onClick = { editingKey = option },
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp),
+        ) {
+            Text(stringResource(R.string.account_api_key))
+        }
+    }
+
+    val rowLogin = login
+    if (rowLogin != null && rowLogin.provider == providerId) {
+        LoginFlowPanel(
+            loginState = rowLogin,
+            onSaveAccount = {
+                scope.launch {
+                    profileStore.saveAccount(
+                        row.keyOption?.key ?: providerId,
+                        saveName,
+                    )
+                    inspectorVm.dismissLogin()
+                }
+            },
+            onInstallCli = { inspectorVm.installCli(providerId) },
+            onDismiss = { inspectorVm.dismissLogin() },
+            onSubmitCode = inspectorVm::submitLoginCode,
+            onSignOut = { inspectorVm.signOutProvider(providerId) },
+            modifier = Modifier.padding(top = 6.dp),
+        )
+    }
+
+    editingKey?.let { option ->
+        ProviderKeyDialog(
+            option = option,
+            vault = vault,
+            onDone = { editingKey = null },
+        )
     }
 }
 

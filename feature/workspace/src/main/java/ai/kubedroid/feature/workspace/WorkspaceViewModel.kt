@@ -51,6 +51,9 @@ class WorkspaceViewModel(
 
     private var paths: SandboxPaths? = null
     private val adapters = mutableMapOf<EngineId, AgentEngine>()
+
+    /** P1.6-b2: collector feeding the calm boot pill into the chat header. */
+    private var bootNoteJob: kotlinx.coroutines.Job? = null
     private val sessions = mutableMapOf<EngineId, String>()
     private var currentEngineId: EngineId = EngineId.OPENCODE
     private var started = false
@@ -357,6 +360,12 @@ class WorkspaceViewModel(
             )
         }
         adapters[target] = adapter
+        // P1.6-b2: publish the calm "Starting OpenCode..." pill while the
+        // container warms up; the flow emits null the moment boot settles.
+        bootNoteJob?.cancel()
+        bootNoteJob = viewModelScope.launch {
+            adapter.bootNoteFlow().collect { note -> chat.setBootNote(note) }
+        }
         adapter.boot()
             .onFailure { error ->
                 // P0-4: never attach a dead adapter. The banner keeps the

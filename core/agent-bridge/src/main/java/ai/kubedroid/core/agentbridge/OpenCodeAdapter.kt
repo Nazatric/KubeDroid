@@ -10,10 +10,12 @@ import ai.kubedroid.core.sandbox.SandboxCommand
 import ai.kubedroid.core.sandbox.SandboxPaths
 import java.io.BufferedReader
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.channelFlow
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -73,6 +75,10 @@ class OpenCodeAdapter(
     @Volatile
     private var activePort: Int = port
     private var password: String = ""
+
+    /** P1.6-b2: calm boot status for the header pill (null when idle). */
+    private val _bootNote = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    override fun bootNoteFlow(): kotlinx.coroutines.flow.StateFlow<String?> = _bootNote
     private var lastBootError: String? = null
     private var providerConfigNote: String? = null
     private var sharedBrainNote: String? = null
@@ -89,6 +95,9 @@ class OpenCodeAdapter(
 
     override suspend fun boot(): Result<Unit> = withContext(Dispatchers.IO) {
         bootMutex.withLock {
+            // P1.6-b2: a calm header pill while the container warms up —
+            // never a red banner for an expected 10-15s cold start.
+            _bootNote.value = "Starting OpenCode..."
             runCatching {
                 password = vault.get(VaultKeys.OPENCODE_SERVER_PASSWORD)
                     ?: error("opencode server password missing from vault")
@@ -101,6 +110,7 @@ class OpenCodeAdapter(
                 probePrefix()
                 lastBootError = null
             }.onFailure { lastBootError = it.message ?: it::class.java.simpleName }
+                .also { _bootNote.value = null }
         }
     }
 
@@ -246,8 +256,15 @@ class OpenCodeAdapter(
 
     private suspend fun probePrefix() {
         val headers = OpenCodeProtocol.authHeaders(password)
+        // P1.6-b2 (device `81ed0d0`): cold `opencode serve` needs 10-15s
+        // on this phone; the old 20 x 500ms budget died first. Probe for a
+        // fixed WALL-CLOCK budget with a 300-500ms backoff while the child
+        // is alive, and fail fast the moment the child exits.
+        val deadline = System.currentTimeMillis() + BOOT_BUDGET_MS
+        var attempt = 0
         var lastStatus = "no response"
-        repeat(BOOT_RETRIES) { attempt ->
+        while (true) {
+            attempt++
             val unprefixed = runCatching {
                 transport.get("http://127.0.0.1:$activePort/global/health", headers)
             }.getOrNull()
@@ -262,19 +279,21 @@ class OpenCodeAdapter(
             // P1.5-b1: keep the Content-Type in the diagnostic — an HTML
             // SPA `200` is exactly what must NOT count as healthy.
             lastStatus = "health " +
-                (unprefixed?.let { "${it.status} ${it.contentType}" } ?: "err") +
-                "/" + (prefixed?.let { "${it.status} ${it.contentType}" } ?: "err")
+                (unprefixed?.let { "${it.status} ${it.contentType}" } ?: "err") + "/" +
+                (prefixed?.let { "${it.status} ${it.contentType}" } ?: "err")
             val alive = serveProcess?.isAlive == true
             if (!alive) {
                 val log = synchronized(serveLog) { serveLog.toString().take(600) }
                 error("opencode serve exited during boot ($lastStatus); stderr: $log")
             }
-            Thread.sleep(BOOT_RETRY_DELAY_MS)
-            if (attempt == BOOT_RETRIES - 1) {
+            if (System.currentTimeMillis() >= deadline) {
                 val log = synchronized(serveLog) { serveLog.toString().take(600) }
-                error("opencode health probe failed after $BOOT_RETRIES tries " +
-                    "($lastStatus); stderr: $log")
+                error("opencode health probe failed after $attempt tries / " +
+                    "${BOOT_BUDGET_MS / 1_000}s budget ($lastStatus); stderr: $log")
             }
+            val backoff = (BOOT_RETRY_MIN_MS + attempt * BOOT_RETRY_STEP_MS)
+                .coerceAtMost(BOOT_RETRY_MAX_MS)
+            Thread.sleep(backoff)
         }
     }
 
@@ -333,31 +352,31 @@ class OpenCodeAdapter(
         model: ModelRef?,
         effort: ReasoningEffort?,
         mode: AgentMode,
-    ): Flow<AgentEvent> = flow {
+    ): Flow<AgentEvent> = channelFlow {
         // P0-4: a prompt auto-boots the serve instead of failing with
         // "no cached path prefix" — boot errors surface with the REAL
         // serve stderr tail.
         try {
             ensureBooted()
         } catch (error: Exception) {
-            emit(
+            send(
                 AgentEvent.Failed(
                     code = "opencode_boot",
                     detail = error.message ?: error::class.java.simpleName,
                     retryable = true,
                 ),
             )
-            return@flow
+            return@channelFlow
         }
         if (prefix == null) {
-            emit(
+            send(
                 AgentEvent.Failed(
                     code = "opencode_not_booted",
                     detail = "server handshake has not succeeded — call boot() first",
                     retryable = true,
                 ),
             )
-            return@flow
+            return@channelFlow
         }
         val headers = OpenCodeProtocol.authHeaders(password)
 
@@ -370,7 +389,7 @@ class OpenCodeAdapter(
             val post = runCatching {
                 transport.post("$baseUrl/session/$sessionId$path", headers, body)
             }.getOrElse { error ->
-                emit(
+                send(
                     AgentEvent.Failed(
                         code = "${code}_post",
                         detail = error.message ?: error::class.java.simpleName,
@@ -380,7 +399,7 @@ class OpenCodeAdapter(
                 throw AbortFlow()
             }
             if (post.status !in 200..299) {
-                emit(
+                send(
                     AgentEvent.Failed(
                         code = "${code}_http_${post.status}",
                         detail = post.body.take(500),
@@ -397,72 +416,104 @@ class OpenCodeAdapter(
                 select("/model", OpenCodeProtocol.modelBody(model, effort), "model")
             }
         } catch (abort: AbortFlow) {
-            return@flow
+            return@channelFlow
         }
+
+        // P0-1 (device `81ed0d0` "hi" -> empty reply): the v2.5.1 event
+        // bus drops events raised during disconnection (openapi: "events
+        // during disconnection are missed"), and the first frame is
+        // server.connected by contract. Connect /event and wait for the
+        // handshake BEFORE the prompt — never after it.
+        val mapper = OpenCodeEventMapper(json)
+        val sseParser = SseParser()
+        val handshake = CompletableDeferred<Unit>()
+        val prompted = CompletableDeferred<Unit>()
+        val terminal = CompletableDeferred<Unit>()
+        val sseJob = launch {
+            try {
+                transport.sseLines("$baseUrl/event", headers).collect { line ->
+                    val frame = sseParser.feed(line) ?: return@collect
+                    handshake.complete(Unit)
+                    for (event in mapper.map(frame, sessionId)) {
+                        send(event)
+                        if (event is AgentEvent.Completed || event is AgentEvent.Failed) {
+                            terminal.complete(Unit)
+                        }
+                    }
+                }
+                val tail = sseParser.end()
+                if (tail != null) {
+                    for (event in mapper.map(tail, sessionId)) {
+                        send(event)
+                        if (event is AgentEvent.Completed || event is AgentEvent.Failed) {
+                            terminal.complete(Unit)
+                        }
+                    }
+                }
+                // A stream that dies before/without a terminal event is a
+                // visible failure, never a silent hang — but wait for the
+                // prompt outcome first so ordering stays Started -> error.
+                prompted.await()
+                if (!terminal.isCompleted) {
+                    send(
+                        AgentEvent.Failed(
+                            code = "sse_closed",
+                            detail = "event stream closed before session.idle",
+                            retryable = true,
+                        ),
+                    )
+                    terminal.complete(Unit)
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (!terminal.isCompleted) {
+                    send(
+                        AgentEvent.Failed(
+                            code = "sse",
+                            detail = error.message ?: error::class.java.simpleName,
+                            retryable = true,
+                        ),
+                    )
+                    terminal.complete(Unit)
+                }
+            }
+        }
+        // Grace for the documented first frame; a dead /event path just
+        // falls through — the prompt below still surfaces its own errors.
+        withTimeoutOrNull(SSE_HANDSHAKE_TIMEOUT_MS) { handshake.await() }
 
         val body = OpenCodeProtocol.promptBody(text)
         val post = runCatching {
             transport.post("$baseUrl/session/$sessionId/prompt", headers, body)
         }.getOrElse { error ->
-            emit(
+            sseJob.cancel()
+            send(
                 AgentEvent.Failed(
                     code = "prompt_post",
                     detail = error.message ?: error::class.java.simpleName,
                     retryable = true,
                 ),
             )
-            return@flow
+            return@channelFlow
         }
         if (post.status !in 200..299) {
-            emit(
+            sseJob.cancel()
+            send(
                 AgentEvent.Failed(
                     code = "prompt_http_${post.status}",
                     detail = post.body.take(500),
                     retryable = post.status >= 500,
                 ),
             )
-            return@flow
+            return@channelFlow
         }
-        emit(AgentEvent.Started(sessionId))
-        val mapper = OpenCodeEventMapper(json)
-        val sseParser = SseParser()
-        var completed = false
-        try {
-            transport.sseLines("$baseUrl/event", headers).collect { line ->
-                val parser = sseParser
-                val frame = parser.feed(line) ?: return@collect
-                for (event in mapper.map(frame, sessionId)) {
-                    if (event is AgentEvent.Completed) completed = true
-                    emit(event)
-                }
-            }
-            val tail = sseParser.end()
-            if (tail != null) {
-                for (event in mapper.map(tail, sessionId)) {
-                    if (event is AgentEvent.Completed) completed = true
-                    emit(event)
-                }
-            }
-            if (!completed) {
-                emit(
-                    AgentEvent.Failed(
-                        code = "sse_closed",
-                        detail = "event stream closed before session.idle",
-                        retryable = true,
-                    ),
-                )
-            }
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            emit(
-                AgentEvent.Failed(
-                    code = "sse",
-                    detail = error.message ?: error::class.java.simpleName,
-                    retryable = true,
-                ),
-            )
-        }
+        send(AgentEvent.Started(sessionId))
+        prompted.complete(Unit)
+        // The turn ends on session.idle / execution.failed (mapper) or a
+        // dead stream — never keep the caller waiting on an open socket.
+        terminal.await()
+        sseJob.cancel()
     }.flowOn(Dispatchers.IO)
 
     override suspend fun abort(sessionId: String) = withContext(Dispatchers.IO) {
@@ -541,8 +592,11 @@ class OpenCodeAdapter(
     private class AbortFlow : Exception()
 
     private companion object {
-        const val BOOT_RETRIES = 20
-        const val BOOT_RETRY_DELAY_MS = 500L
+        /** P1.6-b2: wall-clock health-probe budget (device warm-up ~10-15s). */
+        const val BOOT_BUDGET_MS = 45_000L
+        const val BOOT_RETRY_MIN_MS = 300L
+        const val BOOT_RETRY_STEP_MS = 25L
+        const val BOOT_RETRY_MAX_MS = 500L
         const val CONFIG_SYNC_TIMEOUT_MS = 15_000L
     }
 }

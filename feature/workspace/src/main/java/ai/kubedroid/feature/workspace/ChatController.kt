@@ -104,6 +104,9 @@ class ChatController(
 
     fun setEngineLabel(label: String) = _state.update { it.copy(engineLabel = label) }
 
+    /** P1.6-b2: calm cold-boot pill ("Starting OpenCode...") — never red. */
+    fun setBootNote(note: String?) = _state.update { it.copy(bootNote = note) }
+
     fun toggleThinking(key: String) = _state.update { state ->
         state.copy(
             items = state.items.map { item ->

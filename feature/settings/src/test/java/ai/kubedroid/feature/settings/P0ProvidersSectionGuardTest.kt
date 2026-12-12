@@ -6,11 +6,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * P0-6 contract: Providers & Auth must expose THREE sections —
+ * P0-6 / P1.6-b4 contract: Providers & Auth must expose THREE sections —
  * No-Login Free Mode (OpenCode Free Models toggle, ON by default),
- * Account Logins (all five browser/device-code rows, each showing its
- * Sign in and API-key controls SIDE BY SIDE), and API Keys (the
- * named multi-profile rows including GitHub).
+ * Account Logins (all five browser/device-code rows as ONE whole-row
+ * tap target opening a dedicated provider auth page with full-width
+ * ≥48dp Sign in + API key actions), and API Keys (the named
+ * multi-profile rows including GitHub).
  */
 class P0ProvidersSectionGuardTest {
 
@@ -45,18 +46,24 @@ class P0ProvidersSectionGuardTest {
     }
 
     @Test
-    fun `all five account rows exist with sign in and api key side by side`() {
+    fun `all five account rows open a dedicated provider auth page`() {
         for (row in listOf("account_claude", "account_opencode", "account_google", "account_github", "account_openai")) {
             assertTrue("missing account row $row", settingsScreen.contains("R.string.$row"))
         }
         val rowBody = settingsScreen.substringAfter("private fun AccountLoginRow")
-            .substringBefore("private fun LoginFlowPanel")
-        assertTrue("Sign in control in the row", rowBody.contains("R.string.account_sign_in"))
-        assertTrue(
-            "API-key control in the SAME row (GitHub pair never split)",
-            rowBody.contains("R.string.account_api_key"),
-        )
+            .substringBefore("private fun ProviderAuthContent")
+        assertTrue("row is one whole tap target", rowBody.contains(".clickable(onClick = onClick)"))
         assertTrue("Connected badge in the row", rowBody.contains("R.string.account_connected"))
+        assertTrue("chevron affordance on the row", rowBody.contains("chevron_right"))
+        // P1.6-b4: BOTH controls live full-size on the dedicated page.
+        val page = settingsScreen.substringAfter("private fun ProviderAuthContent")
+            .substringBefore("private fun LoginFlowPanel")
+        assertTrue("Sign in on the provider page", page.contains("R.string.account_sign_in"))
+        assertTrue(
+            "API-key on the provider page (GitHub pair never split)",
+            page.contains("R.string.account_api_key"),
+        )
+        assertTrue("page actions are >=48dp", page.contains("heightIn(min = 48.dp)"))
         // GitHub account row is paired with the GitHub API key option.
         assertTrue(
             "github account row maps to GITHUB_API_KEY",

@@ -134,6 +134,8 @@
     <string name="account_api_key">API key</string>
     <string name="account_connected">Connected</string>
     <string name="account_sign_in">Sign in</string>
+    <string name="account_status_signed_in">Signed in on this device</string>
+    <string name="account_status_none">Not signed in yet</string>
     <string name="settings_providers_sub">API keys sealed in the keystore</string>
     <string name="settings_extensions">Extensions &amp; MCPs</string>
     <string name="settings_extensions_sub">MCP servers and container skills</string>

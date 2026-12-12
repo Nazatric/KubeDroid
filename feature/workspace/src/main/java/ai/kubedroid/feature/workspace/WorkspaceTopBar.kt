@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -132,6 +133,9 @@ fun WorkspaceTopBar(
                     }
                 }
             }
+            // P1.6-b2: calm cold-boot pill — a subtle line, never a red
+            // banner for the expected 10-15s container warm-up.
+            state.bootNote?.let { note -> BootPill(note = note) }
             error?.let { failure ->
                 ErrorBanner(
                     error = failure,
@@ -144,6 +148,47 @@ fun WorkspaceTopBar(
                 thickness = 1.dp,
                 color = MaterialTheme.colorScheme.outlineVariant,
             )
+        }
+    }
+}
+
+/**
+ * P1.6-b2: calm cold-boot status ("Starting OpenCode...") — one subtle
+ * pill under the header row while the container warms up. Never red:
+ * a slow boot is expected on this device, not a failure.
+ */
+@Composable
+private fun BootPill(note: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = RoundedCornerShape(50),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .background(
+                            color = MaterialTheme.colorScheme.primary,
+                            shape = CircleShape,
+                        ),
+                )
+                Spacer(modifier = Modifier.size(6.dp))
+                Text(
+                    text = note,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

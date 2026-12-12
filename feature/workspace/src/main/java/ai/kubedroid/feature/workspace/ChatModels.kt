@@ -99,6 +99,8 @@ data class WorkspaceUiState(
     /** Auto-Fallback Order (Settings): switch+continue without asking. */
     val autoFallback: Boolean = false,
     val fallbackOrder: List<String> = emptyList(),
+    /** P1.6-b2: calm cold-boot pill ("Starting OpenCode...") — never red. */
+    val bootNote: String? = null,
 ) {
     enum class Sheet { MODELS, SLASH }
 

@@ -11,6 +11,8 @@ enum class SettingsRoute {
     HUB,
     APPEARANCE,
     PROVIDERS,
+    /** P1.6-b4: dedicated per-provider auth page (login + API key). */
+    PROVIDER_AUTH,
     EXTENSIONS,
     SANDBOX,
     APKS,

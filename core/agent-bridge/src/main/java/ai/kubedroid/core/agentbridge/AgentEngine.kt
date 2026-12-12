@@ -106,6 +106,13 @@ interface AgentEngine {
     /** Spawns the server/process and verifies the handshake. Idempotent. */
     suspend fun boot(): Result<Unit>
 
+    /**
+     * P1.6-b2: calm boot status for the header pill ("Starting
+     * OpenCode...") while a cold container warms up; null when idle.
+     */
+    fun bootNoteFlow(): kotlinx.coroutines.flow.Flow<String?> =
+        kotlinx.coroutines.flow.flowOf(null)
+
     suspend fun listModels(): List<ModelRef>
 
     suspend fun newSession(projectDir: String): String
