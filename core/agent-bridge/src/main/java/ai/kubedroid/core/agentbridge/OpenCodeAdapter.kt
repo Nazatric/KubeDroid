@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -594,6 +595,9 @@ class OpenCodeAdapter(
     private companion object {
         /** P1.6-b2: wall-clock health-probe budget (device warm-up ~10-15s). */
         const val BOOT_BUDGET_MS = 45_000L
+
+        /** v2.5.1: first /event frame (server.connected) arrives immediately. */
+        const val SSE_HANDSHAKE_TIMEOUT_MS = 1_500L
         const val BOOT_RETRY_MIN_MS = 300L
         const val BOOT_RETRY_STEP_MS = 25L
         const val BOOT_RETRY_MAX_MS = 500L
