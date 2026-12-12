@@ -252,17 +252,13 @@ fun LivePreviewSheet(
                                     desktopStatus =
                                         context.getString(R.string.preview_starting_desktop)
                                     scope.launch {
-                                        // Mandate: explicit runtime session
-                                        // first, then the desktop chain
+                                        // Mandate: explicit guest-session
+                                        // lease first, then the desktop chain
                                         // (Xvfb `:1 -screen 0 1280x720x24` +
                                         // openbox + `test -S /tmp/.X11-unix/X1`
                                         // inside SandboxSupervisor.startDesktop).
-                                        val runtime = SandboxRuntime.ensureRuntimeSession()
-                                        val result = if (runtime.isFailure) {
-                                            runtime
-                                        } else {
-                                            SandboxRuntime.ensureDesktop()
-                                        }
+                                        SandboxRuntime.ensureGuestSession()
+                                        val result = SandboxRuntime.ensureDesktop()
                                         desktopError = when {
                                             result.isFailure -> result.exceptionOrNull()?.message
                                                 ?: "could not start the desktop"
