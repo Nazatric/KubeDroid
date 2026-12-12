@@ -1,5 +1,6 @@
 package ai.kubedroid.feature.workspace
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -81,7 +82,11 @@ fun ChatFeed(
     }
     LazyColumn(
         state = listState,
-        modifier = modifier.fillMaxWidth(),
+        // P0-2: full-bleed dark stage — the feed owns the space above the
+        // composer with NO side border lines.
+        modifier = modifier
+            .fillMaxWidth()
+            .background(Color(0xFF000000)),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
             horizontal = 12.dp,
             vertical = 8.dp,

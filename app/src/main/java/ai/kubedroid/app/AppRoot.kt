@@ -1,6 +1,7 @@
 package ai.kubedroid.app
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -86,14 +87,18 @@ fun AppRoot(graph: AppGraph, settings: UserSettings) {
 
     BackHandler(enabled = settingsOpen) { settingsOpen = false }
 
-    // Device A2: the red banner rendered behind the Android status bar
-    // clock/battery and could not be tapped. The status-bar inset is
-    // consumed ONCE here — the banner pads itself below the system bar,
-    // and every child screen (which also calls statusBarsPadding/TopAppBar
-    // insets) sees a consumed inset instead of padding a second time.
+    // P0-1 (device report): respect the status bar ONCE at the root —
+    // statusBarsPadding() pushes the WHOLE app (banner, workspace header,
+    // every settings top bar and back button) below the system clock, and
+    // consumeWindowInsets(statusBars) then zeroes the inset for every
+    // descendant so TopAppBar's own default insets resolve to 0 instead of
+    // doubling the pad. The previous code consumed WITHOUT padding, which
+    // drew everything under the clock.
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
             .consumeWindowInsets(WindowInsets.statusBars),
     ) {
         crashBanner?.let { _ ->

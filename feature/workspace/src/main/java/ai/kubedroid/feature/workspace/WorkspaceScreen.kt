@@ -188,7 +188,6 @@ fun WorkspaceScreen(
                 planMode = state.planMode,
                 onPlanModeChanged = viewModel.chat::setPlanMode,
                 selectedModel = state.selectedModel,
-                onModelsClick = { viewModel.chat.openSheet(WorkspaceUiState.Sheet.MODELS) },
                 effort = state.effort,
                 onEffortSelected = viewModel.chat::setEffort,
             )

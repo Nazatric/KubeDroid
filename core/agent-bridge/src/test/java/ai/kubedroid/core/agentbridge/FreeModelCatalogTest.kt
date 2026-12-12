@@ -71,9 +71,14 @@ class FreeModelCatalogTest {
         """.trimIndent()
         val models = FreeModelCatalog.parse(json)
         assertEquals(1, models.size)
-        // no explicit supported flag, no reasoning node -> reasoning false
+        // no explicit supported flag, no reasoning node -> reasoning false…
         assertFalse(models[0].reasoning)
-        assertNull(FreeModelCatalog.thinkingLevels(models[0]))
+        // …BUT the declared reasoning_options ladder must still surface:
+        // P0-6 — dropping it here is how the Thinking pill vanished.
+        assertEquals(
+            listOf("off", "low", "medium", "high"),
+            FreeModelCatalog.thinkingLevels(models[0]),
+        )
     }
 
     @Test
@@ -91,7 +96,8 @@ class FreeModelCatalogTest {
             FreeModelCatalog.thinkingLevels(generic),
         )
 
-        val noReasoning = declared.copy(reasoning = false)
+        // No reasoning flag AND no declared ladder -> hidden entirely.
+        val noReasoning = declared.copy(reasoning = false, reasoningEfforts = emptyList())
         assertNull(FreeModelCatalog.thinkingLevels(noReasoning))
     }
 

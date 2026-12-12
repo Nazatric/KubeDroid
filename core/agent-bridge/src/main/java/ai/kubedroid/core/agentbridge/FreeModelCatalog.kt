@@ -83,9 +83,13 @@ object FreeModelCatalog {
      * ladder when metadata exists).
      */
     fun thinkingLevels(model: ModelRef): List<String>? = when {
-        !model.reasoning -> null
+        // P0-6: DECLARED levels win even when the `reasoning` capability
+        // flag came back false/absent — dropping them here is exactly how
+        // Flint's off/low/medium/high/max ladder vanished between the
+        // picker and the composer.
         model.reasoningEfforts.isNotEmpty() -> model.reasoningEfforts
-        else -> GENERIC_EFFORTS
+        model.reasoning -> GENERIC_EFFORTS
+        else -> null
     }
 
     /** Next level in the model's own ladder (wraps); unknown -> first. */

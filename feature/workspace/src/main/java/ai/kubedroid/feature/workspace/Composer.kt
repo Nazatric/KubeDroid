@@ -1,17 +1,13 @@
 package ai.kubedroid.feature.workspace
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,8 +30,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ai.kubedroid.core.agentbridge.FreeModelCatalog
@@ -43,12 +43,14 @@ import ai.kubedroid.core.agentbridge.ModelRef
 import ai.kubedroid.core.design.R as DesignR
 
 /**
- * OpenCode-style unified composer card (device report, PART 2): a sleek
- * surface with a **3dp left accent stripe** (primary for Build,
+ * OpenCode-style unified composer card (device report, PART 2 → P0-2): a
+ * sleek surface with a **3dp left accent stripe** (primary for Build,
  * secondary for Plan), a borderless `Ask anything…` field, and the whole
- * control strip INSIDE the card bottom — Build/Plan toggle, Model,
- * Effort on the left; slash, attach and the send/stop circle on the
- * right. All prompt controls are thumb-first; the top bar stays clean.
+ * control strip INSIDE the card bottom — Build/Plan toggle + Thinking
+ * pill on the left; the `/` slash chip, attach and the send/stop circle
+ * on the right. The card ALWAYS wraps its content height (never fills
+ * the screen) — the message feed owns the space above it, and the top
+ * bar owns the Model pill.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -64,7 +66,6 @@ fun Composer(
     planMode: Boolean,
     onPlanModeChanged: (Boolean) -> Unit,
     selectedModel: ModelRef?,
-    onModelsClick: () -> Unit,
     effort: String,
     onEffortSelected: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -79,21 +80,25 @@ fun Composer(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 10.dp, vertical = 6.dp),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outlineVariant,
-        ),
     ) {
-        Row(modifier = Modifier.fillMaxWidth()) {
-            // Signature 3dp accent stripe — the mode reads at a glance.
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .fillMaxHeight()
-                    .background(accent),
-            )
+        Row(
+            // P0-2: the accent stripe is DRAWN, never measured — a
+            // fillMaxHeight child inflates this Row to full screen height
+            // (non-weighted children receive the parent's full height
+            // constraint), which starves the message feed above and made
+            // the composer look like a giant hollow rectangle.
+            modifier = Modifier
+                .fillMaxWidth()
+                .drawBehind {
+                    drawRect(
+                        color = accent,
+                        topLeft = Offset.Zero,
+                        size = Size(3.dp.toPx(), size.height),
+                    )
+                },
+        ) {
             Column(modifier = Modifier.weight(1f).padding(start = 10.dp, top = 8.dp, end = 8.dp, bottom = 6.dp)) {
                 if (draftAttachments.isNotEmpty()) {
                     Row(
@@ -155,7 +160,8 @@ fun Composer(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    // Left: mode / model / effort chips (single line, scrollable).
+                    // Left: Build/Plan + Thinking pill (single line, scrollable).
+                    // The Model pill lives ONLY in the top bar (P0-2).
                     Row(
                         modifier = Modifier
                             .weight(1f)
@@ -179,28 +185,13 @@ fun Composer(
                                 )
                             },
                         )
-                        FilterChip(
-                            selected = false,
-                            onClick = onModelsClick,
-                            label = {
-                                Text(
-                                    text = selectedModel?.let {
-                                        shortModelName(it.displayName)
-                                    } ?: stringResource(R.string.model_pick),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                        )
-                        // Thinking pill: ONLY levels the selected model
-                        // supports (metadata-driven); hidden entirely for
-                        // models without reasoning.
+                        // Thinking pill: shown whenever the selected model
+                        // declares AT LEAST TWO levels (metadata-driven);
+                        // hidden for models without reasoning.
                         val thinkingLevels = selectedModel?.let {
                             FreeModelCatalog.thinkingLevels(it)
                         }
-                        if (thinkingLevels != null) {
+                        if (thinkingLevels != null && thinkingLevels.size >= 2) {
                             val active = if (thinkingLevels.contains(effort)) {
                                 effort
                             } else {
@@ -227,18 +218,21 @@ fun Composer(
                             )
                         }
                     }
-                    // Right: slash / attach / send-stop.
-                    IconButton(
+                    // Right: `/` slash chip / attach / send-stop.
+                    FilterChip(
+                        selected = false,
                         onClick = onSlash,
-                        modifier = Modifier.size(40.dp),
-                    ) {
-                        Icon(
-                            painter = painterResource(DesignR.drawable.terminal),
-                            contentDescription = stringResource(R.string.composer_slash),
-                            modifier = Modifier.size(20.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        label = {
+                            // P0-2: a REAL "/" slash chip — never the
+                            // `>_` terminal glyph.
+                                Text(
+                                    text = "/",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                )
+                            },
                         )
-                    }
                     IconButton(
                         onClick = onAttachClick,
                         modifier = Modifier.size(40.dp),
