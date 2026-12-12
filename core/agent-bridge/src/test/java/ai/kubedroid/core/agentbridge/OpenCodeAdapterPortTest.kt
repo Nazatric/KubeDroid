@@ -103,7 +103,11 @@ class OpenCodeAdapterPortTest {
             val result = adapter.boot()
             assertTrue("boot must succeed while 4096 is held: ${result.exceptionOrNull()}", result.isSuccess)
 
-            assertEquals("stale kill must happen before the spawn", listOf("kill-stale"), events.map { it.substringBefore(':') })
+            assertEquals(
+                "stale kill must happen before the spawn",
+                listOf("kill-stale", "spawn"),
+                events.map { it.substringBefore(':') },
+            )
             val chosen = events.first().substringAfter(':')
             assertTrue("fallback port must be a real ephemeral port: $chosen", chosen.toIntOrNull() != null)
             assertFalse(
