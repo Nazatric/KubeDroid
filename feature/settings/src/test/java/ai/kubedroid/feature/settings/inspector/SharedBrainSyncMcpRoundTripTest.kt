@@ -3,8 +3,6 @@ package ai.kubedroid.feature.settings.inspector
 import ai.kubedroid.core.agentbridge.SharedBrainSync
 import ai.kubedroid.core.mcpserver.McpProbe
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -21,15 +19,13 @@ import org.junit.Test
  */
 class SharedBrainSyncMcpRoundTripTest {
 
-    private val json = Json { ignoreUnknownKeys = true }
-
-    private fun kubedroidEntry(payload: String): String =
-        json.parseToJsonElement(payload).jsonObject.getValue("kubedroid").toString()
+    /** The exact object text `jq -c '.mcp // {}'` yields for the config. */
+    private fun configSubtree(payload: String): String = payload
 
     @Test
     fun `opencode kubedroid entry parses as http server with bearer header`() {
         val payload = SharedBrainSync.opencodeMcpPayload("http://127.0.0.1:8787/mcp", "tok-abc")
-        val entries = McpConfigScan.parse(McpSource.OPENCODE, kubedroidEntry(payload))
+        val entries = McpConfigScan.parse(McpSource.OPENCODE, configSubtree(payload))
         assertEquals(1, entries.size)
         val transport = entries.single().transport
         assertTrue("expected Http, got $transport", transport is McpTransport.Http)
@@ -41,7 +37,7 @@ class SharedBrainSyncMcpRoundTripTest {
     @Test
     fun `claude kubedroid entry parses as http server with bearer header`() {
         val payload = SharedBrainSync.claudeMcpPayload("http://127.0.0.1:8787/mcp", "tok-abc")
-        val entries = McpConfigScan.parse(McpSource.CLAUDE, kubedroidEntry(payload))
+        val entries = McpConfigScan.parse(McpSource.CLAUDE, configSubtree(payload))
         assertEquals(1, entries.size)
         val transport = entries.single().transport
         assertTrue("expected Http, got $transport", transport is McpTransport.Http)
@@ -73,7 +69,7 @@ class SharedBrainSyncMcpRoundTripTest {
     @Test
     fun `probe builder reaches a fake server with parsed url and auth`() = runBlocking {
         val payload = SharedBrainSync.opencodeMcpPayload("http://127.0.0.1:8787/mcp", "tok-abc")
-        val transport = McpConfigScan.parse(McpSource.OPENCODE, kubedroidEntry(payload))
+        val transport = McpConfigScan.parse(McpSource.OPENCODE, configSubtree(payload))
             .single().transport as McpTransport.Http
         var seenAuth: String? = null
         val exec = McpProbe.Exec { _, env ->

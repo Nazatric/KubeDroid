@@ -42,8 +42,8 @@ class KubeDroidApp : Application() {
     // handler records it and the UI surfaces it as an inline banner.
     private val appScope = CoroutineScope(
         SupervisorJob() + Dispatchers.Default +
-            CoroutineExceptionHandler { thread, error ->
-                recordCrash(thread, error)
+            CoroutineExceptionHandler { _, error ->
+                recordCrash(Thread.currentThread(), error)
             },
     )
 
