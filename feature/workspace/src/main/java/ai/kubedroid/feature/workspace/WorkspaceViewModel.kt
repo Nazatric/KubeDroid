@@ -75,6 +75,10 @@ class WorkspaceViewModel(
         started = true
         viewModelScope.launch(crashHandler) {
             try {
+                runCatching {
+                    val fallback = ai.kubedroid.core.data.FallbackStore(appContext)
+                    chat.setAutoFallback(fallback.enabled, fallback.order)
+                }
                 val engineChoice = SandboxRuntime.state.value.engine
                 if (engineChoice == null) {
                     started = false
@@ -287,6 +291,14 @@ class WorkspaceViewModel(
     }
 
     fun slashClear() = chat.clear()
+
+    /** Quota bar: switch to the candidate and continue the SAME chat. */
+    fun quotaSwitch(candidate: ai.kubedroid.core.agentbridge.ModelRef) {
+        chat.selectModel(candidate)
+        chat.retry()
+    }
+
+    fun dismissQuota() = chat.dismissQuota()
 
     fun slashCompact() {
         viewModelScope.launch(crashHandler) {

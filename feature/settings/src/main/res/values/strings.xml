@@ -13,6 +13,8 @@
     <string name="section_agents">Agents</string>
     <string name="free_mode_title">Free models only</string>
     <string name="free_mode_desc">Show only no-login FREE models in the OpenCode picker.</string>
+    <string name="fallback_auto_title">Auto-Fallback Order</string>
+    <string name="fallback_auto_desc">On 429/quota errors, switch to the next model and continue the conversation automatically. Without an order, the first available model is used; the inline Switch &amp; Continue bar stays one tap away either way.</string>
     <string name="key_anthropic">Anthropic API key</string>
     <string name="key_anthropic_hint">sk-ant-...</string>
     <string name="key_deepseek">DeepSeek API key</string>

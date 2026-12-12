@@ -2,6 +2,11 @@ package ai.kubedroid.feature.workspace
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.IconButton
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -145,6 +150,13 @@ fun WorkspaceScreen(
                     onRetry = { viewModel.chat.retry() },
                     onToggleThinking = viewModel.chat::toggleThinking,
                     modifier = Modifier.weight(1f),
+                )
+            }
+            state.quotaHit?.let { hit ->
+                QuotaBar(
+                    hit = hit,
+                    onSwitch = viewModel::quotaSwitch,
+                    onDismiss = viewModel::dismissQuota,
                 )
             }
             Composer(
@@ -359,6 +371,61 @@ private fun WorkspaceEmptyState(
                 onClick = onSwitchModel,
                 label = { Text(stringResource(R.string.empty_quick_switch_model)) },
             )
+        }
+    }
+}
+
+/**
+ * Phase C1 inline quota bar: "Limit reached on <A> — Switch to <B> &
+ * Continue". Candidates continue the SAME conversation (full history
+ * lives in the engine session).
+ */
+@Composable
+private fun QuotaBar(
+    hit: QuotaHit,
+    onSwitch: (ai.kubedroid.core.agentbridge.ModelRef) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = stringResource(R.string.quota_bar_title, hit.failedModel),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        painter = painterResource(ai.kubedroid.core.design.R.drawable.x),
+                        contentDescription = stringResource(R.string.action_close),
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            ) {
+                for (candidate in hit.candidates) {
+                    AssistChip(
+                        onClick = { onSwitch(candidate) },
+                        label = {
+                            Text(
+                                text = candidate.displayName,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                            )
+                        },
+                    )
+                }
+            }
         }
     }
 }

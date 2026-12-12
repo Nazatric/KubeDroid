@@ -94,8 +94,24 @@ data class WorkspaceUiState(
     val streaming: Boolean = false,
     val sheet: Sheet? = null,
     val shellOpen: Boolean = false,
+    /** Phase C1: set when the active model hit a quota/rate limit. */
+    val quotaHit: QuotaHit? = null,
+    /** Auto-Fallback Order (Settings): switch+continue without asking. */
+    val autoFallback: Boolean = false,
+    val fallbackOrder: List<String> = emptyList(),
 ) {
     enum class Sheet { MODELS, SLASH }
 
     val canSend: Boolean get() = !streaming
 }
+
+/**
+ * Mid-conversation quota event: the limit belongs to [failedModel] on
+ * [failedProvider]; [candidates] are same-list alternatives to continue
+ * the SAME conversation with (full history lives in the engine session).
+ */
+data class QuotaHit(
+    val failedProvider: String,
+    val failedModel: String,
+    val candidates: List<ModelRef>,
+)

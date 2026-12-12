@@ -467,6 +467,22 @@ private fun ProvidersContent(
         },
     )
 
+    // Phase C1: Auto-Fallback Order — on 429/quota, switch to the first
+    // ordered candidate and continue the conversation automatically.
+    var autoFallback by remember {
+        mutableStateOf(ai.kubedroid.core.data.FallbackStore(context).enabled)
+    }
+    ToggleRow(
+        title = stringResource(R.string.fallback_auto_title),
+        description = stringResource(R.string.fallback_auto_desc),
+        checked = autoFallback,
+        enabled = true,
+        onCheckedChange = { value ->
+            autoFallback = value
+            ai.kubedroid.core.data.FallbackStore(context).enabled = value
+        },
+    )
+
     SectionHeader(stringResource(R.string.settings_providers))
 
     (providerOptions + customProviderOption).forEach { option ->

@@ -18,6 +18,7 @@
     <string name="composer_stop">Stop generation</string>
     <string name="composer_send">Send</string>
     <string name="composer_copy">Copy code</string>
+    <string name="quota_bar_title">Limit reached on %1$s — Switch &amp; Continue</string>
     <string name="sheet_models">Models</string>
     <string name="sheet_models_empty">This engine reported no models</string>
     <string name="sheet_models_default_provider">default</string>
