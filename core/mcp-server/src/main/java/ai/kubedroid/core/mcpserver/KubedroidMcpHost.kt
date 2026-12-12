@@ -106,7 +106,10 @@ object KubedroidMcpHost {
         } catch (_: java.net.BindException) {
             // Occupied — fall through to an OS-assigned port.
         }
-        return java.net.ServerSocket(0).use { probe ->
+        // NOTE: `ServerSocket(0)` would bind in the CONSTRUCTOR, making
+        // the follow-up bind() throw "Already bound" — start with an
+        // UNBOUND socket (no-arg ctor) and bind port 0 once.
+        return java.net.ServerSocket().use { probe ->
             probe.reuseAddress = true
             probe.bind(java.net.InetSocketAddress("127.0.0.1", 0))
             probe.localPort
