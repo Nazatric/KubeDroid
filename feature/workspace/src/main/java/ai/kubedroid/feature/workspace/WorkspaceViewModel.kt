@@ -166,7 +166,14 @@ class WorkspaceViewModel(
 
     private suspend fun attachEngine(target: EngineId, adapter: AgentEngine) {
         currentEngineId = target
-        val sid = sessions.getOrPut(target) { adapter.newSession(PROJECT_DIR) }
+        val sid = sessions.getOrPut(target) {
+            // Phase C2: when a device folder is bound, the agent works in
+            // /workspace/project; otherwise the isolated default applies.
+            adapter.newSession(
+                ai.kubedroid.core.sandbox.SandboxRuntime.workspaceBind?.second
+                    ?: PROJECT_DIR,
+            )
+        }
         chat.attach(adapter, sid)
         chat.setEngineLabel(WorkspaceViewModel.labelFor(target))
         refreshModels(adapter)

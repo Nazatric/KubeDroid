@@ -92,6 +92,41 @@ class SandboxCommandTest {
     }
 
     @Test
+    fun `opt in workspace bind is allowed only for the picked path`() {
+        val paths = paths()
+        val host = "/storage/emulated/0/Projects/demo"
+        val guest = "/workspace/project"
+
+        // Shroot: --bind-create HOST GUEST, jail stays silent for it.
+        val sh = SandboxCommand.shroot(
+            paths, listOf("sh", "-c", "true"), paths.shrootRuntimeDir(),
+            optInBind = host to guest,
+        )
+        val bindAt = sh.args.indexOf("--bind-create")
+        assertTrue("shroot must carry --bind-create", bindAt >= 0)
+        assertEquals(host, sh.args[bindAt + 1])
+        assertEquals(guest, sh.args[bindAt + 2])
+
+        // PRoot: -b host:guest with the same opt-in.
+        val pr = SandboxCommand.proot(
+            paths, listOf("sh", "-c", "true"),
+            optInBind = host to guest,
+        )
+        assertTrue(pr.args.contains("$host:$guest"))
+
+        // Any OTHER host path still trips the jail even in opt-in mode.
+        try {
+            SandboxCommand.assertNoHostStorage(
+                listOf("sh", "--bind", "/sdcard/Secrets"),
+                allowedHostPaths = listOf(host),
+            )
+            fail("expected SandboxJailViolation for a different path")
+        } catch (expected: SandboxJailViolation) {
+            assertTrue(expected.message!!.contains("host storage"))
+        }
+    }
+
+    @Test
     fun `resolv conf is written under filesDir with public resolvers`() {
         val paths = paths()
         val resolv = SandboxCommand.writeResolvConf(paths)

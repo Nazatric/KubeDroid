@@ -61,6 +61,13 @@ class KubeDroidApp : Application() {
         // A failure here would otherwise explode later in composition with
         // no trace — record it and let the safe state getters degrade.
         runCatching { SandboxRuntime.init(this) }
+        // Phase C2: re-apply the persisted workspace-folder bind (null =
+        // isolated /workspace) before any session can start.
+        runCatching {
+            SandboxRuntime.setWorkspaceBind(
+                ai.kubedroid.core.data.WorkspaceFolderStore(this).hostPath,
+            )
+        }
             .onFailure { recordCrash(Thread.currentThread(), it) }
         // Engine hooks + the UI agent local-socket server (Milestone 5).
         runCatching { ApkSandbox.onCreate(this) }

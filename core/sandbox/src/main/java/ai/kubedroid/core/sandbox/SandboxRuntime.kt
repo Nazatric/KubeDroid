@@ -88,6 +88,20 @@ object SandboxRuntime {
 
     fun setBuildPack(enabled: Boolean) = requirePipeline().setBuildPack(enabled)
 
+    /**
+     * Phase C2: the ONE user-picked host folder bound into the guest at
+     * `/workspace/project` (null = isolated /workspace, the default).
+     * Applied when the guest session container starts; changing it while
+     * a session is alive takes effect on the next sandbox start.
+     */
+    @Volatile
+    var workspaceBind: Pair<String, String>? = null
+        private set
+
+    fun setWorkspaceBind(hostPath: String?) {
+        workspaceBind = hostPath?.let { it to "/workspace/project" }
+    }
+
     /** Host-side liveness of Xvfb + openbox (MCP `sandbox_status`). */
     fun desktopAlive(): Boolean =
         initialized && pipeline.supervisor.desktopAlive()

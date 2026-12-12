@@ -1,5 +1,7 @@
 package ai.kubedroid.core.sandbox
 
+import java.io.File
+
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -365,7 +367,20 @@ class GuestSession private constructor(
                     val storeRoot = captureStoreRoot(paths, engine)
                     val scriptBytes = SessionDaemon.SOURCE.toByteArray(Charsets.UTF_8)
                     val bootstrap = bootstrapScript(scriptBytes.size)
-                    val container = SandboxCommand.inEngine(paths, engine, listOf("sh", "-c", bootstrap))
+                    // Phase C2: bind the user-picked folder at
+                    // /workspace/project for this session container.
+                    val bind = SandboxRuntime.workspaceBind
+                    if (bind != null) {
+                        runCatching {
+                            File(paths.rootfs, "workspace/project").mkdirs()
+                        }
+                    }
+                    val container = SandboxCommand.inEngine(
+                        paths,
+                        engine,
+                        listOf("sh", "-c", bootstrap),
+                        optInBind = bind,
+                    )
                     val process = container.processBuilder.start()
                     try {
                         process.outputStream.write(scriptBytes)

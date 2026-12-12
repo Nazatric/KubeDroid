@@ -33,11 +33,18 @@ import androidx.compose.material3.TextButton
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.Settings as AndroidSettings
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -47,6 +54,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ai.kubedroid.feature.settings.R as SettingsR
 import ai.kubedroid.core.design.R as DesignR
+import ai.kubedroid.core.data.WorkspaceFolderStore
+import ai.kubedroid.core.data.hostPathFromTreeUri
+import ai.kubedroid.core.sandbox.SandboxRuntime
 import com.mikepenz.markdown.m3.Markdown
 
 @Composable
@@ -654,6 +664,104 @@ private fun SkillChip(label: String, emphasized: Boolean = false) {
 
 // ------------------------------------------------------------- Storage tab
 
+/**
+ * Phase C2 — Settings -> Sandbox & Tools -> Workspace Folder.
+ * Default: isolated `/workspace` (zero /sdcard). Optional
+ * `MANAGE_EXTERNAL_STORAGE` + folder pick bind ONLY that folder into
+ * `/workspace/project`; one tap switches back to the isolated sandbox.
+ */
+@Composable
+private fun WorkspaceFolderSection() {
+    if (Build.VERSION.SDK_INT < 30) return
+    val context = LocalContext.current
+    val store = remember { WorkspaceFolderStore(context) }
+    var hostPath by remember { mutableStateOf(store.hostPath) }
+    var allFiles by remember { mutableStateOf(Environment.isExternalStorageManager()) }
+    LaunchedEffect(Unit) {
+        // Re-apply a persisted bind for this process (idempotent).
+        SandboxRuntime.setWorkspaceBind(store.hostPath)
+    }
+
+    val allFilesLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        allFiles = Environment.isExternalStorageManager()
+    }
+    val treeLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            }
+            val path = hostPathFromTreeUri(uri.toString())
+            if (path != null) {
+                store.hostPath = path
+                SandboxRuntime.setWorkspaceBind(path)
+                hostPath = path
+            }
+        }
+    }
+
+    SectionHeader(stringResource(SettingsR.string.workspace_folder_header))
+    Text(
+        text = if (hostPath != null) {
+            stringResource(SettingsR.string.workspace_folder_bound, hostPath!!)
+        } else {
+            stringResource(SettingsR.string.workspace_folder_isolated)
+        },
+        style = MaterialTheme.typography.bodySmall,
+        fontFamily = FontFamily.Monospace,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(Modifier.height(6.dp))
+    if (!allFiles) {
+        TextButton(
+            onClick = {
+                val intent = Intent(
+                    AndroidSettings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.parse("package:${context.packageName}"),
+                )
+                allFilesLauncher.launch(intent)
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(stringResource(SettingsR.string.workspace_folder_allow))
+        }
+    }
+    TextButton(
+        onClick = { treeLauncher.launch(null) },
+        enabled = allFiles,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(stringResource(SettingsR.string.workspace_folder_pick))
+    }
+    if (hostPath != null) {
+        TextButton(
+            onClick = {
+                store.clear()
+                SandboxRuntime.setWorkspaceBind(null)
+                hostPath = null
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                text = stringResource(SettingsR.string.workspace_folder_restore),
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+    }
+    Text(
+        text = stringResource(SettingsR.string.workspace_folder_note),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.outline,
+    )
+}
+
 @Composable
 fun StorageTab(
     state: InspectorUiState,
@@ -665,6 +773,8 @@ fun StorageTab(
         EmptyHint(stringResource(SettingsR.string.inspector_not_bootstrapped))
         return
     }
+    WorkspaceFolderSection()
+    Spacer(Modifier.height(8.dp))
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,

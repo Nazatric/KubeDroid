@@ -44,9 +44,16 @@ object SandboxCommand {
      * Fails hard if any argument would bind or traverse host shared storage.
      * The sandbox jail is filesDir-only; this is the last line of defense
      * behind construction-time review and unit tests.
+     *
+     * [allowedHostPaths] is the Phase C2 opt-in: the ONE folder the user
+     * explicitly picked (Settings -> Sandbox & Tools -> Workspace Folder)
+     * may appear as a bind source. Everything else still trips the jail.
      */
-    fun assertNoHostStorage(args: List<String>) {
+    fun assertNoHostStorage(args: List<String>, allowedHostPaths: List<String> = emptyList()) {
+        fun allowed(arg: String): Boolean =
+            allowedHostPaths.any { arg == it || arg.startsWith("$it:") }
         for (arg in args) {
+            if (allowed(arg)) continue
             for (marker in HOST_STORAGE_MARKERS) {
                 if (arg.contains(marker)) {
                     throw SandboxJailViolation(
@@ -55,7 +62,9 @@ object SandboxCommand {
                 }
             }
         }
-        val rootfsArgs = args.filter { it.startsWith("/data/") || it.startsWith("/storage/") }
+        val rootfsArgs = args.filter {
+            (it.startsWith("/data/") || it.startsWith("/storage/")) && !allowed(it)
+        }
         for (arg in rootfsArgs) {
             if (arg.startsWith("/storage/")) {
                 throw SandboxJailViolation("path outside the app jail: $arg")
@@ -72,9 +81,12 @@ object SandboxCommand {
         paths: SandboxPaths,
         command: List<String>,
         extraBinds: List<Pair<String, String>> = emptyList(),
+        /** Phase C2: the user-picked folder bind (host, guest). */
+        optInBind: Pair<String, String>? = null,
     ): ContainerCommand {
         require(command.isNotEmpty()) { "container command must not be empty" }
         val resolv = File(paths.root, "etc/resolv.conf")
+        val binds = extraBinds + listOfNotNull(optInBind)
         val args = buildList {
             add(paths.proot.absolutePath)
             add("-0")
@@ -83,7 +95,7 @@ object SandboxCommand {
             add("-b"); add("/proc")
             add("-b"); add("/sys")
             add("-b"); add("${resolv.absolutePath}:/etc/resolv.conf")
-            for ((host, guest) in extraBinds) {
+            for ((host, guest) in binds) {
                 add("-b"); add("$host:$guest")
             }
             add("-w"); add("/root")
@@ -92,7 +104,7 @@ object SandboxCommand {
             add("--")
             addAll(command)
         }
-        assertNoHostStorage(args)
+        assertNoHostStorage(args, allowedHostPaths = listOfNotNull(optInBind?.first))
         return ContainerCommand(
             args = args,
             environment = mapOf(
@@ -115,6 +127,8 @@ object SandboxCommand {
         command: List<String>,
         runtimeDir: File,
         extraLaunchArgs: List<String> = emptyList(),
+        /** Phase C2: the user-picked folder bind (host, guest). */
+        optInBind: Pair<String, String>? = null,
     ): ContainerCommand {
         require(command.isNotEmpty()) { "container command must not be empty" }
         val args = buildList {
@@ -129,10 +143,15 @@ object SandboxCommand {
             add("--env"); add("PATH=$GUEST_PATH")
             add("--dns"); add("8.8.8.8")
             add("--dns"); add("1.1.1.1")
+            optInBind?.let { (host, guest) ->
+                // shroot exec supports --bind/--bind-create HOST GUEST
+                // (attachment_option.h); CREATE makes the guest path.
+                add("--bind-create"); add(host); add(guest)
+            }
             add("--")
             addAll(command)
         }
-        assertNoHostStorage(args)
+        assertNoHostStorage(args, allowedHostPaths = listOfNotNull(optInBind?.first))
         return ContainerCommand(args, emptyMap())
     }
 
@@ -161,11 +180,14 @@ object SandboxCommand {
         engine: EngineChoice,
         command: List<String>,
         extraEnv: Map<String, String> = emptyMap(),
+        optInBind: Pair<String, String>? = null,
     ): ContainerCommand {
         require(command.isNotEmpty()) { "container command must not be empty" }
         val base = when (engine) {
-            EngineChoice.SHROOT -> shroot(paths, command, paths.shrootRuntimeDir())
-            EngineChoice.PROOT -> proot(paths, command)
+            EngineChoice.SHROOT -> shroot(
+                paths, command, paths.shrootRuntimeDir(), optInBind = optInBind,
+            )
+            EngineChoice.PROOT -> proot(paths, command, optInBind = optInBind)
         }
         return base.copy(environment = base.environment + extraEnv, guestCommand = command)
     }
