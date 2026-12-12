@@ -575,13 +575,87 @@ private fun ProviderKeyDialog(
     onDone: (Boolean) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val profileStore = remember(option) {
+        ai.kubedroid.core.data.AuthProfileStore(context, vault)
+    }
     var input by remember { mutableStateOf("") }
-    var baseUrl by remember { mutableStateOf("") }
+    var profileName by remember { mutableStateOf("") }
+    var profiles by remember { mutableStateOf(profileStore.list(option.key)) }
+    val inspectorVm: InspectorViewModel = viewModel()
+    val login by inspectorVm.login.collectAsStateWithLifecycle()
+    val providerScript = remember(option.key) { loginScript(option.key) }
     AlertDialog(
         onDismissRequest = { onDone(false) },
         title = { Text(stringResource(option.titleRes)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            ) {
+                // ---- Phase C1: named profiles for this provider ----
+                if (profiles.isNotEmpty()) {
+                    Text(
+                        text = stringResource(R.string.profiles_title),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    profiles.forEach { profile ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = profile.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    text = stringResource(
+                                        if (profile.kind == ai.kubedroid.core.data.AuthProfileKind.ACCOUNT) {
+                                            R.string.profiles_kind_account
+                                        } else {
+                                            R.string.profiles_kind_key
+                                        },
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            TextButton(onClick = {
+                                scope.launch {
+                                    profileStore.activate(profile)
+                                    profiles = profileStore.list(option.key)
+                                }
+                            }) {
+                                Text(
+                                    text = stringResource(
+                                        if (profileStore.activeId(option.key) == profile.id) {
+                                            R.string.profiles_active
+                                        } else {
+                                            R.string.profiles_use
+                                        },
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
+                            IconButton(onClick = {
+                                scope.launch {
+                                    profileStore.remove(profile.id)
+                                    profiles = profileStore.list(option.key)
+                                }
+                            }, modifier = Modifier.size(36.dp)) {
+                                Icon(
+                                    painter = painterResource(ai.kubedroid.core.design.R.drawable.x),
+                                    contentDescription = stringResource(R.string.inspector_cancel),
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
                 if (option.custom) {
                     OutlinedTextField(
                         value = baseUrl,
@@ -608,13 +682,123 @@ private fun ProviderKeyDialog(
                     textStyle = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                OutlinedTextField(
+                    value = profileName,
+                    onValueChange = { profileName = it },
+                    singleLine = true,
+                    placeholder = { Text(stringResource(R.string.profile_name_hint)) },
+                    textStyle = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                // ---- Phase C1: browser / device-code account login ----
+                if (providerScript != null) {
+                    TextButton(
+                        onClick = {
+                            inspectorVm.startProviderLogin(option.key, providerScript)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.login_sign_in))
+                    }
+                }
+                val loginState = login
+                if (loginState != null && loginState.provider == option.key) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(Modifier.padding(10.dp)) {
+                            when (loginState.status) {
+                                LoginStatus.WAITING -> {
+                                    Text(
+                                        text = stringResource(R.string.login_waiting),
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                    loginState.url?.let { url ->
+                                        Text(
+                                            text = url,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(top = 4.dp),
+                                        )
+                                        Row {
+                                            TextButton(onClick = {
+                                                val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(url))
+                                            }) { Text(stringResource(R.string.login_copy)) }
+                                            TextButton(onClick = {
+                                                val intent = android.content.Intent(
+                                                    android.content.Intent.ACTION_VIEW,
+                                                    android.net.Uri.parse(url),
+                                                )
+                                                runCatching { context.startActivity(intent) }
+                                            }) { Text(stringResource(R.string.login_open)) }
+                                        }
+                                    }
+                                    loginState.code?.let { code ->
+                                        Text(
+                                            text = stringResource(R.string.login_code, code),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontFamily = FontFamily.Monospace,
+                                        )
+                                    }
+                                }
+                                LoginStatus.OK -> {
+                                    Text(
+                                        text = stringResource(R.string.login_ok),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    TextButton(onClick = {
+                                        profileStore.saveAccount(
+                                            option.key,
+                                            stringResource(R.string.login_account_name),
+                                        )
+                                        profiles = profileStore.list(option.key)
+                                        inspectorVm.dismissLogin()
+                                    }) { Text(stringResource(R.string.login_save_account)) }
+                                }
+                                LoginStatus.FAILED -> {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.login_failed,
+                                            loginState.detail ?: "",
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                    TextButton(onClick = { inspectorVm.dismissLogin() }) {
+                                        Text(stringResource(R.string.inspector_cancel))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
             TextButton(
                 onClick = {
                     scope.launch {
-                        if (option.custom) {
+                        val named = profileName.isNotBlank()
+                        if (named && input.isNotBlank()) {
+                            // Phase C1: named multi-profile slot (secret in
+                            // the vault, activated into the canonical key).
+                            profileStore.saveApiKey(
+                                provider = option.key,
+                                name = profileName.trim(),
+                                key = input.trim(),
+                                baseUrl = if (option.custom && baseUrl.isNotBlank()) {
+                                    baseUrl.trim()
+                                } else {
+                                    null
+                                },
+                            )
+                        } else if (option.custom) {
                             if (baseUrl.isBlank()) {
                                 vault.delete(VaultKeys.CUSTOM_OPENAI_BASE_URL)
                                 vault.delete(VaultKeys.CUSTOM_OPENAI_API_KEY)

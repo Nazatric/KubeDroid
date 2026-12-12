@@ -144,6 +144,73 @@ class InspectorViewModel(
         _state.update { it.copy(actionBusy = false, actionError = message) }
     }
 
+    // -------------------------------------------------- account login (C1)
+    private val _login = MutableStateFlow<ai.kubedroid.feature.settings.ProviderLoginState?>(null)
+    val login: StateFlow<ai.kubedroid.feature.settings.ProviderLoginState?> =
+        _login.asStateFlow()
+
+    private var loginJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Streams an engine browser/device login inside the sandbox: URL and
+     * code lines update the UI live while the CLI polls `auth status`.
+     * The provider's [script] comes from `loginScript(provider)`.
+     */
+    fun startProviderLogin(provider: String, script: String) {
+        if (loginJob?.isActive == true) return
+        val engine = SandboxRuntime.state.value.engine
+        if (engine == null) {
+            fail("sandbox not running — boot it before signing in")
+            return
+        }
+        _login.value = ai.kubedroid.feature.settings.ProviderLoginState(provider)
+        loginJob = viewModelScope.launch {
+            val paths = SandboxPaths.from(appContext)
+            val runner = ContainerRunner(paths)
+            val result = runCatching {
+                runner.sh(engine, script, 6 * 60_000, onLine = { line ->
+                    val update = ai.kubedroid.feature.settings.parseLoginLine(line) ?: return@sh
+                    _login.update { current ->
+                        val base = current ?: return@update null
+                        base.copy(
+                            url = update.url ?: base.url,
+                            code = update.code ?: base.code,
+                            status = when (update.ok) {
+                                true -> ai.kubedroid.feature.settings.LoginStatus.OK
+                                false -> ai.kubedroid.feature.settings.LoginStatus.FAILED
+                                null -> base.status
+                            },
+                        )
+                    }
+                })
+            }.getOrElse { error ->
+                _login.value = ai.kubedroid.feature.settings.ProviderLoginState(
+                    provider = provider,
+                    status = ai.kubedroid.feature.settings.LoginStatus.FAILED,
+                    detail = error.message ?: error::class.java.simpleName,
+                )
+                return@launch
+            }
+            val ok = result.succeeded ||
+                result.output.lineSequence().any { it.trim() == "LOGIN_OK" }
+            _login.value = ai.kubedroid.feature.settings.ProviderLoginState(
+                provider = provider,
+                url = _login.value?.url,
+                code = _login.value?.code,
+                status = if (ok) {
+                    ai.kubedroid.feature.settings.LoginStatus.OK
+                } else {
+                    ai.kubedroid.feature.settings.LoginStatus.FAILED
+                },
+                detail = if (ok) null else result.diagnostics().take(400),
+            )
+        }
+    }
+
+    fun dismissLogin() {
+        _login.value = null
+    }
+
 
     private fun configPath(source: McpSource): String = when (source) {
         McpSource.OPENCODE -> "/root/.config/opencode/opencode.json"
