@@ -190,7 +190,7 @@ class GuestSession private constructor(
             val waitMs = if (timeoutMs > 0) timeoutMs + 5_000 else null
             val reply = request(id, SessionCodec.OP_EXEC, args, waitMs)
             if (reply.code == -9) {
-                throw IOException("guest exec timed out after ${timeoutMs}ms$stderrText()")
+                throw IOException("guest exec timed out after ${timeoutMs}ms${stderrText()}")
             }
             synchronized(lock) {
                 if (output.isEmpty() && reply.payload.isNotEmpty()) {
@@ -241,7 +241,7 @@ class GuestSession private constructor(
             val reply = request(id, SessionCodec.OP_SPAWN, args, 20_000)
             if (reply.code != 0) {
                 children.remove(name)
-                throw IOException("spawn $name failed: ${reply.payload}$stderrText()")
+                throw IOException("spawn $name failed: ${reply.payload}${stderrText()}")
             }
             child.pid = reply.payload.toLongOrNull() ?: -1L
             SessionProcess(this@GuestSession, child)
@@ -346,7 +346,7 @@ class GuestSession private constructor(
                     } catch (failure: IOException) {
                         process.destroyForcibly()
                         throw IOException(
-                            "guest session handshake failed: ${failure.message}$stderrOf(process)",
+                            "guest session handshake failed: ${failure.message}${stderrOf(process)}",
                         )
                     }
                     val session = GuestSession(process, engine, storeRoot)
@@ -583,10 +583,10 @@ internal class SessionProcess(
         return this
     }
 
-    override fun onExit(): java.util.concurrent.CompletableFuture<Int> {
-        val future = java.util.concurrent.CompletableFuture<Int>()
+    override fun onExit(): java.util.concurrent.CompletableFuture<Process> {
+        val future = java.util.concurrent.CompletableFuture<Process>()
         Thread {
-            future.complete(waitFor())
+            future.complete(this)
         }.apply { isDaemon = true; start() }
         return future
     }
