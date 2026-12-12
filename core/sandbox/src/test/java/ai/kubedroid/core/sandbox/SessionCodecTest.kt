@@ -9,7 +9,7 @@ class SessionCodecTest {
 
     @Test
     fun `request frames id op and args on one line`() {
-        val line = SessionCodec.request(7, SessionCodec.OP_EXEC, listOf(SessionCodec.b64("sh"), "0"))
+        val line = SessionCodec.request(7, SessionCodec.OP_EXEC, listOf(SessionCodec.b64("sh")))
         assertTrue(line.startsWith("req\t7\texec\t"))
         assertEquals(0, line.count { it == '\n' })
         assertEquals(4, line.split('\t').size)
