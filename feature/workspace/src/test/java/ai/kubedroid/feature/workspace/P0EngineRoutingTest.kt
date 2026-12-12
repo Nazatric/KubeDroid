@@ -178,7 +178,7 @@ class P0EngineRoutingTest {
     }
 
     @Test
-    fun `P1.5-b2 heal handler queues the turn and renders ZERO mismatch cards`() = runTest {
+    fun `P15b2 heal handler queues the turn and renders ZERO mismatch cards`() = runTest {
         val chat = ChatController(this)
         val claude = RecordingEngine(EngineId.CLAUDE_CODE)
         val foreign = ModelRef(
@@ -210,7 +210,7 @@ class P0EngineRoutingTest {
     }
 
     @Test
-    fun `P1.5-b2 repeated failures of one code never stack duplicate cards`() = runTest {
+    fun `P15b2 repeated failures of one code never stack duplicate cards`() = runTest {
         val chat = ChatController(this)
         chat.attach(RecordingEngine(EngineId.OPENCODE), "sid-opencode")
         chat.onEvent(AgentEvent.Failed(code = "opencode_boot", detail = "first", retryable = true))

@@ -91,7 +91,7 @@ class OpenCodePrefixRoutingTest {
     }
 
     @Test
-    fun `SPA HTML probe yields /api and every endpoint rides the JSON prefix`() = runBlocking {
+    fun `SPA HTML probe yields the api prefix and every endpoint rides it`() = runBlocking {
         val transport = RecordingTransport()
         val adapter = OpenCodeAdapter(
             paths = fakePaths,
