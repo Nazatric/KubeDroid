@@ -180,15 +180,23 @@ class WorkspaceViewModel(
     }
 
     private suspend fun refreshModels(adapter: AgentEngine) {
-        runCatching { adapter.listModels() }
-            .onSuccess { models -> chat.setModels(models, chat.state.value.selectedModel) }
-            .onFailure { error ->
-                _error.value = WorkspaceError(
-                    message = "model list failed: " +
-                        (error.message ?: error::class.java.simpleName),
-                    detail = error.stackTraceToString(),
-                )
-            }
+        val engineModels = runCatching { adapter.listModels() }.getOrElse { error ->
+            _error.value = WorkspaceError(
+                message = "model list failed: " +
+                    (error.message ?: error::class.java.simpleName),
+                detail = error.stackTraceToString(),
+            )
+            emptyList()
+        }
+        // Phase C1: the OpenCode free catalog needs no login — merged in
+        // alongside the engine's own models (engine models stay first so
+        // the default selection is unchanged).
+        val free = withContext(Dispatchers.IO) {
+            runCatching { ai.kubedroid.core.agentbridge.FreeModelCatalog.fetch() }
+                .getOrDefault(emptyList())
+        }
+        if (engineModels.isEmpty() && free.isEmpty()) return
+        chat.setModels(engineModels + free, chat.state.value.selectedModel)
     }
 
     private suspend fun ensureAdapter(target: EngineId): AgentEngine? {

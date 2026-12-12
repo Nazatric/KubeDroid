@@ -11,6 +11,13 @@ data class ModelRef(
     val isFree: Boolean,
     val contextWindow: Long?,
     val reasoning: Boolean,
+    /**
+     * Thinking effort levels this model actually supports, straight from
+     * provider/model metadata (`capabilities.reasoning.effort` /
+     * `reasoning_options`). Empty = unknown (generic ladder fallback);
+     * [reasoning] false = no Thinking pill at all.
+     */
+    val reasoningEfforts: List<String> = emptyList(),
 )
 
 /** Engine-normalized reasoning effort (`off|low|medium|high|max`). */

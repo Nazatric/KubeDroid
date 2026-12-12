@@ -38,6 +38,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import ai.kubedroid.core.agentbridge.FreeModelCatalog
 import ai.kubedroid.core.agentbridge.ModelRef
 import ai.kubedroid.core.design.R as DesignR
 
@@ -193,21 +194,38 @@ fun Composer(
                                 )
                             },
                         )
-                        FilterChip(
-                            selected = effort != "off",
-                            onClick = { onEffortSelected(nextEffort(effort)) },
-                            label = {
-                                Text(
-                                    text = stringResource(
-                                        R.string.composer_thinking,
-                                        effortDisplay(effort),
-                                    ),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            },
-                        )
+                        // Thinking pill: ONLY levels the selected model
+                        // supports (metadata-driven); hidden entirely for
+                        // models without reasoning.
+                        val thinkingLevels = selectedModel?.let {
+                            FreeModelCatalog.thinkingLevels(it)
+                        }
+                        if (thinkingLevels != null) {
+                            val active = if (thinkingLevels.contains(effort)) {
+                                effort
+                            } else {
+                                thinkingLevels.first()
+                            }
+                            FilterChip(
+                                selected = active != "off",
+                                onClick = {
+                                    onEffortSelected(
+                                        FreeModelCatalog.nextLevel(thinkingLevels, active),
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.composer_thinking,
+                                            effortDisplay(active),
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                },
+                            )
+                        }
                     }
                     // Right: slash / attach / send-stop.
                     IconButton(
@@ -271,14 +289,5 @@ fun Composer(
 /** Keeps long model names to one chip line without ellipsis mid-word. */
 internal fun shortModelName(displayName: String): String =
     displayName.take(22).let { if (displayName.length > 22) "$it…" else it }
-
-/** Cycles the five engine-normalized efforts (ARCHITECTURE §5). */
-private fun nextEffort(current: String): String = when (current) {
-    "off" -> "low"
-    "low" -> "medium"
-    "medium" -> "high"
-    "high" -> "max"
-    else -> "off"
-}
 
 private fun effortDisplay(effort: String): String = if (effort == "medium") "med" else effort

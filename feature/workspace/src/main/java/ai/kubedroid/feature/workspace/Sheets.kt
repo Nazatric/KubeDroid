@@ -16,16 +16,26 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import ai.kubedroid.core.agentbridge.FreeModelCatalog
 import ai.kubedroid.core.agentbridge.ModelRef
 
-/** Model picker: provider-grouped list, FREE badges from the upstream rule. */
+/**
+ * Unified model picker (Phase C1): searchable, FREE group first, auth
+ * badge (FREE / API), context window and the thinking levels the model
+ * actually supports — metadata-driven, never a hardcoded ladder.
+ */
 @Composable
 fun ModelSheetContent(
     models: List<ModelRef>,
@@ -33,6 +43,17 @@ fun ModelSheetContent(
     onSelect: (ModelRef) -> Unit,
     onClose: () -> Unit,
 ) {
+    var query by remember { mutableStateOf("") }
+    val needle = query.trim().lowercase()
+    val filtered = if (needle.isEmpty()) {
+        models
+    } else {
+        models.filter {
+            it.displayName.lowercase().contains(needle) ||
+                it.id.lowercase().contains(needle) ||
+                it.provider.lowercase().contains(needle)
+        }
+    }
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -49,6 +70,16 @@ fun ModelSheetContent(
                 Text(stringResource(R.string.action_close))
             }
         }
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            singleLine = true,
+            placeholder = { Text(stringResource(R.string.sheet_models_search)) },
+            textStyle = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+        )
         if (models.isEmpty()) {
             Text(
                 text = stringResource(R.string.sheet_models_empty),
@@ -56,9 +87,19 @@ fun ModelSheetContent(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(16.dp),
             )
+        } else if (filtered.isEmpty()) {
+            Text(
+                text = stringResource(R.string.sheet_models_no_match),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(16.dp),
+            )
         }
         LazyColumn(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
-            val grouped = models.groupBy { it.provider }
+            // FREE (no-login catalog) always leads; then the rest.
+            val grouped = filtered
+                .sortedByDescending { it.provider == FreeModelCatalog.PROVIDER }
+                .groupBy { it.provider }
             for ((provider, providerModels) in grouped) {
                 item(key = "header-$provider") {
                     Text(
@@ -69,30 +110,60 @@ fun ModelSheetContent(
                     )
                 }
                 items(items = providerModels, key = { "${it.provider}/${it.id}" }) { model ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                    val levels = FreeModelCatalog.thinkingLevels(model)
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { onSelect(model) }
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
                     ) {
-                        Text(
-                            text = model.displayName,
-                            style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (model.isFree) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = stringResource(R.string.badge_free),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.tertiary,
+                                text = model.displayName,
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.weight(1f),
                             )
+                            if (model.isFree) {
+                                Text(
+                                    text = stringResource(R.string.badge_free),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.tertiary,
+                                )
+                            } else {
+                                Text(
+                                    text = stringResource(R.string.badge_api),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (selected?.id == model.id && selected.provider == model.provider) {
+                                Text(
+                                    text = stringResource(R.string.badge_selected),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(start = 8.dp),
+                                )
+                            }
                         }
-                        if (selected?.id == model.id && selected.provider == model.provider) {
+                        val meta = buildString {
+                            model.contextWindow?.let {
+                                append((it / 1000).toString())
+                                append("K")
+                            }
+                            if (levels != null) {
+                                if (isNotEmpty()) append("  ·  ")
+                                append("thinking: ")
+                                append(levels.joinToString("/") { level ->
+                                    if (level == "medium") "med" else level
+                                })
+                            }
+                        }
+                        if (meta.isNotEmpty()) {
                             Text(
-                                text = stringResource(R.string.badge_selected),
+                                text = meta,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
                             )
                         }
                     }
