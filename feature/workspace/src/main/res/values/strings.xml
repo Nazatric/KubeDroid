@@ -24,6 +24,7 @@
     <string name="sheet_models_default_provider">default</string>
     <string name="badge_free">FREE</string>
     <string name="badge_api">API</string>
+    <string name="badge_account">Account</string>
     <string name="sheet_models_search">Search models…</string>
     <string name="sheet_models_no_match">No models match your search.</string>
     <string name="badge_selected">selected</string>

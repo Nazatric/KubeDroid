@@ -180,8 +180,15 @@ class InspectorViewModel(
                     // straight into the vault — it used to be parsed and
                     // thrown away, so `gh`/env never saw the login.
                     update.token?.let { token ->
-                        runCatching { vault.set(ai.kubedroid.core.data.VaultKeys.GITHUB_API_KEY, token) }
-                        runCatching {
+                        // onLine is NOT a coroutine body — vault.set is
+                        // suspend, so persist on the VM scope.
+                        viewModelScope.launch {
+                            runCatching {
+                                vault.set(
+                                    ai.kubedroid.core.data.VaultKeys.GITHUB_API_KEY,
+                                    token,
+                                )
+                            }
                             ai.kubedroid.core.data.ProviderKeyEvents.keysChanged()
                         }
                     }

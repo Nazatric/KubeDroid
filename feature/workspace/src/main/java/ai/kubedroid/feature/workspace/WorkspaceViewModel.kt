@@ -94,7 +94,7 @@ class WorkspaceViewModel(
 
     private suspend fun restartOpenCodeForKeys() {
         if (keyRestartInFlight || !started) return
-        if (SandboxRuntime.state.value.phase != ai.kubedroid.core.sandbox.SandboxPhase.READY) return
+        if (SandboxRuntime.state.value.phase != ai.kubedroid.core.sandbox.BootstrapPhase.COMPLETE) return
         // Adapter not built yet? The next boot reads the vault itself.
         adapters[EngineId.OPENCODE] ?: return
         keyRestartInFlight = true
