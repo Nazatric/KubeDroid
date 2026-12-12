@@ -12,6 +12,7 @@ import ai.kubedroid.core.agentbridge.AgentMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -133,6 +134,8 @@ class P0EngineRoutingTest {
         // engine BEFORE committing — the prompt then reaches OpenCode.
         chat.attach(opencode, "sid-opencode")
         assertTrue(chat.send(OutgoingTurn("hello")))
+        // startTurn dispatches on the controller scope — let it run.
+        advanceUntilIdle()
         assertEquals(listOf<ModelRef?>(deepseek), opencode.sentModels)
         assertTrue("Claude must never see the OpenCode turn", claude.sentModels.isEmpty())
     }
