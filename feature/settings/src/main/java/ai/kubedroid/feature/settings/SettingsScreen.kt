@@ -258,7 +258,7 @@ private fun SettingsHub(onNavigate: (SettingsRoute) -> Unit) {
             }
             item(key = "apks") {
                 SettingsNavRow(
-                    icon = DesignR.drawable.package,
+                    icon = DesignR.drawable.packages,
                     title = stringResource(R.string.settings_sandboxed_apks),
                     subtitle = stringResource(R.string.settings_sandboxed_apks_sub),
                     onClick = { onNavigate(SettingsRoute.APKS) },
