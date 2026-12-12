@@ -357,3 +357,145 @@ pad with `S`-steps (12/16/20/24).
 5. MCP server = kotlin-sdk-server 0.14.0 (see §6 pin rationale) + Ktor CIO, `mcpStreamableHttp` (not deprecated SSE), Bearer token per boot.
 6. UI stack = material3 1.5.0 + BOM 2026.11.01 + Kotlin 2.2 + compileSdk 37.1 + markdown-renderer-m3 0.46.0.
 7. phonedriver protocol adopted **clean-room** (format/settle/diff semantics only); AGPL code never vendored.
+
+---
+
+## Round 6 — Phase 0 live research for the second device report (`a17e621`, 2026-12-12)
+
+Fetched live from GitHub (api.github.com / gh api) during the P0 fix arc.
+
+### R6.1 `Eslamasabry/opencode-mobile-next` (MIT, `native/` Kotlin/Compose)
+
+- **Server ownership — one start path.** `engine/runtime/server/PhoneServerStarter.kt`
+  is the ONLY way the builtin `opencode serve` starts (app-open, manual,
+  recovery, post-update all route through it): write the password file
+  (`umask 077`, `server.password.tmp` → `mv` to `/root/.oc-builtin/server.password`,
+  60 s), launch, then poll-probe loopback with the password every 2 s up to
+  90 s — `ProbeAnswer{Answered,NeedsPassword,NoAnswer}`; a pid is never
+  evidence. Starts carry `expectedGeneration` tokens so a Stop between steps
+  cancels the start as `StartProblem.Interrupted` instead of racing it.
+  **Takeaway for us:** one boot path + password-probe + generation/lock
+  discipline = exactly what our `bootMutex`/`pickPort` work needs; failures
+  map to a typed `StartProblem` + step, never a swallowed `runCatching`.
+- **Sign-in output parsing — strict, honest.** `engine/agents/signin/SignInOutputReader.kt`
+  reads terminal rows for a page + device code: the code comes from the
+  URL's `user_code` query param when valid, otherwise from a `CODE` regex
+  that only counts when it sits on a line that *mentions* code (or the two
+  lines after); terminal CSI/OSC sequences are stripped first; `toString()`
+  redacts both values. **This is the fix pattern for our `Code: Paste` bug**
+  — a bare English word can never be a code.
+- **Sign-in honesty.** `AgentSignIn` runs the CLI login as an allow-listed
+  terminal command (`SignInCommandPolicy`), shows only "Open sign-in page" /
+  "Copy code", and when the terminal ends it **re-probes auth** — signed-in
+  is a verified projection, never an optimistic flag. `SignInWords` keeps
+  copy in one place.
+- **Port/process discovery.** `engine/runtime/procs/ListeningPorts.kt`:
+  Android 10+ hides `/proc/net/tcp` (SELinux), so a port is proven by
+  *connecting* to it; command lines are parsed for `--port=`, `-p`,
+  `PORT=`, `host:port`; `COMMON_DEV_PORTS` are always probed.
+- **Module map to crib from (Phase 2):** `engine/usage/UsageCalendar.kt`
+  (token/cost calendar), `engine/git/` (`GitHubDeviceFlow`, `GitParsers`,
+  `GitPage`, `GitShell` — diff/status), `engine/files/` (`ProjectFiles`,
+  `FilePreview`, `TranscriptFile`), `core/domain/` (`AgentHandoffGateway`,
+  `SessionTransferGateway` = "Continue with…" handoff,
+  `ProviderUsageGateway`), `engine/runtime/ownership/BuiltinServerOwner.kt`
+  + `switching/InAppServerForgetting.kt` (server lifecycle/teardown).
+
+### R6.2 `ccch1mneyyy/dsh-Go` (AGPL-3.0 — clean-room UX study ONLY, no code copied)
+
+- README feature set confirms the UX targets: "Chime in, interrupt, stay
+  tidy" — a queued message during a reply, the folded process after it
+  (mid-reply steering + 1-line collapsed tool steps); share cards + chats
+  as replayable links; export/conversation logs; appearance theming.
+  **Takeaway:** steering = queue input while streaming and splice it as the
+  next turn; tool steps fold to `▸ tool · summary · duration` rows.
+
+### R6.3 Official brand SVGs — `lobehub/lobe-icons` (MIT)
+
+Exact paths verified live (`packages/static-svg/icons/`):
+`opencode.svg`, `opencode-text.svg`, `claude.svg`, `claude-color.svg`,
+`claudecode.svg`, `anthropic.svg`, `gemini.svg`, `gemini-color.svg`,
+`deepseek.svg`, `deepseek-color.svg`, `openai.svg`, `openrouter.svg`,
+`openrouter-color.svg`, `github.svg`, `antigravity.svg`, `antigravity-color.svg`
+(plus `-text` wordmark variants for every one). These become Android
+VectorDrawables via `scripts/svg2vd.py` — no hand-drawn placeholders.
+`anomalyco/opencode` also ships `.github/assets/logo-ornate-{dark,light}.svg`
+and `packages/app/public/favicon.svg` (the authentic geometric mark).
+
+### R6.4 OpenCode serve / free models / provider env (device facts + code)
+
+- **Port collision is real (device `video_1 02:34`):** our adapter hardcodes
+  `OpenCodeProtocol.DEFAULT_PORT = 4096`; a leftover `opencode serve`
+  (guest-session children outlive the app process) holds it → spawn dies
+  with `Is port 4096 in use?` while `probePrefix()` happily talks to the
+  STALE server — which then answers `POST /session HTTP 405`. Self-test
+  already uses a per-run port `4200 + ($$ % 700)` but only `kill`+`wait`
+  (no KILL fallback, unbounded wait) — interrupted bootstraps leak it.
+  **Fix contract:** kill tracked/stale serves first (`pkill -f
+  'opencode[ ]serve'` — bracketed so the wrapper never matches itself),
+  bind-probe 4096 else `ServerSocket(0)` (unbound ctor + ONE bind — the
+  exact bug `KubedroidMcpHost.pickPort` had), pass `--hostname 127.0.0.1
+  --port <chosen>` (already in `SandboxCommand.opencodeServe`), and talk
+  ONLY to `http://127.0.0.1:<chosen>`; self-test gets TERM → bounded reap →
+  `kill -9` → `wait`.
+- **Engine routing (device `video_1 01:57`):** `onModelPicked` commits the
+  model BEFORE the async `switchEngine`; `ensureAdapter` returns `null`
+  **silently** for `paths == null` / `engine == null`, and a failed
+  OpenCode boot (port bug) also lands in `?: return@launch` — model pill
+  flips, engine stays Claude, prompt routes to `claude` → `Not logged in`.
+  **Fix contract:** `ModelRef.engine: EngineId` non-null + `authSource`
+  (`FREE|ACCOUNT|API_KEY`); pick = switch-then-commit with banner on any
+  failure (never silent); `ChatController.send` refuses an engine/model
+  mismatch (`engine_mismatch`) instead of dispatching to the wrong engine.
+- **API keys (device `video_2 00:00`):** `vault.set` + `providerEnv` only
+  run INSIDE `OpenCodeAdapter.boot()` — a key saved while serve is running
+  never reaches the process, and nothing restarts serve or refreshes the
+  list. Env names (verified in `ProviderConfigSync`): `GEMINI_API_KEY` +
+  `GOOGLE_GENERATIVE_AI_API_KEY` (both for Google), `DEEPSEEK_API_KEY`,
+  `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`,
+  `GITHUB_TOKEN`+`GITHUB_API_KEY`. Provider ids for `modelBody.providerID`:
+  `google`, `deepseek`, `openai`, `openrouter`, `anthropic`.
+  **Fix contract:** key save/remove emits an event → Workspace restarts the
+  OpenCode serve (shutdown → boot → attach) + refreshes models; configured
+  providers get a curated fallback group (`Gemini (API)` etc.) when live
+  endpoints are down; `authSource = API_KEY`.
+- **Login honesty (device `video_1 00:22`):** `opencode auth list` exits 0
+  with ZERO accounts → our script echoed `LOGIN_OK` in 3 s (fake
+  Connected); `grep -i 'code[ :]'` matched claude's own copy line
+  "Paste code here if prompted" → `Code: Paste`. **Fix contract:**
+  Connected only after `jq -e 'keys|length>0'` on
+  `~/.local/share/opencode/auth.json` / `~/.claude/.credentials.json`;
+  strict device-code validation (`[A-Z0-9]{4,}(-[A-Z0-9]{4,})+` or bare
+  ≥6 with a digit — `Paste` fails both); code also read from the URL's
+  `code`/`user_code` query (SignInOutputReader pattern); login scripts run
+  the CLI with a FIFO on stdin so the card's **Paste authorization code +
+  Submit** writes `CODE\n` to the live child; GitHub device flow persists
+  `TOKEN=<access_token>` → vault (`GITHUB_API_KEY` → `GITHUB_TOKEN` env);
+  **Sign Out** deletes the credential file + vault key + profile.
+- **Start Desktop (device `video_2 01:07`):** `LivePreviewSheet` discards
+  `runCatching { ensureDesktop() }` — no indicator, no error, and
+  `SandboxRuntime.ensureDesktop`/`ensureRuntimeSession` have FOUR silent
+  `return`s (not initialized / engine null / pipeline running / rootfs not
+  done). `SandboxSupervisor.startDesktop` already does the real work
+  (Xvfb :1 → wait `test -S /tmp/.X11-unix/X1` → openbox, precise
+  IOExceptions). **Fix contract:** `ensureDesktop(): Result<Unit>` with a
+  message per guard; sheet shows `CircularWavyProgressIndicator` while
+  starting and the exact failure text in the frame area on error.
+
+### R6.5 Decisions recorded (Round 6)
+
+1. Single serve-boot path in `OpenCodeAdapter` (kill stale → pick port →
+   spawn → password-probe prefix), port preference 4096 with OS fallback;
+   never talk to a server we did not spawn.
+2. Model pick is switch-then-commit; `ModelRef.engine` non-null +
+   `authSource`; dispatch refuses mismatches.
+3. Key events (`ProviderKeyEvents`) restart serve + refresh the picker;
+   curated API fallback groups labeled `<Name> (API)`.
+4. Login truth = credential-file verification; strict code grammar; FIFO
+   stdin paste-back; token lines persisted to the vault; Sign Out removes
+   everything.
+5. Desktop start returns `Result` and the sheet renders progress + errors.
+6. Phase 2 ports (each its own commit): sidebar multi-session (Room),
+   brand logos via `svg2vd.py`, engine-authentic empty state, Raw shell →
+   terminal sheet, steering + folded tool rows, usage ring + Usage page,
+   file browser/MD editor/git diff, APK import trio.
