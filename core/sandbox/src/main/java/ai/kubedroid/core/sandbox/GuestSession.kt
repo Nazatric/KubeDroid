@@ -583,11 +583,4 @@ internal class SessionProcess(
         return this
     }
 
-    override fun onExit(): java.util.concurrent.CompletableFuture<Process> {
-        val future = java.util.concurrent.CompletableFuture<Process>()
-        Thread {
-            future.complete(this)
-        }.apply { isDaemon = true; start() }
-        return future
-    }
 }
