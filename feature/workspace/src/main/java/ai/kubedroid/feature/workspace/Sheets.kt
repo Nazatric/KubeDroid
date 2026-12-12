@@ -219,7 +219,7 @@ fun WorkspaceMenuSheet(
             text = stringResource(R.string.menu_engine_section),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(horizontal = 16.dp, top = 8.dp, bottom = 2.dp),
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 2.dp),
         )
         val opencode = stringResource(R.string.engine_opencode)
         val claude = stringResource(R.string.engine_claude)
