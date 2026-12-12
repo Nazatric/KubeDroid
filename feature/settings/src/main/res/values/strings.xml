@@ -98,11 +98,12 @@
     <string name="inspector_packages_nomatch">No packages match the current filter.</string>
     <string name="workspace_folder_header">Workspace Folder</string>
     <string name="workspace_folder_isolated">Isolated sandbox (/workspace) — no device storage mounted.</string>
-    <string name="workspace_folder_bound">Bound: %1$s → /workspace/project</string>
+    <string name="workspace_folder_bound">/workspace/project → %1$s</string>
     <string name="workspace_folder_allow">Allow access to all files</string>
     <string name="workspace_folder_pick">Choose folder to mount</string>
-    <string name="workspace_folder_restore">Switch back to isolated sandbox</string>
+    <string name="workspace_folder_restore">Reset to Isolated Sandbox</string>
     <string name="workspace_folder_note">Only the chosen folder is mounted, at /workspace/project. Applies the next time the sandbox starts. Android 11+ required.</string>
+    <string name="workspace_folder_explain">Android\'s document picker only exposes a few roots (typically Download). If your folder does not appear, create it under Download — for example Download/MyProject — then pick it here. All-Files Access is optional and only needed for folders outside the picker\'s roots.</string>
     <string name="inspector_apk_install">Install APK</string>
     <string name="inspector_apk_preview">Preview</string>
     <string name="inspector_apk_clear">Clear Data</string>

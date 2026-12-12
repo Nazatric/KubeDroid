@@ -715,7 +715,11 @@ private fun WorkspaceFolderSection() {
     )
     Text(
         text = if (hostPath != null) {
-            stringResource(SettingsR.string.workspace_folder_bound, hostPath!!)
+            // P0-7: subtitle leads with the mount target + folder name.
+            stringResource(
+                SettingsR.string.workspace_folder_bound,
+                hostPath!!.substringAfterLast('/'),
+            )
         } else {
             stringResource(SettingsR.string.workspace_folder_isolated)
         },
@@ -725,6 +729,14 @@ private fun WorkspaceFolderSection() {
     )
     Spacer(Modifier.height(6.dp))
     if (!allFiles) {
+        // P0-7: explain BEFORE prompting — why folders may be missing
+        // from the picker and what to do about it (Download/MyProject).
+        Text(
+            text = stringResource(SettingsR.string.workspace_folder_explain),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.outline,
+            modifier = Modifier.padding(bottom = 4.dp),
+        )
         TextButton(
             onClick = {
                 val intent = Intent(

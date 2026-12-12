@@ -55,6 +55,13 @@ class WorkspaceViewModel(
     private var currentEngineId: EngineId = EngineId.OPENCODE
     private var started = false
 
+    /**
+     * P0-7: the folder bind the current adapters/sessions were built
+     * for. A change (pick or reset) invalidates every cached session —
+     * the old guest session was stopped with the old mount.
+     */
+    private var bindGeneration: String? = null
+
     /** Set while a switch failed, so Retry re-runs the same switch. */
     private var pendingSwitch: EngineId? = null
 
@@ -72,6 +79,16 @@ class WorkspaceViewModel(
 
     /** Idempotent: boots the sandbox's chosen engine and loads its models. */
     fun start() {
+        val boundNow = SandboxRuntime.workspaceBind?.second
+        if (bindGeneration != boundNow) {
+            // P0-7: folder bind changed (or first run) — adapters and
+            // cached sessions belong to the OLD mount; drop them so the
+            // cold path rebuilds against the new bind (clean restart).
+            adapters.clear()
+            sessions.clear()
+            bindGeneration = boundNow
+            started = false
+        }
         if (started) return
         started = true
         // P0-6: the No-Login Free Mode toggle (ON by default) must reach

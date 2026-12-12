@@ -99,7 +99,14 @@ object SandboxRuntime {
         private set
 
     fun setWorkspaceBind(hostPath: String?) {
-        workspaceBind = hostPath?.let { it to "/workspace/project" }
+        val next = hostPath?.let { it to "/workspace/project" }
+        if (workspaceBind == next) return
+        workspaceBind = next
+        // P0-7: the LIVE guest session was launched with the old bind
+        // flags — stop it so the next ensure starts a clean session with
+        // the new mount (serve/Xvfb children are reaped with it; the
+        // workspace rebuilds adapters on its next start()).
+        if (initialized) GuestSession.stopActive()
     }
 
     /** Host-side liveness of Xvfb + openbox (MCP `sandbox_status`). */
