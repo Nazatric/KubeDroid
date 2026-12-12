@@ -243,6 +243,45 @@ fun loginScript(provider: String): String? {
 }
 
 /**
+ * P1.5-b5: one-tap CLI install for account logins whose CLI is missing
+ * inside the sandbox (device: `DETAIL=agy (Antigravity CLI) is not
+ * installed LOGIN_FAIL` — a dead end). Progress streams as `DETAIL=`
+ * lines (shown live in the WAITING panel); success exits 0 so
+ * `InspectorViewModel.installCli` hands straight off to [loginScript].
+ *
+ * Sources: the official Antigravity CLI installer page
+ * (antigravity.google/cli → install.sh) and the npm-hosted official
+ * Codex package already used by [loginScript]'s openai branch.
+ */
+fun cliInstallScript(provider: String): String? = when (loginProviderId(provider)) {
+    "gemini" -> """
+        echo "DETAIL=Fetching the official Antigravity CLI installer…"
+        curl -fsSL https://antigravity.google/cli/install.sh | bash
+        if command -v agy >/dev/null 2>&1; then
+          echo "DETAIL=agy installed — starting Google sign-in…"
+          echo LOGIN_OK
+        else
+          echo "DETAIL=installer ran but agy is not on PATH"
+          echo LOGIN_FAIL
+          exit 1
+        fi
+    """.trimIndent()
+    "openai" -> """
+        echo "DETAIL=Installing the official Codex CLI from npm…"
+        npm install -g @openai/codex@0.177.3 --no-fund --no-audit --loglevel=error
+        if command -v codex >/dev/null 2>&1; then
+          echo "DETAIL=codex installed — starting sign-in…"
+          echo LOGIN_OK
+        else
+          echo "DETAIL=codex CLI could not be installed"
+          echo LOGIN_FAIL
+          exit 1
+        fi
+    """.trimIndent()
+    else -> null
+}
+
+/**
  * P1.4: the credential store this provider signs into — Sign Out
  * removes exactly what the login created (host vault keys are cleared
  * separately by the caller). Null = nothing on disk to remove.

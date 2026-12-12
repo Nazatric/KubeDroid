@@ -8,7 +8,16 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.flow
 
-data class HttpResult(val status: Int, val body: String)
+/**
+ * [contentType] is the response `Content-Type` header (P1.5-b1: the
+ * prefix probe needs it to tell a real JSON API from OpenCode's Web-UI
+ * SPA, which answers `200 text/html` on ANY unknown unprefixed route).
+ */
+data class HttpResult(
+    val status: Int,
+    val body: String,
+    val contentType: String = "",
+)
 
 /**
  * Minimal HTTP surface the adapters need. Production uses [UrlHttpTransport]
@@ -66,7 +75,7 @@ class UrlHttpTransport : HttpTransport {
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val text = stream?.bufferedReader()?.use(BufferedReader::readText) ?: ""
-            return HttpResult(status, text)
+            return HttpResult(status, text, connection.contentType ?: "")
         } finally {
             connection.disconnect()
         }

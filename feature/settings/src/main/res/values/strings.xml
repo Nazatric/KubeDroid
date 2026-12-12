@@ -32,6 +32,7 @@
     <string name="login_sign_out">Sign Out</string>
     <string name="login_code_sent">Code sent — finish the sign-in in the browser.</string>
     <string name="login_failed">Sign-in failed. %1$s</string>
+    <string name="login_install_cli">Install CLI</string>
     <string name="login_account_name">Claude account</string>
     <string name="fallback_auto_desc">On 429/quota errors, switch to the next model and continue the conversation automatically. Without an order, the first available model is used; the inline Switch &amp; Continue bar stays one tap away either way.</string>
     <string name="key_anthropic">Anthropic API key</string>

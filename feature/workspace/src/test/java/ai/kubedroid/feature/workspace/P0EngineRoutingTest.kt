@@ -176,4 +176,53 @@ class P0EngineRoutingTest {
         assertNotNull(levels)
         assertTrue(levels!!.size >= 2)
     }
+
+    @Test
+    fun `P1.5-b2 heal handler queues the turn and renders ZERO mismatch cards`() = runTest {
+        val chat = ChatController(this)
+        val claude = RecordingEngine(EngineId.CLAUDE_CODE)
+        val foreign = ModelRef(
+            provider = "deepseek", id = "deepseek/v4.1", displayName = "DeepSeek V4.1 Flash",
+            isFree = false, contextWindow = null, reasoning = true,
+            engine = EngineId.OPENCODE, authSource = AuthSource.API_KEY,
+        )
+        chat.attach(claude, "sid-claude")
+        chat.selectModel(foreign)
+
+        val healed = mutableListOf<ModelRef>()
+        chat.onEngineMismatch = { healed += it }
+
+        assertFalse(
+            "mismatched send must not dispatch",
+            chat.send(ai.kubedroid.feature.workspace.OutgoingTurn("hello")),
+        )
+        assertEquals(listOf(foreign), healed)
+        assertTrue(
+            "transparent heal = no engine_mismatch cards",
+            chat.state.value.items.none { it is ErrorCard },
+        )
+        assertTrue("Claude must never see the turn", claude.sentModels.isEmpty())
+
+        // A second tap heals again — still zero stacked cards.
+        assertFalse(chat.send(ai.kubedroid.feature.workspace.OutgoingTurn("again")))
+        assertEquals(2, healed.size)
+        assertEquals(0, chat.state.value.items.count { it is ErrorCard })
+    }
+
+    @Test
+    fun `P1.5-b2 repeated failures of one code never stack duplicate cards`() = runTest {
+        val chat = ChatController(this)
+        chat.attach(RecordingEngine(EngineId.OPENCODE), "sid-opencode")
+        chat.onEvent(AgentEvent.Failed(code = "opencode_boot", detail = "first", retryable = true))
+        chat.onEvent(AgentEvent.Failed(code = "opencode_boot", detail = "second", retryable = true))
+        chat.onEvent(AgentEvent.Failed(code = "prompt_http_500", detail = "other", retryable = true))
+
+        val cards = chat.state.value.items.filterIsInstance<ErrorCard>()
+        assertEquals(
+            "same-code collapses to one + a distinct code adds one: $cards",
+            2,
+            cards.size,
+        )
+        assertEquals("prompt_http_500", cards.last().code)
+    }
 }

@@ -54,6 +54,17 @@ class ChatController(
     private var lastUserKey: String = ""
     private var assistantKey: String = ""
     private var errorAttempt = 0
+
+    /**
+     * P1.5-b2 (device: stacked `engine_mismatch` cards under a
+     * committed foreign-model pill): when the selected model runs on a
+     * different engine than the attached one, [send] records the turn
+     * and invokes this instead of rendering error cards. The host
+     * switches engines, attaches, and auto-retries — transparent to the
+     * user. Null (tests without a host) falls back to ONE deduped card.
+     */
+    var onEngineMismatch: ((ai.kubedroid.core.agentbridge.ModelRef) -> Unit)? = null
+
     /** Tool id -> first RUNNING timestamp, for the timeline duration. */
     private val toolStartedAt = mutableMapOf<String, Long>()
 
@@ -61,6 +72,10 @@ class ChatController(
         this.engine = engine
         this.sessionId = sessionId
     }
+
+    /** Engine the feed is attached to right now (null = nothing attached). */
+    val attachedEngineId: ai.kubedroid.core.agentbridge.EngineId?
+        get() = engine?.id
 
     fun setModels(models: List<ai.kubedroid.core.agentbridge.ModelRef>, selected: ai.kubedroid.core.agentbridge.ModelRef?) {
         _state.update {
@@ -110,8 +125,19 @@ class ChatController(
     fun dismissQuota() = _state.update { it.copy(quotaHit = null) }
 
     fun visibleModels(): List<ai.kubedroid.core.agentbridge.ModelRef> =
-        if (_state.value.freeModeOnly) _state.value.models.filter { it.isFree }
-        else _state.value.models
+        if (_state.value.freeModeOnly) {
+            // P1.5-b3: free mode hides ACCOUNT-only models, but a
+            // CONFIGURED API key must stay visible — the device saved a
+            // Gemini profile, the canonical slot was written, and the
+            // picker still showed zero Gemini models because `isFree`
+            // filtered every API-key model out.
+            _state.value.models.filter {
+                it.isFree ||
+                    it.authSource == ai.kubedroid.core.agentbridge.AuthSource.API_KEY
+            }
+        } else {
+            _state.value.models
+        }
 
     /** Sends a user turn; returns false when the engine is busy or missing. */
     fun send(turn: OutgoingTurn): Boolean {
@@ -120,13 +146,15 @@ class ChatController(
         if (_state.value.streaming) return false
         val text = turn.text.trim()
         if (text.isEmpty() && turn.attachments.isEmpty()) return false
+        // P1.5-b2: queue the turn BEFORE the mismatch check so the
+        // post-switch auto-retry dispatches exactly this turn.
+        lastUserTurn = turn
         // P1.2: never dispatch a model to the engine that does not serve
         // it (device: Claude serving an OpenCode Free pick → "Not logged
-        // in"). Refuse loudly with a retryable=false error card instead
-        // of silently routing to the wrong engine.
+        // in"). P1.5-b2 heals transparently through onEngineMismatch
+        // instead of stacking dead engine_mismatch cards.
         if (refuseOnEngineMismatch(activeEngine)) return false
 
-        lastUserTurn = turn
         val userKey = "user-${System.nanoTime()}"
         lastUserKey = userKey
         assistantKey = "assistant-$userKey"
@@ -157,6 +185,16 @@ class ChatController(
     private fun refuseOnEngineMismatch(activeEngine: AgentEngine): Boolean {
         val selected = _state.value.selectedModel
         if (selected == null || selected.engine == activeEngine.id) return false
+        val heal = onEngineMismatch
+        if (heal != null) {
+            // Transparent heal: the host switches engines, attaches, and
+            // auto-retries [lastUserTurn]. Selection stays untouched
+            // until the switch lands — never a fake success, never a
+            // stack of dead cards.
+            heal(selected)
+            return true
+        }
+        // Fallback when no host is wired (unit tests): ONE deduped card.
         onEvent(
             AgentEvent.Failed(
                 code = "engine_mismatch",
@@ -354,15 +392,21 @@ class ChatController(
                     if (index >= 0) {
                         items[index] = (items[index] as AssistantMessage).copy(done = true)
                     }
-                    items.add(
-                        ErrorCard(
-                            key = "error-$errorAttempt-${System.nanoTime()}",
-                            code = event.code,
-                            detail = event.detail,
-                            retryable = event.retryable,
-                            attempt = errorAttempt,
-                        ),
+                    val card = ErrorCard(
+                        key = "error-$errorAttempt-${System.nanoTime()}",
+                        code = event.code,
+                        detail = event.detail,
+                        retryable = event.retryable,
+                        attempt = errorAttempt,
                     )
+                    // P1.5-b2: never stack duplicates — a repeated
+                    // failure replaces the trailing card of the SAME code.
+                    val trailing = items.indexOfLast { it is ErrorCard }
+                    if (trailing >= 0 && (items[trailing] as ErrorCard).code == event.code) {
+                        items[trailing] = card
+                    } else {
+                        items.add(card)
+                    }
                     // Phase C1: surface the quota bar (or auto-continue).
                     val hit = if (isQuotaFailure("${event.code} ${event.detail}")) {
                         val selected = state.selectedModel

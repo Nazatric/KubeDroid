@@ -158,15 +158,31 @@ class InspectorViewModel(
     private var loginJob: kotlinx.coroutines.Job? = null
 
     /**
+     * P1.5-b5: monotonically increasing token — when a tap cancels the
+     * running job, the superseded job must stop writing to the panel
+     * (its runCatching would otherwise catch the CancellationException
+     * and overwrite the fresh state).
+     */
+    @kotlin.jvm.Volatile
+    private var loginGeneration: Int = 0
+
+    /**
      * Streams an engine browser/device login inside the sandbox: URL and
      * code lines update the UI live while the CLI polls `auth status`.
      * The provider's [script] comes from `loginScript(provider)`.
      */
     fun startProviderLogin(provider: String, script: String) {
-        if (loginJob?.isActive == true) return
+        // P1.5-b5: NEVER silently ignore a tap — a running poll (up to
+        // 6 min) used to swallow every subsequent Sign in, and the
+        // engine==null path wrote only `actionError`, which Settings
+        // never displays. Cancel-and-replace; pre-flight failures land
+        // ON the login panel.
+        val generation = loginGeneration + 1
+        loginGeneration = generation
+        loginJob?.cancel()
         val engine = SandboxRuntime.state.value.engine
         if (engine == null) {
-            fail("sandbox not running — boot it before signing in")
+            showLoginError(provider, "sandbox not running — boot it before signing in")
             return
         }
         _login.value = ai.kubedroid.feature.settings.ProviderLoginState(provider)
@@ -175,6 +191,7 @@ class InspectorViewModel(
             val runner = ContainerRunner(paths)
             val result = runCatching {
                 runner.sh(engine, script, 6 * 60_000, onLine = { line ->
+                    if (generation != loginGeneration) return@sh
                     val update = ai.kubedroid.feature.settings.parseLoginLine(line) ?: return@sh
                     // P1.4: the GitHub device flow's ACCESS token goes
                     // straight into the vault — it used to be parsed and
@@ -207,31 +224,114 @@ class InspectorViewModel(
                     }
                 })
             }.getOrElse { error ->
-                _login.value = ai.kubedroid.feature.settings.ProviderLoginState(
-                    provider = provider,
-                    status = ai.kubedroid.feature.settings.LoginStatus.FAILED,
-                    detail = error.message ?: error::class.java.simpleName,
-                )
+                if (generation == loginGeneration) {
+                    _login.value = ai.kubedroid.feature.settings.ProviderLoginState(
+                        provider = provider,
+                        status = ai.kubedroid.feature.settings.LoginStatus.FAILED,
+                        detail = error.message ?: error::class.java.simpleName,
+                    )
+                }
                 return@launch
             }
             val ok = result.succeeded ||
                 result.output.lineSequence().any { it.trim() == "LOGIN_OK" }
-            _login.value = ai.kubedroid.feature.settings.ProviderLoginState(
-                provider = provider,
-                url = _login.value?.url,
-                code = _login.value?.code,
-                status = if (ok) {
-                    ai.kubedroid.feature.settings.LoginStatus.OK
-                } else {
-                    ai.kubedroid.feature.settings.LoginStatus.FAILED
-                },
-                detail = if (ok) null else result.diagnostics().take(400),
-            )
+            if (generation == loginGeneration) {
+                _login.value = ai.kubedroid.feature.settings.ProviderLoginState(
+                    provider = provider,
+                    url = _login.value?.url,
+                    code = _login.value?.code,
+                    status = if (ok) {
+                        ai.kubedroid.feature.settings.LoginStatus.OK
+                    } else {
+                        ai.kubedroid.feature.settings.LoginStatus.FAILED
+                    },
+                    detail = if (ok) null else result.diagnostics().take(400),
+                )
+            }
         }
     }
 
     fun dismissLogin() {
         _login.value = null
+    }
+
+    /**
+     * P1.5-b5: surface a pre-flight failure ON the login panel — the old
+     * [fail] only wrote `actionError`, which Settings never displays
+     * (device: `OpenCode Account → Sign in` looked like a dead tap).
+     */
+    fun showLoginError(provider: String, detail: String) {
+        _login.value = ai.kubedroid.feature.settings.ProviderLoginState(
+            provider = provider,
+            status = ai.kubedroid.feature.settings.LoginStatus.FAILED,
+            detail = detail,
+        )
+    }
+
+    /**
+     * P1.5-b5: 1-tap CLI install for account logins whose CLI is missing
+     * in the sandbox (device: `DETAIL=agy (Antigravity CLI) is not
+     * installed LOGIN_FAIL`). Streams `DETAIL=` progress into the panel,
+     * then — on success — hands straight off to the provider's OAuth
+     * [loginScript].
+     */
+    fun installCli(provider: String) {
+        val script = ai.kubedroid.feature.settings.cliInstallScript(provider)
+        if (script == null) {
+            showLoginError(provider, "no installer for this provider in this build")
+            return
+        }
+        val engine = SandboxRuntime.state.value.engine
+        if (engine == null) {
+            showLoginError(provider, "sandbox not running — boot it before installing the CLI")
+            return
+        }
+        val generation = loginGeneration + 1
+        loginGeneration = generation
+        loginJob?.cancel()
+        _login.value = ai.kubedroid.feature.settings.ProviderLoginState(provider)
+        loginJob = viewModelScope.launch {
+            val paths = SandboxPaths.from(appContext)
+            val runner = ContainerRunner(paths)
+            val result = runCatching {
+                runner.sh(engine, script, 10 * 60_000, onLine = { line ->
+                    if (generation != loginGeneration) return@sh
+                    val update = ai.kubedroid.feature.settings.parseLoginLine(line) ?: return@sh
+                    _login.update { current ->
+                        val base = current ?: return@update null
+                        base.copy(
+                            detail = update.detail ?: base.detail,
+                            status = when (update.ok) {
+                                true -> ai.kubedroid.feature.settings.LoginStatus.OK
+                                false -> ai.kubedroid.feature.settings.LoginStatus.FAILED
+                                null -> base.status
+                            },
+                        )
+                    }
+                })
+            }.getOrElse { error ->
+                if (generation == loginGeneration) {
+                    _login.value = ai.kubedroid.feature.settings.ProviderLoginState(
+                        provider = provider,
+                        status = ai.kubedroid.feature.settings.LoginStatus.FAILED,
+                        detail = error.message ?: error::class.java.simpleName,
+                    )
+                }
+                return@launch
+            }
+            if (generation != loginGeneration) return@launch
+            val oauth = ai.kubedroid.feature.settings.loginScript(provider)
+            if (result.succeeded && oauth != null) {
+                // CLI is in — start the real OAuth flow immediately.
+                startProviderLogin(provider, oauth)
+            } else {
+                _login.value = ai.kubedroid.feature.settings.ProviderLoginState(
+                    provider = provider,
+                    status = ai.kubedroid.feature.settings.LoginStatus.FAILED,
+                    detail = _login.value?.detail ?: result.diagnostics().take(400),
+                )
+            }
+        }
     }
 
     /**

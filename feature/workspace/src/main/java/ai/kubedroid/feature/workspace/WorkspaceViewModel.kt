@@ -81,6 +81,15 @@ class WorkspaceViewModel(
     private var keyRestartInFlight = false
 
     init {
+        // P1.5-b2: send()'s engine-mismatch path hands us the foreign
+        // model — switch engines and auto-retry the queued turn instead
+        // of stacking dead engine_mismatch cards on the feed.
+        chat.onEngineMismatch = { model ->
+            resumeAfterSwitch = true
+            viewModelScope.launch(crashHandler) {
+                switchEngine(model.engine)
+            }
+        }
         // P1.3 (device video_2 00:00): a saved API key must reach the
         // RUNNING opencode serve — providerEnv is baked at boot, so the
         // Providers dialog's vault write restarts the serve and the
@@ -185,7 +194,10 @@ class WorkspaceViewModel(
 
     /** Engine pill: abort the active turn, boot the other runtime, resume. */
     fun switchEngine(target: EngineId) {
-        if (target == currentEngineId) return
+        // P1.5-b2: "already on that engine" must mean BOTH the recorded
+        // id AND the live chat attachment — a divergence between the two
+        // is exactly the state this function has to repair.
+        if (target == currentEngineId && chat.attachedEngineId == target) return
         pendingSwitch = target
         if (chat.state.value.streaming) chat.abort()
         viewModelScope.launch(crashHandler) {
@@ -260,7 +272,10 @@ class WorkspaceViewModel(
     }
 
     private suspend fun attachEngine(target: EngineId, adapter: AgentEngine) {
-        currentEngineId = target
+        // P1.5-b2: mutate ONLY after every fallible step succeeds — a
+        // failed newSession used to leave currentEngineId pointing at an
+        // engine with NO chat attachment, and onModelPicked's fast path
+        // then skipped attach forever (device: engine_mismatch loop).
         val sid = sessions.getOrPut(target) {
             // Phase C2: when a device folder is bound, the agent works in
             // /workspace/project; otherwise the isolated default applies.
@@ -270,6 +285,7 @@ class WorkspaceViewModel(
             )
         }
         chat.attach(adapter, sid)
+        currentEngineId = target
         chat.setEngineLabel(WorkspaceViewModel.labelFor(target))
         refreshModels(adapter)
     }
@@ -373,7 +389,10 @@ class WorkspaceViewModel(
      */
     fun onModelPicked(model: ai.kubedroid.core.agentbridge.ModelRef) {
         val target = engineForModel(model)
-        if (target == currentEngineId) {
+        // P1.5-b2: the fast path is only safe when the chat is actually
+        // ATTACHED to that engine — a stale currentEngineId must fall
+        // through to a real attach instead of committing a foreign model.
+        if (target == currentEngineId && chat.attachedEngineId == target) {
             chat.selectModel(model)
             return
         }

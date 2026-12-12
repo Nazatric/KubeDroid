@@ -230,23 +230,55 @@ fun LivePreviewSheet(
                             val scope = rememberCoroutineScope()
                             var starting by remember { mutableStateOf(false) }
                             var desktopError by remember { mutableStateOf<String?>(null) }
+                            // P1.5-b6 (video_1.mp4 01:00–01:02.5): a tap
+                            // that succeeds must SAY so — success used to
+                            // render identically to idle (no progress, no
+                            // error, no state change).
+                            var desktopStatus by remember { mutableStateOf<String?>(null) }
+                            desktopStatus?.let { status ->
+                                Text(
+                                    text = status,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(bottom = 4.dp),
+                                )
+                            }
                             Button(
                                 enabled = !starting,
                                 onClick = {
                                     if (starting) return@Button
                                     starting = true
                                     desktopError = null
+                                    desktopStatus =
+                                        context.getString(R.string.preview_starting_desktop)
                                     scope.launch {
-                                        // P1.5: the Result is the whole point —
-                                        // progress while starting, the EXACT
-                                        // failure text in the frame area after.
-                                        val result = SandboxRuntime.ensureDesktop()
+                                        // Mandate: explicit runtime session
+                                        // first, then the desktop chain
+                                        // (Xvfb `:1 -screen 0 1280x720x24` +
+                                        // openbox + `test -S /tmp/.X11-unix/X1`
+                                        // inside SandboxSupervisor.startDesktop).
+                                        val runtime = SandboxRuntime.ensureRuntimeSession()
+                                        val result = if (runtime.isFailure) {
+                                            runtime
+                                        } else {
+                                            SandboxRuntime.ensureDesktop()
+                                        }
                                         desktopError = when {
                                             result.isFailure -> result.exceptionOrNull()?.message
                                                 ?: "could not start the desktop"
                                             !SandboxRuntime.desktopAlive() ->
                                                 "Xvfb did not create /tmp/.X11-unix/X1"
                                             else -> null
+                                        }
+                                        if (desktopError == null) {
+                                            // Confirmed: processes alive AND
+                                            // the X1 socket was verified by
+                                            // startDesktop before returning.
+                                            desktopStatus = context.getString(
+                                                R.string.preview_desktop_ready,
+                                            )
+                                        } else {
+                                            desktopStatus = null
                                         }
                                         starting = false
                                     }

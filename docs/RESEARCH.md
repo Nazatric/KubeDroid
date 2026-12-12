@@ -499,3 +499,101 @@ and `packages/app/public/favicon.svg` (the authentic geometric mark).
    brand logos via `svg2vd.py`, engine-authentic empty state, Raw shell →
    terminal sheet, steering + folded tool rows, usage ring + Usage page,
    file browser/MD editor/git diff, APK import trio.
+
+## Round 7 — Phase 1.5 on-device bug root causes (build `711aba4`, 2026-12-12)
+
+All six bugs from the Android 16 POCO X7 Pro recordings were root-caused
+from source before any edit (ZERO GUESSING), then fixed with tests.
+
+### R7.1 ktor 3.5.2 bind-crash mechanism (Bug #4, `BindException` on `DefaultDispatcher-worker-4`)
+
+- ktor tag `01c469a85f913aeb5aff36e5c4445ed04b896e84` sources studied in
+  `/tmp` (`EmbeddedServer.kt`, `EmbeddedServerJvm.kt`, `CIOApplicationEngine.kt`,
+  `HttpServer.kt`, `ApplicationEngine.kt`).
+- CIO `startSuspend` = `runBlockingBridge { serverJob.start(); startupJob.await() }`
+  → the bind failure DOES throw synchronously from `engine.start()` — but the
+  startup coroutine's `catch` does `startupJob.completeExceptionally(cause);
+  throw cause`, and its scope is `CoroutineScope(application.coroutineContext + engineDispatcher)`
+  where `application.coroutineContext` derives from `GlobalScope`
+  (SupervisorJob, **no CoroutineExceptionHandler**) → the SAME exception is
+  rethrown async on a default worker → process kill, even when the caller
+  caught the sync one. `HttpServer.serverSocket` is a `Deferred` that
+  "could be completed with error if it failed to bind".
+- **Fix:** build every engine via `scope.embeddedServer(...)` with
+  `SupervisorJob + CoroutineExceptionHandler`; bind 8787 first (NO
+  `pickPort` close-then-rebind — that window was the TOCTOU), on failure
+  `stop()` that engine and retry `port = 0` (atomic OS assignment); publish
+  the real port from the suspend `ApplicationEngine.resolvedConnectors()`
+  (ktor 3.5.2 API: "Available after a server is started", resolves port 0).
+
+### R7.2 OpenCode v2.5.1 SPA prefix trick (Bug #1, `POST /session 405`)
+
+- The Web-UI SPA answers `200 OK text/html` to ANY unknown unprefixed GET —
+  `pickPrefix`'s `status in 200..299` check cached `prefix = ""`, so
+  `POST /session` hit the GET-only SPA router → 405.
+- **Fix:** `/api` probed FIRST; a candidate counts only with `2xx` AND JSON
+  (`Content-Type` must not contradict + body starts with `{`/`[`); `204`
+  counts as answered; HTML-on-both → null (retry, then honest boot error).
+  `HttpResult` gained `contentType` (captured from `HttpURLConnection`).
+  New `OpenCodePrefixRoutingTest` drives boot → newSession → send → abort →
+  listModels against a fake that serves SPA-HTML on the unprefixed health
+  probe and asserts EVERY endpoint rides `/api/…`.
+
+### R7.3 Gemini `Not set` — two stacked root causes (Bug #3)
+
+1. `SettingsScreen` saves profiles with `provider = option.key` (the VAULT
+   key, e.g. `gemini_api_key`), but `AuthProfileStore.canonicalKey` was an
+   exact `when` over provider ids → fell to `CUSTOM_OPENAI_API_KEY`;
+   `GEMINI_API_KEY` never written. (Same bug hit `github` → now mapped.)
+2. `AuthProfileStore` never emitted `ProviderKeyEvents.keysChanged`, so the
+   P1.3 restart never ran on profile saves — serve kept its old env, picker
+   got no Gemini models; the row badge map was computed ONCE per composition.
+- **Fix:** `canonicalKey` normalizes `*_api_key` + `google` alias +
+  `github`; `activate`/`saveAccount`/`remove` emit `keysChanged`; Settings
+  recomputes `configured` on the event flow; `ProviderConfigRules` extracted
+  as the single badge truth (JVM-testable); free-mode `visibleModels()`
+  keeps `authSource == API_KEY` models (free mode hides ACCOUNT-only).
+- Gate test: `GeminiProfilePropagationTest` (profile → canonical slot →
+  badge rules → `Gemini (API)` in `mergeModelLists` → `keysChanged`).
+
+### R7.4 Engine-mismatch loop (Bug #2)
+
+- `attachEngine` set `currentEngineId` BEFORE `newSession`/`chat.attach` —
+  a failure left a stale id, and `onModelPicked`'s `target == currentEngineId`
+  fast path then skipped attach forever; `send()` stacked `engine_mismatch`
+  cards (Failed handler appended without dedupe).
+- **Fix:** attach-then-commit ordering; fast path requires
+  `chat.attachedEngineId == target`; `ChatController.onEngineMismatch`
+  handler (wired in the VM with `resumeAfterSwitch`) switches engines and
+  auto-records the turn for `chat.retry()` — zero cards; Failed handler
+  replaces a trailing same-code `ErrorCard` instead of appending.
+
+### R7.5 Login dead taps + missing CLI (Bug #5)
+
+- `startProviderLogin` silently returned while `loginJob?.isActive`
+  (up to 6 min), and `engine == null` wrote only `actionError`, which
+  Settings never renders → invisible dead tap. Null `loginScript` was a
+  silent no-op at the call site.
+- agy is genuinely not shipped (RESEARCH §5); official installer discovered
+  via GitHub: `curl -fsSL https://antigravity.google/cli/install.sh | bash`
+  (the antigravity.google/cli page; npm `antigravity-cli` is a placeholder
+  — NOT used). Codex install = the existing npm `@openai/codex@0.177.3`.
+- **Fix:** cancel-and-replace + `loginGeneration` guards (a superseded job
+  can no longer overwrite the panel); pre-flight failures land ON the
+  `LoginFlowPanel`; `cliInstallScript()` streams `DETAIL=` progress, then
+  hands off to `loginScript` OAuth; panel shows an **Install CLI** pill
+  when the failure detail says the CLI is missing; account rows are now
+  two-line (title/subtitle own line) + end-aligned 48dp action pills —
+  the `P0ProvidersSectionGuardTest` source contract (both pills in
+  `AccountLoginRow`) still holds.
+
+### R7.6 Start Desktop "zero change" tap (Bug #6)
+
+- `SandboxSupervisor.startDesktop` already waits on the REAL
+  `test -S /tmp/.X11-unix/X1` socket and `ensureDesktop()` returned
+  `Result` (Phase 1) — the remaining defect was UX truth: success rendered
+  identically to idle.
+- **Fix:** explicit `desktopStatus` line — `Starting…` →
+  `Desktop ready · /tmp/.X11-unix/X1 verified` (after `desktopAlive()`
+  confirms both processes), or the exact error text; the frame poll loop
+  fetches within its next 800 ms tick once the desktop is up.

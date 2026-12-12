@@ -254,16 +254,16 @@ class OpenCodeAdapter(
             val prefixed = runCatching {
                 transport.get("http://127.0.0.1:$activePort/api/global/health", headers)
             }.getOrNull()
-            val picked = OpenCodeProtocol.pickPrefix(
-                unprefixed?.status ?: 0,
-                prefixed?.status ?: 0,
-            )
+            val picked = OpenCodeProtocol.pickPrefix(unprefixed, prefixed)
             if (picked != null) {
                 prefix = picked
                 return
             }
+            // P1.5-b1: keep the Content-Type in the diagnostic — an HTML
+            // SPA `200` is exactly what must NOT count as healthy.
             lastStatus = "health " +
-                (unprefixed?.status ?: "err") + "/" + (prefixed?.status ?: "err")
+                (unprefixed?.let { "${it.status} ${it.contentType}" } ?: "err") +
+                "/" + (prefixed?.let { "${it.status} ${it.contentType}" } ?: "err")
             val alive = serveProcess?.isAlive == true
             if (!alive) {
                 val log = synchronized(serveLog) { serveLog.toString().take(600) }

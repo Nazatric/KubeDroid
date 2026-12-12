@@ -488,12 +488,21 @@ private fun ProvidersContent(
     var configured by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     var editing by remember { mutableStateOf<ProviderOption?>(null) }
 
-    LaunchedEffect(vault) {
+    suspend fun recomputeConfigured() {
         val states = mutableMapOf<String, Boolean>()
         (providerOptions + customProviderOption).forEach { option ->
             states[option.key] = providerConfigured(vault, option)
         }
         configured = states
+    }
+
+    LaunchedEffect(vault) { recomputeConfigured() }
+
+    // P1.5-b3: profile saves/activations (AuthProfileStore) and key
+    // dialogs emit keysChanged — recompute the row badges LIVE instead
+    // of only once when the screen first composes over `vault`.
+    LaunchedEffect(vault) {
+        ai.kubedroid.core.data.ProviderKeyEvents.events.collect { recomputeConfigured() }
     }
 
     // ---- P0-6 section 1: No-Login Free Mode (ON by default) ----
@@ -544,8 +553,16 @@ private fun ProvidersContent(
             row = row,
             connected = accountConnected[row.loginId] == true,
             onSignIn = {
-                loginScript(row.loginId)?.let { script ->
+                // P1.5-b5: a null script must never be a silent dead tap —
+                // surface it on the login panel instead.
+                val script = loginScript(row.loginId)
+                if (script != null) {
                     inspectorVm.startProviderLogin(row.loginId, script)
+                } else {
+                    inspectorVm.showLoginError(
+                        row.loginId,
+                        "no sign-in flow for this provider in this build",
+                    )
                 }
             },
             onApiKey = row.keyOption?.let { option -> { editing = option } },
@@ -563,6 +580,7 @@ private fun ProvidersContent(
                         inspectorVm.dismissLogin()
                     }
                 },
+                onInstallCli = { inspectorVm.installCli(row.loginId) },
                 onDismiss = { inspectorVm.dismissLogin() },
                 onSubmitCode = inspectorVm::submitLoginCode,
                 onSignOut = { inspectorVm.signOutProvider(row.loginId) },
@@ -664,57 +682,77 @@ private fun AccountLoginRow(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
+        // P1.5-b5: the title/subtitle get their OWN line — the old
+        // single Row squeezed them against two buttons (device: clipped
+        // "Claude Account (Pro/" titles). Actions sit on a dedicated
+        // full-width row as 48dp pills, end-aligned, never next to the
+        // text.
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .padding(horizontal = 8.dp, vertical = 6.dp),
         ) {
-            Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                Text(
-                    text = stringResource(row.titleRes),
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                )
-                Text(
-                    text = stringResource(R.string.account_oauth_desc),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
-            }
-            if (connected) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .padding(start = 8.dp, end = 8.dp),
                 ) {
                     Text(
-                        text = stringResource(R.string.account_connected),
+                        text = stringResource(row.titleRes),
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = stringResource(R.string.account_oauth_desc),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
                     )
                 }
-                Spacer(Modifier.width(4.dp))
+                if (connected) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.account_connected),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                }
             }
-            TextButton(
-                onClick = onSignIn,
-                modifier = Modifier.heightIn(min = 48.dp),
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = stringResource(R.string.account_sign_in),
-                    style = MaterialTheme.typography.labelMedium,
-                )
-            }
-            if (onApiKey != null) {
                 TextButton(
-                    onClick = onApiKey,
+                    onClick = onSignIn,
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(
-                        text = stringResource(R.string.account_api_key),
+                        text = stringResource(R.string.account_sign_in),
                         style = MaterialTheme.typography.labelMedium,
                     )
+                }
+                if (onApiKey != null) {
+                    TextButton(
+                        onClick = onApiKey,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.account_api_key),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
                 }
             }
         }
@@ -735,6 +773,8 @@ private fun LoginFlowPanel(
     onSubmitCode: (String) -> Unit,
     /** P1.4: working Sign Out — removes the credential this flow created. */
     onSignOut: () -> Unit,
+    /** P1.5-b5: one-tap CLI install when sign-in failed because the CLI is missing. */
+    onInstallCli: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -840,6 +880,16 @@ private fun LoginFlowPanel(
                         color = MaterialTheme.colorScheme.error,
                     )
                     Row {
+                        // P1.5-b5: device `DETAIL=agy (Antigravity CLI) is
+                        // not installed LOGIN_FAIL` — a dead end with no
+                        // way forward. Offer the real 1-tap install.
+                        val cliMissing = listOf("not installed", "could not be installed")
+                            .any { marker -> loginState.detail?.contains(marker) == true }
+                        if (cliMissing && onInstallCli != null) {
+                            TextButton(onClick = onInstallCli) {
+                                Text(stringResource(R.string.login_install_cli))
+                            }
+                        }
                         TextButton(onClick = onDismiss) {
                             Text(stringResource(R.string.inspector_cancel))
                         }
@@ -857,11 +907,11 @@ private fun LoginFlowPanel(
 private suspend fun providerConfigured(
     vault: ai.kubedroid.core.data.SecretVault,
     option: ProviderOption,
-): Boolean = if (option.custom) {
-    vault.get(VaultKeys.CUSTOM_OPENAI_BASE_URL) != null
-} else {
-    vault.get(option.key) != null
-}
+): Boolean = ai.kubedroid.core.data.ProviderConfigRules.isConfigured(
+    vault = vault,
+    key = option.key,
+    custom = option.custom,
+)
 
 /** One-provider bottom-of-screen dialog: paste / save / clear. */
 @Composable

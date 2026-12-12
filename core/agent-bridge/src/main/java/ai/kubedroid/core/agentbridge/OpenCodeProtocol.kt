@@ -25,14 +25,40 @@ object OpenCodeProtocol {
         mapOf("Authorization" to basicAuth(password), "Content-Type" to "application/json")
 
     /**
-     * RESEARCH §5a discrepancy: docs show unprefixed paths, openapi.json
-     * nests everything under `/api`. Probe both once per boot and cache the
-     * winner. Returns "" (unprefixed) or "/api", or null if neither answered.
+     * P1.5-b1 (device `POST /session HTTP 405`): OpenCode v2.5.1 serves
+     * its Web-UI SPA on `/` and answers **`200 OK text/html`** to ANY
+     * unknown unprefixed GET route — a bare `status in 200..299` check
+     * cached `prefix = ""`, so `POST /session` hit the GET-only SPA
+     * router → `HTTP 405 Method Not Allowed`.
+     *
+     * Rules (both required, `/api` probed FIRST so an HTML fallback can
+     * never win):
+     *  - a candidate is valid only when `status in 200..299` AND the
+     *    response is JSON: an explicit non-JSON `Content-Type` (e.g.
+     *    `text/html`) rejects immediately; otherwise the body must be a
+     *    JSON object/array;
+     *  - `/api` wins ties; unprefixed JSON is the fallback for builds
+     *    that really serve without the prefix;
+     *  - anything else returns null → the boot probe retries and then
+     *    fails honestly instead of caching a prefix that 405s later.
      */
-    fun pickPrefix(unprefixedStatus: Int, prefixedStatus: Int): String? = when {
-        unprefixedStatus in 200..299 -> ""
-        prefixedStatus in 200..299 -> "/api"
-        else -> null
+    fun isJsonResponse(result: HttpResult): Boolean {
+        if (result.status == 204) return true // no content — never the HTML SPA
+        val type = result.contentType.lowercase()
+        if (type.isNotEmpty() && "json" !in type) return false
+        val body = result.body.trimStart()
+        return body.startsWith("{") || body.startsWith("[")
+    }
+
+    fun pickPrefix(unprefixed: HttpResult?, prefixed: HttpResult?): String? {
+        val prefixedOk = prefixed != null &&
+            prefixed.status in 200..299 &&
+            isJsonResponse(prefixed)
+        if (prefixedOk) return "/api"
+        val unprefixedOk = unprefixed != null &&
+            unprefixed.status in 200..299 &&
+            isJsonResponse(unprefixed)
+        return if (unprefixedOk) "" else null
     }
 
     /** Upstream rule from `DialogFreeModels`: non-empty cost, every input == 0. */

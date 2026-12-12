@@ -10,6 +10,7 @@
     <string name="preview_idle">Pick a surface to watch it live.</string>
     <string name="preview_start_desktop">Start Desktop</string>
     <string name="preview_desktop_failed">Desktop failed: %1$s</string>
+    <string name="preview_desktop_ready">Desktop ready · /tmp/.X11-unix/X1 verified</string>
     <string name="preview_starting_desktop">Starting desktop…</string>
     <string name="preview_stale">Waiting for frames…</string>
 </resources>

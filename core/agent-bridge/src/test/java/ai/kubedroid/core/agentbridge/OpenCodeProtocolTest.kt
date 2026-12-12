@@ -11,17 +11,45 @@ import org.junit.Test
 class OpenCodeProtocolTest {
     private val json = Json { ignoreUnknownKeys = true }
 
+    private fun json(body: String = "{}", status: Int = 200) =
+        HttpResult(status, body, "application/json")
+
+    private val spaHtml =
+        HttpResult(200, "<!DOCTYPE html><html><head></head><body>opencode</body></html>", "text/html")
+
     @Test
-    fun `pickPrefix prefers the unprefixed endpoint when both answer`() {
-        assertEquals("", OpenCodeProtocol.pickPrefix(200, 200))
-        assertEquals("", OpenCodeProtocol.pickPrefix(204, 500))
+    fun `SPA 200 text/html can never win the prefix probe`() {
+        // Device (711aba4): the Web-UI SPA answered 200 HTML on the
+        // unprefixed route, pickPrefix cached "", POST /session -> 405.
+        // /api answers JSON FIRST — the HTML fallback loses.
+        assertEquals("/api", OpenCodeProtocol.pickPrefix(spaHtml, json()))
+        // HTML on BOTH sides -> null: retry, then fail honestly — never
+        // cache a prefix that would 405 later.
+        assertNull(OpenCodeProtocol.pickPrefix(spaHtml, spaHtml))
+        assertNull(OpenCodeProtocol.pickPrefix(spaHtml, HttpResult(404, "nf", "text/plain")))
+        // Explicit non-JSON content type is rejected even with a
+        // JSON-looking body.
+        assertNull(
+            OpenCodeProtocol.pickPrefix(
+                HttpResult(200, "{\"oops\":1}", "text/html"),
+                null,
+            ),
+        )
+    }
+
+    @Test
+    fun `pickPrefix prefers the unprefixed endpoint when both answer JSON`() {
+        assertEquals("", OpenCodeProtocol.pickPrefix(json(), json()))
+        assertEquals("", OpenCodeProtocol.pickPrefix(json(status = 204), HttpResult(500, "", "")))
+        // Real unprefixed build: /api 404, unprefixed JSON wins.
+        assertEquals("", OpenCodeProtocol.pickPrefix(json(), HttpResult(404, "nf", "text/plain")))
     }
 
     @Test
     fun `pickPrefix falls back to api prefix and reports null when both fail`() {
-        assertEquals("/api", OpenCodeProtocol.pickPrefix(404, 200))
-        assertNull(OpenCodeProtocol.pickPrefix(404, 404))
-        assertNull(OpenCodeProtocol.pickPrefix(0, 0))
+        assertEquals("/api", OpenCodeProtocol.pickPrefix(HttpResult(404, "nf", "text/plain"), json()))
+        assertNull(OpenCodeProtocol.pickPrefix(HttpResult(404, "nf", "text/plain"), HttpResult(404, "nf", "text/plain")))
+        assertNull(OpenCodeProtocol.pickPrefix(null, null))
     }
 
     @Test

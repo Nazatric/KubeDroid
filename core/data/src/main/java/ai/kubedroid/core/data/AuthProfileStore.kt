@@ -58,33 +58,71 @@ object AuthProfilesCodec {
 }
 
 /**
+ * P1.5-b3 storage seam: profile persistence behind an interface so the
+ * canonical-slot routing rules are JVM-testable without Android
+ * (no Robolectric in this repo — only junit + coroutines-test).
+ */
+interface ProfileStorage {
+    fun readString(key: String): String?
+    fun writeString(key: String, value: String)
+    fun removeKey(key: String)
+}
+
+/** Production storage: the `kubedroid_auth_profiles` SharedPreferences. */
+class SharedPreferencesProfileStorage(context: Context) : ProfileStorage {
+    private val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+
+    override fun readString(key: String): String? = prefs.getString(key, null)
+
+    override fun writeString(key: String, value: String) {
+        prefs.edit().putString(key, value).apply()
+    }
+
+    override fun removeKey(key: String) {
+        prefs.edit().remove(key).apply()
+    }
+
+    private companion object {
+        const val FILE = "kubedroid_auth_profiles"
+    }
+}
+
+/**
  * Named multi-profile storage (Phase C1): several keys/accounts per
  * provider, one ACTIVE per provider. Activating an API-key profile
  * copies its secret into the canonical [VaultKeys] slot every existing
  * engine adapter already reads — routing to matching engines needs no
  * new plumbing. Account profiles rely on the engine's own container
  * credentials (created by the browser login flow).
+ *
+ * P1.5-b3 (device: `Gemini API key: Not set` despite active profiles
+ * `gemini (API key)` / `ooo (API key)`): every mutation now emits
+ * [ProviderKeyEvents.keysChanged] so the OpenCode serve restarts with
+ * the new env AND the Settings row badges recompute live.
  */
-class AuthProfileStore(context: Context, private val vault: SecretVault) {
-
-    private val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+class AuthProfileStore(
+    private val storage: ProfileStorage,
+    private val vault: SecretVault,
+) {
+    constructor(context: Context, vault: SecretVault) : this(
+        SharedPreferencesProfileStorage(context),
+        vault,
+    )
 
     fun list(provider: String? = null): List<AuthProfile> =
-        AuthProfilesCodec.decode(prefs.getString(KEY_PROFILES, null))
+        AuthProfilesCodec.decode(storage.readString(KEY_PROFILES))
             .let { if (provider == null) it else it.filter { p -> p.provider == provider } }
 
     fun activeId(provider: String): String? =
-        prefs.getString("$KEY_ACTIVE.$provider", null)
+        storage.readString("$KEY_ACTIVE.$provider")
 
     private fun setActive(provider: String, id: String?) {
-        prefs.edit().apply {
-            if (id == null) remove("$KEY_ACTIVE.$provider")
-            else putString("$KEY_ACTIVE.$provider", id)
-        }.apply()
+        val key = "$KEY_ACTIVE.$provider"
+        if (id == null) storage.removeKey(key) else storage.writeString(key, id)
     }
 
     private fun persist(profiles: List<AuthProfile>) {
-        prefs.edit().putString(KEY_PROFILES, AuthProfilesCodec.encode(profiles)).apply()
+        storage.writeString(KEY_PROFILES, AuthProfilesCodec.encode(profiles))
     }
 
     /** Saves an API-key profile (secret -> vault) and activates it. */
@@ -117,6 +155,7 @@ class AuthProfileStore(context: Context, private val vault: SecretVault) {
         )
         persist(list() + profile)
         setActive(provider, profile.id)
+        ProviderKeyEvents.keysChanged()
         return profile
     }
 
@@ -126,6 +165,7 @@ class AuthProfileStore(context: Context, private val vault: SecretVault) {
         list().forEach { p ->
             if (activeId(p.provider) == id) setActive(p.provider, null)
         }
+        ProviderKeyEvents.keysChanged()
     }
 
     /**
@@ -145,23 +185,39 @@ class AuthProfileStore(context: Context, private val vault: SecretVault) {
             AuthProfileKind.ACCOUNT -> Unit
         }
         setActive(profile.provider, profile.id)
+        ProviderKeyEvents.keysChanged()
     }
 
     suspend fun secretOf(id: String): String? = vault.get(secretKey(id))
 
     private fun secretKey(id: String) = "auth.secret.$id"
 
-    private fun canonicalKey(provider: String): String = when (provider) {
-        "anthropic" -> VaultKeys.ANTHROPIC_API_KEY
-        "deepseek" -> VaultKeys.DEEPSEEK_API_KEY
-        "openai" -> VaultKeys.OPENAI_API_KEY
-        "openrouter" -> VaultKeys.OPENROUTER_API_KEY
-        "gemini" -> VaultKeys.GEMINI_API_KEY
-        else -> VaultKeys.CUSTOM_OPENAI_API_KEY
+    /**
+     * P1.5-b3 ROOT CAUSE: the settings dialog saves profiles under the
+     * VAULT key form (`option.key` = `gemini_api_key`), while the
+     * `when` only matched provider ids (`gemini`) — so the exact-match
+     * fell through to `CUSTOM_OPENAI_API_KEY` and the canonical
+     * `GEMINI_API_KEY` slot was never written (badge `Not set`, serve
+     * restarted without the env, zero Gemini picker models). Accept
+     * BOTH forms (and the `google` alias), plus the GitHub token slot
+     * which previously also fell through to custom.
+     */
+    private fun canonicalKey(provider: String): String {
+        val id = provider.lowercase()
+            .removeSuffix("_api_key")
+            .let { name -> if (name == "google") "gemini" else name }
+        return when (id) {
+            "anthropic" -> VaultKeys.ANTHROPIC_API_KEY
+            "deepseek" -> VaultKeys.DEEPSEEK_API_KEY
+            "openai" -> VaultKeys.OPENAI_API_KEY
+            "openrouter" -> VaultKeys.OPENROUTER_API_KEY
+            "gemini" -> VaultKeys.GEMINI_API_KEY
+            "github" -> VaultKeys.GITHUB_API_KEY
+            else -> VaultKeys.CUSTOM_OPENAI_API_KEY
+        }
     }
 
     private companion object {
-        const val FILE = "kubedroid_auth_profiles"
         const val KEY_PROFILES = "profiles"
         const val KEY_ACTIVE = "active"
     }

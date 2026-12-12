@@ -23,6 +23,13 @@ import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
 import java.security.SecureRandom
 import java.util.Base64
+import java.util.concurrent.ConcurrentLinkedQueue
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 
 /**
  * Embedded host MCP server (M4): loopback-only `127.0.0.1:8787/mcp`,
@@ -44,11 +51,18 @@ object KubedroidMcpHost {
      * P0-3: start/stop are serialized — the eager start in
      * `KubeDroidApp.onCreate` and the service-attached watcher used to
      * race a check-then-act on [embedded], double-binding 8787.
+     * P1.5-b4: this lock is the ONE process-wide guard — four parallel
+     * `start()` calls collapse into a single bind attempt plus
+     * idempotent successes.
      */
     private val startLock = Any()
 
     @Volatile
     private var embedded: EmbeddedServer<*, *>? = null
+
+    /** Scope carrying the engine's root job — cancelled in [stop]. */
+    @Volatile
+    private var hostScope: CoroutineScope? = null
 
     @Volatile
     var lastError: String? = null
@@ -57,72 +71,100 @@ object KubedroidMcpHost {
     fun isRunning(): Boolean = embedded != null
 
     /**
-     * Idempotent, thread-safe start: publishes [McpEndpoint] (with the
-     * ACTUAL bound port) then binds the loopback server. When 8787 is
-     * already taken — a racing start, a lingering socket after a fast
-     * stop/start, or any other listener — the host falls back to an
-     * OS-assigned loopback port instead of throwing `BindException`
-     * (P0-3: that exception escaped on a Default dispatcher and killed
-     * the process at launch).
+     * Idempotent, thread-safe start (P1.5-b4).
+     *
+     * The old flow closed-then-rebound `pickPort()`, and — worse — the
+     * CIO engine rethrows bind failures **asynchronously** inside its
+     * startup coroutine (`startupJob.completeExceptionally` + `throw`),
+     * whose scope derives from `GlobalScope` with NO
+     * `CoroutineExceptionHandler`. That async rethrow is the
+     * `java.net.BindException … DefaultDispatcher-worker-4` crash from
+     * video_1.mp4 00:07: catching the synchronous `start()` exception
+     * could NOT stop it.
+     *
+     * Fix, two layers:
+     *  1. every engine is built via `scope.embeddedServer(...)` with a
+     *     `SupervisorJob + CoroutineExceptionHandler`, so the SAME
+     *     exception is recorded here instead of reaching the default
+     *     uncaught handler;
+     *  2. bind **8787 first with no probe** (zero TOCTOU window); if it
+     *     is taken, stop that engine instance and bind `port = 0` —
+     *     atomic OS assignment — then publish the real port from
+     *     `resolvedConnectors()`.
      */
     fun start(registry: ToolRegistry): Result<Unit> {
         synchronized(startLock) {
-            if (embedded == null) {
-                return try {
-                    val token = newToken()
-                    val server = buildServer(registry)
-                    val port = pickPort()
-                    val engine = embeddedServer(CIO, host = "127.0.0.1", port = port) {
-                        bearerGate(token)
-                        mcpStreamableHttp(path = McpEndpoint.PATH) { server }
-                    }
-                    engine.start(wait = false)
-                    embedded = engine
-                    McpEndpoint.publish(token, port)
-                    lastError = null
-                    Result.success(Unit)
-                } catch (error: Exception) {
-                    lastError = error.message ?: error::class.java.simpleName
-                    Result.failure(error)
-                }
-            }
+            if (embedded != null) return Result.success(Unit)
+            val engine = tryStart(registry, McpEndpoint.PORT)
+                ?: tryStart(registry, 0)
+                ?: return Result.failure(
+                    IllegalStateException(
+                        "mcp host could not bind a loopback port" +
+                            (lastError?.let { ": $it" } ?: ""),
+                    ),
+                )
+            embedded = engine
+            lastError = null
+            return Result.success(Unit)
         }
-        // Already running (or just started above): idempotent.
-        return Result.success(Unit)
     }
 
     /**
-     * P0-3 probe: [McpEndpoint.PORT] when it can be bound right now,
-     * otherwise an OS-assigned loopback port (port 0) — the caller binds
-     * that port immediately under [startLock].
+     * One bind attempt on [port] (0 = OS-assigned). Returns null after
+     * stopping the failed engine instance and recording [lastError] —
+     * the caller falls through to the next attempt.
      */
-    internal fun pickPort(): Int {
-        try {
-            java.net.ServerSocket().use { probe ->
-                probe.reuseAddress = true
-                probe.bind(java.net.InetSocketAddress("127.0.0.1", McpEndpoint.PORT))
-                return McpEndpoint.PORT
+    private fun tryStart(registry: ToolRegistry, port: Int): EmbeddedServer<*, *>? {
+        val token = newToken()
+        val server = buildServer(registry)
+        // Swallowed async rethrows land here (diagnostics only — the
+        // synchronous path below reports the real failure).
+        val asyncErrors = ConcurrentLinkedQueue<Throwable>()
+        val scope = CoroutineScope(
+            SupervisorJob() + Dispatchers.Default +
+                CoroutineExceptionHandler { _, error -> asyncErrors.add(error) },
+        )
+        var started: EmbeddedServer<*, *>? = null
+        return try {
+            // `created` is a val — smart-cast-safe inside the lambdas
+            // below (a captured var would not smart-cast).
+            val created = scope.embeddedServer(CIO, host = "127.0.0.1", port = port) {
+                bearerGate(token)
+                mcpStreamableHttp(path = McpEndpoint.PATH) { server }
             }
-        } catch (_: java.net.BindException) {
-            // Occupied — fall through to an OS-assigned port.
-        }
-        // NOTE: `ServerSocket(0)` would bind in the CONSTRUCTOR, making
-        // the follow-up bind() throw "Already bound" — start with an
-        // UNBOUND socket (no-arg ctor) and bind port 0 once.
-        return java.net.ServerSocket().use { probe ->
-            probe.reuseAddress = true
-            probe.bind(java.net.InetSocketAddress("127.0.0.1", 0))
-            probe.localPort
+            started = created
+            // Non-suspend start → runBlockingBridge → startupJob.await():
+            // a bind failure throws HERE, synchronously, where we catch it.
+            created.start(wait = false)
+            val boundPort = runBlocking {
+                created.engine.resolvedConnectors()
+            }.firstOrNull()?.port ?: 0
+            if (boundPort <= 0) error("mcp host started but resolved no port")
+            hostScope = scope
+            McpEndpoint.publish(token, boundPort)
+            created
+        } catch (error: Throwable) {
+            // Mandate: cleanly stop THIS engine instance before retrying.
+            started?.let { failed ->
+                runCatching { failed.stop(gracePeriodMillis = 100, timeoutMillis = 500) }
+            }
+            runCatching { scope.cancel() }
+            val reported = asyncErrors.peek() ?: error
+            lastError = reported.message ?: reported::class.java.simpleName
+            null
         }
     }
 
     fun stop() {
         synchronized(startLock) {
             val engine = embedded ?: return
+            val scope = hostScope
             embedded = null
+            hostScope = null
             McpEndpoint.clear()
             runCatching { engine.stop(gracePeriodMillis = 500, timeoutMillis = 2_000) }
                 .onFailure { lastError = it.message }
+            scope?.cancel()
         }
     }
 
