@@ -580,11 +580,16 @@ private fun ProviderKeyDialog(
         ai.kubedroid.core.data.AuthProfileStore(context, vault)
     }
     var input by remember { mutableStateOf("") }
+    var baseUrl by remember { mutableStateOf("") }
     var profileName by remember { mutableStateOf("") }
     var profiles by remember { mutableStateOf(profileStore.list(option.key)) }
     val inspectorVm: InspectorViewModel = viewModel()
     val login by inspectorVm.login.collectAsStateWithLifecycle()
     val providerScript = remember(option.key) { loginScript(option.key) }
+    // Hoisted out of onClick lambdas: .current and stringResource are
+    // composable-context only.
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val accountName = stringResource(R.string.login_account_name)
     AlertDialog(
         onDismissRequest = { onDone(false) },
         title = { Text(stringResource(option.titleRes)) },
@@ -726,8 +731,9 @@ private fun ProviderKeyDialog(
                                         )
                                         Row {
                                             TextButton(onClick = {
-                                                val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-                                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(url))
+                                                clipboard.setText(
+                                                    androidx.compose.ui.text.AnnotatedString(url),
+                                                )
                                             }) { Text(stringResource(R.string.login_copy)) }
                                             TextButton(onClick = {
                                                 val intent = android.content.Intent(
@@ -753,12 +759,11 @@ private fun ProviderKeyDialog(
                                         color = MaterialTheme.colorScheme.primary,
                                     )
                                     TextButton(onClick = {
-                                        profileStore.saveAccount(
-                                            option.key,
-                                            stringResource(R.string.login_account_name),
-                                        )
-                                        profiles = profileStore.list(option.key)
-                                        inspectorVm.dismissLogin()
+                                        scope.launch {
+                                            profileStore.saveAccount(option.key, accountName)
+                                            profiles = profileStore.list(option.key)
+                                            inspectorVm.dismissLogin()
+                                        }
                                     }) { Text(stringResource(R.string.login_save_account)) }
                                 }
                                 LoginStatus.FAILED -> {
