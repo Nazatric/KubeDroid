@@ -90,13 +90,19 @@ class McpProbeTest {
         for (seconds in listOf(1, 8, 60, 600)) {
             val script = McpProbe.curlScript(seconds)
             val matches = Regex("-m (\\S+)").findAll(script).map { it.groupValues[1] }.toList()
-            assertEquals("two curl calls in script", 2, matches.size)
+            assertEquals("single curl invocation in script", 1, matches.size)
             for (token in matches) {
                 assertEquals("token for ${seconds}s", seconds.toString(), token)
                 assertTrue(token.all { it in '0'..'9' })
             }
             assertTrue(!script.contains("KUBE_CURL_TIMEOUT"))
         }
+        // P0-5: session handshake plumbing lives in the script itself.
+        val scripted = McpProbe.curlScript(8)
+        assertTrue(scripted.contains("-i"))
+        assertTrue(scripted.contains("Mcp-Session-Id: \$KUBE_PROBE_SESSION"))
+        assertTrue(scripted.contains("MCP-Protocol-Version: ${McpProbe.PROTOCOL_VERSION}"))
+        assertTrue(scripted.contains("Accept: application/json, text/event-stream"))
         // Budget conversion clamps to a sane ASCII range.
         assertEquals(8, McpProbe.timeoutSecondsFor(8_000L))
         assertEquals(1, McpProbe.timeoutSecondsFor(0L))

@@ -22,9 +22,16 @@ object McpEndpoint {
     var token: String? = null
         private set
 
-    fun publish(token: String) {
+    fun publish(token: String) = publish(token, PORT)
+
+    /**
+     * P0-3: the host may bind an OS-assigned port when 8787 is taken —
+     * publish the port it ACTUALLY bound so adapters, shared-brain sync
+     * and the inspector all talk to the live listener.
+     */
+    fun publish(token: String, port: Int) {
         this.token = token
-        this.url = "http://127.0.0.1:$PORT$PATH"
+        this.url = "http://127.0.0.1:$port$PATH"
     }
 
     fun clear() {

@@ -60,9 +60,15 @@ object McpProbe {
     }
 
     /**
-     * POST `initialize` then `tools/list` at [url]. [authHeader] is the full
-     * `Authorization: …` header value (or null). Accepts both plain JSON
-     * and SSE (`data:`) responses.
+     * Session-aware HTTP probe (P0-5): `initialize` → capture the
+     * `Mcp-Session-Id` response header (case-insensitive) →
+     * `notifications/initialized` → `tools/list`, the last two WITH the
+     * session header plus `MCP-Protocol-Version`. Ktor's
+     * `mcpStreamableHttp` is session-stateful: without the session id the
+     * server answers `{"code":-32000,"message":"Bad Request: Server not
+     * initialized"}` on tools/list. Accepts plain JSON and SSE (`data:`)
+     * bodies behind the `-i` header block. [authHeader] is the full
+     * `Authorization: …` header value (or null).
      */
     suspend fun probeHttp(
         exec: Exec,
@@ -71,6 +77,13 @@ object McpProbe {
         timeoutMs: Long = DEFAULT_TIMEOUT_MS,
     ): ProbeResult = withContext(Dispatchers.IO) {
         val started = System.currentTimeMillis()
+        val seconds = timeoutSecondsFor(timeoutMs)
+        fun env(session: String, body: String): Map<String, String> = mapOf(
+            "KUBE_PROBE_URL" to url,
+            "KUBE_PROBE_AUTH" to (authHeader ?: ""),
+            "KUBE_PROBE_SESSION" to session,
+            "KUBE_RPC_BODY" to body,
+        )
         try {
             val initBody = rpcBody(
                 id = 1,
@@ -88,20 +101,21 @@ object McpProbe {
                     ),
                 ),
             )
-            val initOut = exec.sh(
-                curlScript(timeoutSecondsFor(timeoutMs)),
-                mapOf(
-                    "KUBE_PROBE_URL" to url,
-                    "KUBE_PROBE_AUTH" to (authHeader ?: ""),
-                    "KUBE_RPC_BODY" to initBody,
-                ),
-            )
+            val initOut = exec.sh(curlScript(seconds), env(session = "", body = initBody))
+            val initStatus = parseHttpStatus(initOut)
             val initResponse = parseHttpBody(initOut)
                 ?: return@withContext ProbeResult(
                     ok = false,
                     latencyMs = System.currentTimeMillis() - started,
                     error = "initialize: no JSON in response: ${initOut.take(300)}",
                 )
+            if (initStatus != null && initStatus !in 200..299) {
+                return@withContext ProbeResult(
+                    ok = false,
+                    latencyMs = System.currentTimeMillis() - started,
+                    error = "initialize HTTP $initStatus: ${initOut.take(400)}",
+                )
+            }
             val error = initResponse["error"]
             if (error is JsonObject) {
                 return@withContext ProbeResult(
@@ -118,27 +132,51 @@ object McpProbe {
                     }.joinToString(" ")
                 }
 
+            // P0-5: the session id the server handed us — every follow-up
+            // request must echo it or stateless-looking calls get -32000.
+            val sessionId = parseSessionId(initOut) ?: ""
+
+            // Best effort: the initialized notification. A stateless server
+            // ignores it; a session-stateful one requires it before
+            // tools/list. Its body/headers are never the gate — tools/list
+            // below is.
+            val notifStatus = runCatching {
+                val notifOut = exec.sh(
+                    curlScript(seconds),
+                    env(session = sessionId, body = rpcNotification("notifications/initialized")),
+                )
+                parseHttpStatus(notifOut)
+            }.getOrNull()
+
             val listOut = exec.sh(
-                curlScript(timeoutSecondsFor(timeoutMs)),
-                mapOf(
-                    "KUBE_PROBE_URL" to url,
-                    "KUBE_PROBE_AUTH" to (authHeader ?: ""),
-                    "KUBE_RPC_BODY" to rpcBody(id = 2, method = "tools/list"),
-                ),
+                curlScript(seconds),
+                env(session = sessionId, body = rpcBody(id = 2, method = "tools/list")),
             )
+            val notifNote = notifStatus?.takeIf { it !in 200..299 }
+                ?.let { " (notifications/initialized HTTP $it)" }
+                ?: ""
+            val listStatus = parseHttpStatus(listOut)
             val listResponse = parseHttpBody(listOut)
                 ?: return@withContext ProbeResult(
                     ok = false,
                     latencyMs = System.currentTimeMillis() - started,
-                    error = "tools/list: no JSON in response: ${listOut.take(300)}",
+                    error = "tools/list: no JSON in response: ${listOut.take(300)}$notifNote",
                     serverInfo = serverInfo,
                 )
+            if (listStatus != null && listStatus !in 200..299) {
+                return@withContext ProbeResult(
+                    ok = false,
+                    latencyMs = System.currentTimeMillis() - started,
+                    error = "tools/list HTTP $listStatus: ${listOut.take(400)}$notifNote",
+                    serverInfo = serverInfo,
+                )
+            }
             val listError = listResponse["error"]
             if (listError is JsonObject) {
                 return@withContext ProbeResult(
                     ok = false,
                     latencyMs = System.currentTimeMillis() - started,
-                    error = "tools/list rejected: ${listError.toString().take(400)}",
+                    error = "tools/list rejected: ${listError.toString().take(400)}$notifNote",
                     serverInfo = serverInfo,
                 )
             }
@@ -271,6 +309,32 @@ object McpProbe {
             append('}')
         }
 
+    /** JSON-RPC notification (no id) — `notifications/initialized`. */
+    internal fun rpcNotification(method: String): String =
+        "{\"jsonrpc\":\"2.0\",\"method\":\"$method\"}"
+
+    /** First `HTTP/1.x 200 OK` status line of a `curl -i` block, if any. */
+    internal fun parseHttpStatus(raw: String): Int? {
+        for (line in raw.lineSequence()) {
+            val trimmed = line.trim()
+            if (trimmed.startsWith("HTTP/")) {
+                return trimmed.split(Regex("\\s+")).getOrNull(1)?.toIntOrNull()
+            }
+        }
+        return null
+    }
+
+    /** Case-insensitive `Mcp-Session-Id` response header (P0-5). */
+    internal fun parseSessionId(raw: String): String? {
+        for (line in raw.lineSequence()) {
+            val trimmed = line.trim()
+            if (trimmed.startsWith("Mcp-Session-Id:", ignoreCase = true)) {
+                return trimmed.substringAfter(':').trim().takeIf { it.isNotEmpty() }
+            }
+        }
+        return null
+    }
+
     /** Default probe budget as whole seconds — ASCII digits only. */
     const val DEFAULT_TIMEOUT_SECONDS: Int = 8
 
@@ -285,18 +349,21 @@ object McpProbe {
      */
     internal fun curlScript(timeoutSeconds: Int = DEFAULT_TIMEOUT_SECONDS): String {
         val seconds = timeoutSecondsFor(timeoutMs = timeoutSeconds * 1000L)
+        // ONE curl invocation; optional auth/session headers append via
+        // POSIX `set --` (no bash arrays — the container shell may be
+        // toybox/mksh). `-i` keeps the response headers so the probe can
+        // capture `Mcp-Session-Id` and the HTTP status. Secrets travel
+        // ONLY through env vars, never into the script text.
         return """
         set -e
+        set -- -sS -i -m $seconds -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream'
         if [ -n "${'$'}KUBE_PROBE_AUTH" ]; then
-          curl -sS -m $seconds -H 'Content-Type: application/json' \
-            -H 'Accept: application/json, text/event-stream' \
-            -H "${'$'}KUBE_PROBE_AUTH" \
-            -d "${'$'}KUBE_RPC_BODY" "${'$'}KUBE_PROBE_URL"
-        else
-          curl -sS -m $seconds -H 'Content-Type: application/json' \
-            -H 'Accept: application/json, text/event-stream' \
-            -d "${'$'}KUBE_RPC_BODY" "${'$'}KUBE_PROBE_URL"
+          set -- "${'$'}@" -H "${'$'}KUBE_PROBE_AUTH"
         fi
+        if [ -n "${'$'}KUBE_PROBE_SESSION" ]; then
+          set -- "${'$'}@" -H "Mcp-Session-Id: ${'$'}KUBE_PROBE_SESSION" -H "MCP-Protocol-Version: $PROTOCOL_VERSION"
+        fi
+        curl "${'$'}@" -d "${'$'}KUBE_RPC_BODY" "${'$'}KUBE_PROBE_URL"
     """.trimIndent()
     }
 

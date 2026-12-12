@@ -40,6 +40,13 @@ object KubedroidMcpHost {
 
     private val random = SecureRandom()
 
+    /**
+     * P0-3: start/stop are serialized — the eager start in
+     * `KubeDroidApp.onCreate` and the service-attached watcher used to
+     * race a check-then-act on [embedded], double-binding 8787.
+     */
+    private val startLock = Any()
+
     @Volatile
     private var embedded: EmbeddedServer<*, *>? = null
 
@@ -49,33 +56,71 @@ object KubedroidMcpHost {
 
     fun isRunning(): Boolean = embedded != null
 
-    /** Idempotent start: publishes [McpEndpoint] then binds the loopback server. */
+    /**
+     * Idempotent, thread-safe start: publishes [McpEndpoint] (with the
+     * ACTUAL bound port) then binds the loopback server. When 8787 is
+     * already taken — a racing start, a lingering socket after a fast
+     * stop/start, or any other listener — the host falls back to an
+     * OS-assigned loopback port instead of throwing `BindException`
+     * (P0-3: that exception escaped on a Default dispatcher and killed
+     * the process at launch).
+     */
     fun start(registry: ToolRegistry): Result<Unit> {
-        if (embedded != null) return Result.success(Unit)
-        return try {
-            val token = newToken()
-            val server = buildServer(registry)
-            val engine = embeddedServer(CIO, host = "127.0.0.1", port = McpEndpoint.PORT) {
-                bearerGate(token)
-                mcpStreamableHttp(path = McpEndpoint.PATH) { server }
+        synchronized(startLock) {
+            if (embedded == null) {
+                return try {
+                    val token = newToken()
+                    val server = buildServer(registry)
+                    val port = pickPort()
+                    val engine = embeddedServer(CIO, host = "127.0.0.1", port = port) {
+                        bearerGate(token)
+                        mcpStreamableHttp(path = McpEndpoint.PATH) { server }
+                    }
+                    engine.start(wait = false)
+                    embedded = engine
+                    McpEndpoint.publish(token, port)
+                    lastError = null
+                    Result.success(Unit)
+                } catch (error: Exception) {
+                    lastError = error.message ?: error::class.java.simpleName
+                    Result.failure(error)
+                }
             }
-            engine.start(wait = false)
-            embedded = engine
-            McpEndpoint.publish(token)
-            lastError = null
-            Result.success(Unit)
-        } catch (error: Exception) {
-            lastError = error.message ?: error::class.java.simpleName
-            Result.failure(error)
+        }
+        // Already running (or just started above): idempotent.
+        return Result.success(Unit)
+    }
+
+    /**
+     * P0-3 probe: [McpEndpoint.PORT] when it can be bound right now,
+     * otherwise an OS-assigned loopback port (port 0) — the caller binds
+     * that port immediately under [startLock].
+     */
+    internal fun pickPort(): Int {
+        try {
+            java.net.ServerSocket().use { probe ->
+                probe.reuseAddress = true
+                probe.bind(java.net.InetSocketAddress("127.0.0.1", McpEndpoint.PORT))
+                return McpEndpoint.PORT
+            }
+        } catch (_: java.net.BindException) {
+            // Occupied — fall through to an OS-assigned port.
+        }
+        return java.net.ServerSocket(0).use { probe ->
+            probe.reuseAddress = true
+            probe.bind(java.net.InetSocketAddress("127.0.0.1", 0))
+            probe.localPort
         }
     }
 
     fun stop() {
-        val engine = embedded ?: return
-        embedded = null
-        McpEndpoint.clear()
-        runCatching { engine.stop(gracePeriodMillis = 500, timeoutMillis = 2_000) }
-            .onFailure { lastError = it.message }
+        synchronized(startLock) {
+            val engine = embedded ?: return
+            embedded = null
+            McpEndpoint.clear()
+            runCatching { engine.stop(gracePeriodMillis = 500, timeoutMillis = 2_000) }
+                .onFailure { lastError = it.message }
+        }
     }
 
     /** Exposed for tests: fresh 256-bit base64url token. */

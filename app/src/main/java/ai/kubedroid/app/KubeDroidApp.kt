@@ -86,8 +86,27 @@ class KubeDroidApp : Application() {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             recordCrash(thread, error)
+            if (containsBindException(error)) {
+                // P0-3: a BindException (loopback MCP port race) escapes on
+                // a Ktor/dispatcher thread — record it but NEVER hand it to
+                // the system handler, which would kill the process. The
+                // host re-probes its port on the next start.
+                Log.e(TAG, "BindException swallowed (process kept alive)", error)
+                return@setDefaultUncaughtExceptionHandler
+            }
             previous?.uncaughtException(thread, error)
         }
+    }
+
+    /** Walks the cause chain — Ktor wraps engine bind failures. */
+    private fun containsBindException(error: Throwable): Boolean {
+        var current: Throwable? = error
+        val seen = mutableSetOf<Throwable>()
+        while (current != null && seen.add(current)) {
+            if (current is java.net.BindException) return true
+            current = current.cause
+        }
+        return false
     }
 
     private fun recordCrash(thread: Thread, error: Throwable) {
