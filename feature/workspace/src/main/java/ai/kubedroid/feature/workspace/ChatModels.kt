@@ -28,6 +28,8 @@ data class ToolCard(
     val status: AgentEvent.ToolCall.Status,
     val output: String? = null,
     val isError: Boolean = false,
+    /** Wall-clock duration of the tool call once it finished (Phase B timeline). */
+    val durationMs: Long? = null,
 )
 
 @Immutable

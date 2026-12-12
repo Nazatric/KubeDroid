@@ -119,7 +119,9 @@ fun Composer(
                     onValueChange = { draft = it },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 40.dp, max = 150.dp),
+                        // Phase B: 1–5 auto-expanding lines, then scroll —
+                        // the composer NEVER takes a weight of the screen.
+                        .heightIn(min = 40.dp, max = 140.dp),
                     textStyle = MaterialTheme.typography.bodyMedium.copy(
                         color = MaterialTheme.colorScheme.onSurface,
                     ),
@@ -127,7 +129,7 @@ fun Composer(
                         MaterialTheme.colorScheme.primary,
                     ),
                     minLines = 1,
-                    maxLines = 6,
+                    maxLines = 5,
                     decorationBox = { inner ->
                         Box {
                             if (draft.isEmpty()) {
@@ -197,7 +199,7 @@ fun Composer(
                             label = {
                                 Text(
                                     text = stringResource(
-                                        R.string.effort_label,
+                                        R.string.composer_thinking,
                                         effortDisplay(effort),
                                     ),
                                     style = MaterialTheme.typography.labelMedium,
@@ -267,7 +269,7 @@ fun Composer(
 }
 
 /** Keeps long model names to one chip line without ellipsis mid-word. */
-private fun shortModelName(displayName: String): String =
+internal fun shortModelName(displayName: String): String =
     displayName.take(22).let { if (displayName.length > 22) "$it…" else it }
 
 /** Cycles the five engine-normalized efforts (ARCHITECTURE §5). */

@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -34,7 +32,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import ai.kubedroid.core.agentbridge.EngineId
 import ai.kubedroid.core.design.R as DesignR
 
 /**
@@ -53,7 +50,8 @@ import ai.kubedroid.core.design.R as DesignR
 fun WorkspaceTopBar(
     state: WorkspaceUiState,
     error: WorkspaceError?,
-    onEngineSelected: (EngineId) -> Unit,
+    onMenuClick: () -> Unit,
+    onModelPillClick: () -> Unit,
     onSettingsClick: () -> Unit,
     onRetry: () -> Unit,
     onDismissError: () -> Unit,
@@ -73,10 +71,20 @@ fun WorkspaceTopBar(
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                EngineSelector(
-                    label = state.engineLabel,
+                IconButton(
+                    onClick = onMenuClick,
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(DesignR.drawable.menu),
+                        contentDescription = stringResource(R.string.workspace_menu),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                ModelPill(
+                    state = state,
                     healthy = error == null,
-                    onEngineSelected = onEngineSelected,
+                    onClick = onModelPillClick,
                 )
                 Spacer(modifier = Modifier.size(4.dp))
                 Row(
@@ -140,53 +148,59 @@ fun WorkspaceTopBar(
     }
 }
 
-/** Engine pill with a dropdown to switch engines + session status dot. */
+/**
+ * Active model & engine pill (Phase B): short model name + chevron,
+ * a live status dot, and the FREE/API source tag — one tap opens the
+ * unified model & account picker.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun EngineSelector(
-    label: String,
+private fun ModelPill(
+    state: WorkspaceUiState,
     healthy: Boolean,
-    onEngineSelected: (EngineId) -> Unit,
+    onClick: () -> Unit,
 ) {
-    var menuOpen by remember { mutableStateOf(false) }
+    val model = state.selectedModel
+    val label = model?.let { shortModelName(it.displayName) }
+        ?: state.engineLabel.ifBlank { stringResource(R.string.engine_opencode) }
+    val isFree = model?.isFree == true
+    val sourceTag = when {
+        model == null -> null
+        isFree -> stringResource(R.string.model_source_free)
+        else -> stringResource(R.string.model_source_api)
+    }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box {
-            FilterChip(
-                selected = true,
-                onClick = { menuOpen = true },
-                label = {
-                    Text(
-                        text = label.ifBlank { stringResource(R.string.engine_opencode) },
-                        style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+        FilterChip(
+            selected = true,
+            onClick = onClick,
+            label = {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            trailingIcon = {
+                Icon(
+                    painter = painterResource(DesignR.drawable.chevron_down),
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                )
+            },
+        )
+        if (sourceTag != null) {
+            Text(
+                text = sourceTag,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (isFree) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
                 },
-                trailingIcon = {
-                    Icon(
-                        painter = painterResource(DesignR.drawable.chevron_down),
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                    )
-                },
+                modifier = Modifier.padding(start = 6.dp),
             )
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.engine_opencode)) },
-                    onClick = {
-                        menuOpen = false
-                        onEngineSelected(EngineId.OPENCODE)
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.engine_claude)) },
-                    onClick = {
-                        menuOpen = false
-                        onEngineSelected(EngineId.CLAUDE_CODE)
-                    },
-                )
-            }
         }
         Box(
             modifier = Modifier

@@ -72,6 +72,7 @@ fun WorkspaceScreen(
     val sandboxState by SandboxRuntime.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var stagedAttachments by remember { mutableStateOf<List<String>>(emptyList()) }
+    var menuOpen by remember { mutableStateOf(false) }
     // Read-only Live Spectator (Milestone 5): frames in, nothing injected.
     var spectator by remember { mutableStateOf(SpectatorState()) }
 
@@ -99,7 +100,8 @@ fun WorkspaceScreen(
             WorkspaceTopBar(
                 state = state,
                 error = error,
-                onEngineSelected = viewModel::switchEngine,
+                onMenuClick = { menuOpen = true },
+                onModelPillClick = { viewModel.chat.openSheet(WorkspaceUiState.Sheet.MODELS) },
                 onSettingsClick = onOpenSettings,
                 onRetry = viewModel::retry,
                 onDismissError = viewModel::dismissError,
@@ -127,26 +129,13 @@ fun WorkspaceScreen(
             if (state.items.isEmpty()) {
                 WorkspaceEmptyState(
                     engineLabel = state.engineLabel,
-                    onCommands = { viewModel.chat.openSheet(WorkspaceUiState.Sheet.SLASH) },
-                    onSwitchEngine = {
-                        val target = if (state.engineLabel == opencodeLabel) {
-                            EngineId.CLAUDE_CODE
-                        } else {
-                            EngineId.OPENCODE
-                        }
-                        viewModel.switchEngine(target)
-                    },
-                    onPreview = {
-                        if (spectator.surface == SpectatorState.Surface.CLOSED) {
-                            val pkg = runCatching { ApkPackageManager.runningPackages().firstOrNull() }
-                                .getOrNull()
-                            val now = System.currentTimeMillis()
-                            spectator = if (pkg != null) {
-                                spectator.openApk(pkg, now)
-                            } else {
-                                spectator.openLinux(now)
-                            }
-                        }
+                    modelSummary = state.selectedModel?.let {
+                        shortModelName(it.displayName)
+                    } ?: stringResource(R.string.model_pick),
+                    onNewTask = { viewModel.slashClear() },
+                    onPickFolder = { onOpenSettings() },
+                    onSwitchModel = {
+                        viewModel.chat.openSheet(WorkspaceUiState.Sheet.MODELS)
                     },
                     modifier = Modifier.weight(1f),
                 )
@@ -194,6 +183,36 @@ fun WorkspaceScreen(
                 lines = shellLines,
                 onToggle = viewModel.chat::setShellOpen,
                 onRun = SandboxRuntime::runShell,
+            )
+        }
+    }
+
+    if (menuOpen) {
+        ModalBottomSheet(
+            onDismissRequest = { menuOpen = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            WorkspaceMenuSheet(
+                workspacePath = "/workspace",
+                engineLabel = state.engineLabel,
+                onNewTask = {
+                    viewModel.slashClear()
+                    menuOpen = false
+                },
+                onSwitchEngine = { engine ->
+                    viewModel.switchEngine(engine)
+                    menuOpen = false
+                },
+                onPickFolder = {
+                    // Phase C2 mounts the picked folder at /workspace/project.
+                    menuOpen = false
+                    onOpenSettings()
+                },
+                onOpenSettings = {
+                    menuOpen = false
+                    onOpenSettings()
+                },
+                onClose = { menuOpen = false },
             )
         }
     }
@@ -284,9 +303,10 @@ fun WorkspaceScreen(
 @Composable
 private fun WorkspaceEmptyState(
     engineLabel: String,
-    onCommands: () -> Unit,
-    onSwitchEngine: () -> Unit,
-    onPreview: () -> Unit,
+    modelSummary: String,
+    onNewTask: () -> Unit,
+    onPickFolder: () -> Unit,
+    onSwitchModel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -319,19 +339,25 @@ private fun WorkspaceEmptyState(
             color = MaterialTheme.colorScheme.outline,
             textAlign = TextAlign.Center,
         )
+        Text(
+            text = modelSummary,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.outline,
+            textAlign = TextAlign.Center,
+        )
         Spacer(modifier = Modifier.height(24.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AssistChip(
-                onClick = onCommands,
-                label = { Text(stringResource(R.string.sheet_slash)) },
+                onClick = onNewTask,
+                label = { Text(stringResource(R.string.empty_quick_new_task)) },
             )
             AssistChip(
-                onClick = onSwitchEngine,
-                label = { Text(stringResource(R.string.switch_engine)) },
+                onClick = onPickFolder,
+                label = { Text(stringResource(R.string.empty_quick_pick_folder)) },
             )
             AssistChip(
-                onClick = onPreview,
-                label = { Text(stringResource(R.string.workspace_preview)) },
+                onClick = onSwitchModel,
+                label = { Text(stringResource(R.string.empty_quick_switch_model)) },
             )
         }
     }

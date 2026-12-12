@@ -31,6 +31,8 @@ class ChatController(
     private var lastUserKey: String = ""
     private var assistantKey: String = ""
     private var errorAttempt = 0
+    /** Tool id -> first RUNNING timestamp, for the timeline duration. */
+    private val toolStartedAt = mutableMapOf<String, Long>()
 
     fun attach(engine: AgentEngine, sessionId: String) {
         this.engine = engine
@@ -223,6 +225,9 @@ class ChatController(
                     if (index >= 0) {
                         val msg = items[index] as AssistantMessage
                         val existing = msg.tools.indexOfFirst { it.id == event.id }
+                        val now = System.currentTimeMillis()
+                        val started = toolStartedAt.getOrPut(event.id) { now }
+                        val finished = event.status != AgentEvent.ToolCall.Status.RUNNING
                         val card = ToolCard(
                             id = event.id,
                             name = event.name,
@@ -230,6 +235,11 @@ class ChatController(
                             status = event.status,
                             output = if (existing >= 0) msg.tools[existing].output else null,
                             isError = event.status == AgentEvent.ToolCall.Status.ERROR,
+                            durationMs = if (finished) {
+                                toolStartedAt.remove(event.id)?.let { now - it }
+                            } else {
+                                null
+                            },
                         )
                         items[index] = if (existing >= 0) {
                             msg.copy(tools = msg.tools.toMutableList().apply { set(existing, card) })

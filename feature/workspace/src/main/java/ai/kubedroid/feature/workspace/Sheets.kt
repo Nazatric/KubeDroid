@@ -3,8 +3,15 @@ package ai.kubedroid.feature.workspace
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Icon
+import androidx.compose.ui.res.painterResource
+import ai.kubedroid.core.agentbridge.EngineId
+import ai.kubedroid.core.design.R as DesignR
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.HorizontalDivider
@@ -165,5 +172,137 @@ private fun SlashRow(command: String, description: String, onClick: () -> Unit) 
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/**
+ * Phase B session/workspace drawer: the active workspace folder, New
+ * Task, the engine switcher (OpenCode / Claude Code) and Settings —
+ * everything the session menu owns, in one thumb-first sheet.
+ */
+@Composable
+fun WorkspaceMenuSheet(
+    workspacePath: String,
+    engineLabel: String,
+    onNewTask: () -> Unit,
+    onSwitchEngine: (EngineId) -> Unit,
+    onPickFolder: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onClose: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+        Text(
+            text = stringResource(R.string.menu_title),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+        MenuRow(
+            icon = DesignR.drawable.folder,
+            title = workspacePath,
+            subtitle = stringResource(R.string.menu_workspace_folder),
+            monospace = true,
+            onClick = onClose,
+        )
+        MenuRow(
+            icon = DesignR.drawable.plus,
+            title = stringResource(R.string.menu_new_task),
+            subtitle = stringResource(R.string.menu_new_task_hint),
+            onClick = onNewTask,
+        )
+        MenuRow(
+            icon = DesignR.drawable.terminal,
+            title = stringResource(R.string.menu_pick_folder),
+            subtitle = stringResource(R.string.menu_pick_folder_hint),
+            onClick = onPickFolder,
+        )
+        Text(
+            text = stringResource(R.string.menu_engine_section),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 16.dp, top = 8.dp, bottom = 2.dp),
+        )
+        val opencode = stringResource(R.string.engine_opencode)
+        val claude = stringResource(R.string.engine_claude)
+        MenuRow(
+            icon = DesignR.drawable.box,
+            title = opencode,
+            selected = engineLabel == opencode,
+            onClick = { onSwitchEngine(EngineId.OPENCODE) },
+        )
+        MenuRow(
+            icon = DesignR.drawable.sparkles,
+            title = claude,
+            selected = engineLabel == claude,
+            onClick = { onSwitchEngine(EngineId.CLAUDE_CODE) },
+        )
+        MenuRow(
+            icon = DesignR.drawable.settings,
+            title = stringResource(R.string.workspace_settings),
+            onClick = onOpenSettings,
+        )
+    }
+}
+
+@Composable
+private fun MenuRow(
+    icon: Int,
+    title: String,
+    subtitle: String? = null,
+    selected: Boolean = false,
+    monospace: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            painter = painterResource(icon),
+            contentDescription = null,
+            modifier = Modifier.size(20.dp),
+            tint = if (selected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                fontFamily = if (monospace) {
+                    androidx.compose.ui.text.font.FontFamily.Monospace
+                } else {
+                    null
+                },
+            )
+            subtitle?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+        }
+        if (selected) {
+            Icon(
+                painter = painterResource(DesignR.drawable.check),
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        }
     }
 }
