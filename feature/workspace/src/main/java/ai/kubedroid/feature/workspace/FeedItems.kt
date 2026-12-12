@@ -318,7 +318,7 @@ private fun ToolCardRow(tool: ToolCard) {
 
 /** One-line summary of a tool payload for the collapsed timeline. */
 internal fun toolSummary(inputJson: String): String {
-    val command = Regex(""""command"\\s*:\\s*"([^"]*)"""").find(inputJson)?.groupValues?.get(1)
+    val command = Regex(""""command"\s*:\s*"([^"]*)"""").find(inputJson)?.groupValues?.get(1)
     val raw = command ?: inputJson
         .trim()
         .trimStart('{')
