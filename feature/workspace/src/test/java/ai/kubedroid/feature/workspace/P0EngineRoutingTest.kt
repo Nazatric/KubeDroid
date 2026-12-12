@@ -11,7 +11,6 @@ import ai.kubedroid.core.agentbridge.ReasoningEffort
 import ai.kubedroid.core.agentbridge.AgentMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -105,7 +104,10 @@ class P0EngineRoutingTest {
             id = "deepseek-v4.1-flash-free",
             displayName = "DeepSeek V4.1 Flash Free",
         )
-        val chat = ChatController(TestScope())
+        // The controller must share THIS runTest scope — a fresh
+        // TestScope() would own a different scheduler and
+        // advanceUntilIdle() here would never run its jobs.
+        val chat = ChatController(this)
         val claude = RecordingEngine(EngineId.CLAUDE_CODE)
         val opencode = RecordingEngine(EngineId.OPENCODE)
 
@@ -143,7 +145,7 @@ class P0EngineRoutingTest {
     @Test
     fun `picked free model exposes its thinking levels in WorkspaceUiState`() = runTest {
         val flint = freeFlint()
-        val chat = ChatController(TestScope())
+        val chat = ChatController(this)
         chat.selectModel(flint)
 
         val selected = chat.state.value.selectedModel
