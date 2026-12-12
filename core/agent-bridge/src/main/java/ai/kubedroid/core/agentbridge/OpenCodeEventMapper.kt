@@ -70,7 +70,14 @@ class OpenCodeEventMapper(
 
             // ---------- OpenCode v2.5.1 (openapi.json@v2.5.1) ----------
             type == "session.text.delta" -> props.string("delta")?.let { delta ->
-                if (delta.isNotEmpty()) events += AgentEvent.TextDelta(delta)
+                if (delta.isNotEmpty()) {
+                    events += AgentEvent.TextDelta(delta)
+                    // Track the streamed prefix so the .ended snapshot
+                    // contributes only the missing suffix (never a
+                    // duplicated full reply).
+                    val key = props.string("assistantMessageID") ?: "text"
+                    textEmitted[key] = (textEmitted[key] ?: "") + delta
+                }
             }
 
             type == "session.text.ended" -> props.string("text")?.let { full ->
@@ -81,7 +88,11 @@ class OpenCodeEventMapper(
             }
 
             type == "session.reasoning.delta" -> props.string("delta")?.let { delta ->
-                if (delta.isNotEmpty()) events += AgentEvent.Thinking(delta, 0L, null)
+                if (delta.isNotEmpty()) {
+                    events += AgentEvent.Thinking(delta, 0L, null)
+                    val key = props.string("assistantMessageID") ?: "reasoning"
+                    thinkingEmitted[key] = (thinkingEmitted[key] ?: "") + delta
+                }
             }
 
             type == "session.reasoning.ended" -> props.string("text")?.let { full ->
