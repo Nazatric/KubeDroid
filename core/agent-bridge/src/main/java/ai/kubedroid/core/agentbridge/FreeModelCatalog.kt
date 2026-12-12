@@ -72,6 +72,7 @@ object FreeModelCatalog {
                 contextWindow = obj.contextWindow(),
                 reasoning = reasoningNode?.bool("supported") ?: obj.bool("reasoning") ?: false,
                 reasoningEfforts = reasoningEfforts(obj, reasoningNode),
+                sourceEngine = EngineId.OPENCODE,
             )
         }
         return out

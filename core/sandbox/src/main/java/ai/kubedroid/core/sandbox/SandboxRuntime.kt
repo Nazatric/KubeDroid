@@ -121,6 +121,15 @@ object SandboxRuntime {
     }
 
     /**
+     * P0-4: Live Preview "Start Desktop" — idempotent revive of the
+     * guest session + Xvfb :1 + openbox when the desktop is not running.
+     */
+    suspend fun ensureDesktop() {
+        if (!initialized) return
+        withContext(Dispatchers.IO) { pipeline.ensureRuntimeSession() }
+    }
+
+    /**
      * Stop action (notification button): kills pipeline, shell and desktop
      * children, then tears the foreground service down.
      */

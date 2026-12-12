@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -52,21 +53,49 @@ class OpenCodeAdapter(
     private var sharedBrainNote: String? = null
     private val serveLog = StringBuilder()
 
+    /**
+     * P0-4: every boot goes through this mutex — the Workspace start,
+     * a model refresh and a prompt may all discover `prefix == null`
+     * at once; two concurrent boots would spawn two `opencode serve`.
+     */
+    private val bootMutex = kotlinx.coroutines.sync.Mutex()
+
     private val baseUrl: String get() = "http://127.0.0.1:$port${prefix ?: ""}"
 
     override suspend fun boot(): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            password = vault.get(VaultKeys.OPENCODE_SERVER_PASSWORD)
-                ?: error("opencode server password missing from vault")
-            val secrets = readProviderSecrets()
-            providerConfigNote = syncProviderConfig(secrets)
-            sharedBrainNote = syncSharedBrain()
-            ensureServe(
-                extraEnv = ProviderConfigSync.providerEnv(secrets) + McpEndpoint.launchEnv(),
+        bootMutex.withLock {
+            runCatching {
+                password = vault.get(VaultKeys.OPENCODE_SERVER_PASSWORD)
+                    ?: error("opencode server password missing from vault")
+                val secrets = readProviderSecrets()
+                providerConfigNote = syncProviderConfig(secrets)
+                sharedBrainNote = syncSharedBrain()
+                ensureServe(
+                    extraEnv = ProviderConfigSync.providerEnv(secrets) + McpEndpoint.launchEnv(),
+                )
+                probePrefix()
+                lastBootError = null
+            }.onFailure { lastBootError = it.message ?: it::class.java.simpleName }
+        }
+    }
+
+    /**
+     * P0-4: `listModels`/`newSession`/`send` auto-boot instead of
+     * throwing `IllegalStateException: opencode adapter not booted (no
+     * cached path prefix)` — the exact on-device banner. On failure the
+     * error carries the REAL serve stderr tail for the UI.
+     */
+    private suspend fun ensureBooted() {
+        if (prefix != null) return
+        val result = boot()
+        if (result.isFailure) {
+            val log = synchronized(serveLog) { serveLog.toString().take(600) }
+            val reason = result.exceptionOrNull()?.message ?: "unknown boot failure"
+            error(
+                if (log.isEmpty()) "opencode serve boot failed: $reason"
+                else "opencode serve boot failed: $reason | stderr: $log",
             )
-            probePrefix()
-            lastBootError = null
-        }.onFailure { lastBootError = it.message ?: it::class.java.simpleName }
+        }
     }
 
     /** Snapshot of every provider secret the settings UI can write. */
@@ -136,22 +165,27 @@ class OpenCodeAdapter(
             extraEnv = extraEnv,
         )
         val process = spawn(command)
-        // Drain stderr on a daemon thread so health() can quote a real
-        // reason when boot fails.
-        Thread {
-            try {
-                process.errorStream.bufferedReader().use { reader: BufferedReader ->
-                    while (true) {
-                        val line = reader.readLine() ?: break
-                        synchronized(serveLog) {
-                            if (serveLog.length < 8_000) serveLog.appendLine(line)
+        // Drain stderr AND stdout on daemon threads so health()/banner can
+        // quote the REAL serve output when boot fails (P0-4: the device
+        // only ever showed the derived "not booted" exception).
+        fun drain(stream: java.io.InputStream, label: String) {
+            Thread {
+                try {
+                    stream.bufferedReader().use { reader: BufferedReader ->
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            synchronized(serveLog) {
+                                if (serveLog.length < 8_000) serveLog.appendLine(line)
+                            }
                         }
                     }
+                } catch (_: Exception) {
+                    // Stream closed when the process dies — log captured.
                 }
-            } catch (_: Exception) {
-                // Stream closed when the process dies — log already captured.
-            }
-        }.apply { isDaemon = true; name = "opencode-serve-log" }.start()
+            }.apply { isDaemon = true; name = label }.start()
+        }
+        drain(process.errorStream, "opencode-serve-stderr")
+        drain(process.inputStream, "opencode-serve-stdout")
         serveProcess = process
     }
 
@@ -190,7 +224,7 @@ class OpenCodeAdapter(
     }
 
     override suspend fun listModels(): List<ModelRef> = withContext(Dispatchers.IO) {
-        requirePrefix()
+        ensureBooted()
         val headers = OpenCodeProtocol.authHeaders(password)
         val merged = LinkedHashMap<String, kotlinx.serialization.json.JsonElement>()
         for (path in listOf("/provider", "/config/providers", "/model")) {
@@ -203,12 +237,26 @@ class OpenCodeAdapter(
                 for ((key, value) in element) merged.putIfAbsent(key, value)
             }
         }
-        if (merged.isEmpty()) error("opencode model endpoints returned no data")
-        OpenCodeProtocol.parseModels(JsonObject(merged))
+        val live = if (merged.isEmpty()) {
+            emptyList()
+        } else {
+            OpenCodeProtocol.parseModels(JsonObject(merged))
+        }
+        // P0-4: OpenCode ALWAYS ships the no-login Free catalog — live
+        // endpoint models first, the fetched free catalog merged in as
+        // the guaranteed fallback (deduped by provider/id).
+        val free = runCatching { FreeModelCatalog.fetch() }.getOrDefault(emptyList())
+        if (live.isEmpty() && free.isEmpty()) {
+            error("opencode model endpoints returned no data")
+        }
+        val out = LinkedHashMap<String, ModelRef>()
+        for (model in live) out.putIfAbsent("${model.provider}/${model.id}", model)
+        for (model in free) out.putIfAbsent("${model.provider}/${model.id}", model)
+        out.values.toList()
     }
 
     override suspend fun newSession(projectDir: String): String = withContext(Dispatchers.IO) {
-        requirePrefix()
+        ensureBooted()
         val headers = OpenCodeProtocol.authHeaders(password)
         val body = json.encodeToString(
             JsonObject.serializer(),
@@ -231,6 +279,21 @@ class OpenCodeAdapter(
         effort: ReasoningEffort?,
         mode: AgentMode,
     ): Flow<AgentEvent> = flow {
+        // P0-4: a prompt auto-boots the serve instead of failing with
+        // "no cached path prefix" — boot errors surface with the REAL
+        // serve stderr tail.
+        try {
+            ensureBooted()
+        } catch (error: Exception) {
+            emit(
+                AgentEvent.Failed(
+                    code = "opencode_boot",
+                    detail = error.message ?: error::class.java.simpleName,
+                    retryable = true,
+                ),
+            )
+            return@flow
+        }
         if (prefix == null) {
             emit(
                 AgentEvent.Failed(
@@ -366,7 +429,7 @@ class OpenCodeAdapter(
 
     override suspend fun compact(sessionId: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            requirePrefix()
+            ensureBooted()
             val headers = OpenCodeProtocol.authHeaders(password)
             val result = transport.post("$baseUrl/session/$sessionId/compact", headers, "{}")
             if (result.status !in 200..299) {
@@ -410,10 +473,6 @@ class OpenCodeAdapter(
         }
         serveProcess = null
         prefix = null
-    }
-
-    private fun requirePrefix() {
-        if (prefix == null) error("opencode adapter not booted (no cached path prefix)")
     }
 
     private fun requirePrefixOrNull(): String? = prefix

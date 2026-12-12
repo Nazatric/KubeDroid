@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
@@ -27,6 +28,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +46,7 @@ import ai.kubedroid.core.sandbox.SandboxPaths
 import ai.kubedroid.core.sandbox.SandboxRuntime
 import java.util.UUID
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Read-only Live Spectator: header (surface chips, READ-ONLY pill,
@@ -103,7 +106,7 @@ fun LivePreviewSheet(
     val header = when (state.surface) {
         SpectatorState.Surface.APK -> state.apkPackage
             ?: stringResource(R.string.preview_apk)
-        SpectatorState.Surface.LINUX -> "Xvfb :1 ·1600×2400"
+        SpectatorState.Surface.LINUX -> "Xvfb :1 · 1280×720"
         SpectatorState.Surface.CLOSED -> stringResource(R.string.preview_idle)
     }
 
@@ -205,18 +208,49 @@ fun LivePreviewSheet(
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
-                    Text(
-                        text = when {
-                            state.surface == SpectatorState.Surface.APK ->
-                                stringResource(R.string.preview_hint_apk)
-                            state.surface == SpectatorState.Surface.LINUX ->
-                                stringResource(R.string.preview_hint_linux)
-                            stale -> stringResource(R.string.preview_stale)
-                            else -> stringResource(R.string.preview_idle)
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = when {
+                                state.surface == SpectatorState.Surface.APK ->
+                                    stringResource(R.string.preview_hint_apk)
+                                state.surface == SpectatorState.Surface.LINUX ->
+                                    stringResource(R.string.preview_hint_linux)
+                                stale -> stringResource(R.string.preview_stale)
+                                else -> stringResource(R.string.preview_idle)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        // P0-4: a WORKING action instead of dead text —
+                        // brings up the guest session + Xvfb :1 + openbox.
+                        if (state.surface == SpectatorState.Surface.LINUX) {
+                            val scope = rememberCoroutineScope()
+                            var starting by remember { mutableStateOf(false) }
+                            Button(
+                                enabled = !starting,
+                                onClick = {
+                                    starting = true
+                                    scope.launch {
+                                        runCatching { SandboxRuntime.ensureDesktop() }
+                                        starting = false
+                                    }
+                                },
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        if (starting) {
+                                            R.string.preview_starting_desktop
+                                        } else {
+                                            R.string.preview_start_desktop
+                                        },
+                                    ),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

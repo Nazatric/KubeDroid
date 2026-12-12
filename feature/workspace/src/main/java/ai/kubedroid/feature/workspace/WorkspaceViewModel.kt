@@ -108,6 +108,13 @@ class WorkspaceViewModel(
         }
     }
 
+    /**
+     * Set when a cross-engine quota/picker switch must resume the
+     * interrupted turn on the new engine (P0-6: switch in 1 tap on
+     * quota — including across engines).
+     */
+    private var resumeAfterSwitch = false
+
     /** Engine pill: abort the active turn, boot the other runtime, resume. */
     fun switchEngine(target: EngineId) {
         if (target == currentEngineId) return
@@ -115,11 +122,19 @@ class WorkspaceViewModel(
         if (chat.state.value.streaming) chat.abort()
         viewModelScope.launch(crashHandler) {
             try {
-                val adapter = ensureAdapter(target) ?: return@launch
+                val adapter = ensureAdapter(target) ?: run {
+                    resumeAfterSwitch = false
+                    return@launch
+                }
                 attachEngine(target, adapter)
                 pendingSwitch = null
                 reportHealth(adapter)
+                if (resumeAfterSwitch) {
+                    resumeAfterSwitch = false
+                    chat.retry()
+                }
             } catch (error: Throwable) {
+                resumeAfterSwitch = false
                 _error.value = WorkspaceError(
                     message = error.message ?: error::class.java.simpleName,
                     detail = error.stackTraceToString(),
@@ -200,7 +215,13 @@ class WorkspaceViewModel(
                 .getOrDefault(emptyList())
         }
         if (engineModels.isEmpty() && free.isEmpty()) return
-        chat.setModels(engineModels + free, chat.state.value.selectedModel)
+        // P0-4: dedupe by provider/id — OpenCodeAdapter.listModels now
+        // carries the free catalog itself, and Claude merges it too.
+        val merged = LinkedHashMap<String, ai.kubedroid.core.agentbridge.ModelRef>()
+        for (model in engineModels + free) {
+            merged.putIfAbsent("${model.provider}/${model.id}", model)
+        }
+        chat.setModels(merged.values.toList(), chat.state.value.selectedModel)
     }
 
     private suspend fun ensureAdapter(target: EngineId): AgentEngine? {
@@ -226,12 +247,31 @@ class WorkspaceViewModel(
         adapters[target] = adapter
         adapter.boot()
             .onFailure { error ->
+                // P0-4: never attach a dead adapter. The banner keeps the
+                // REAL boot error (with the serve stderr tail) — the old
+                // code returned the dead adapter anyway and the derived
+                // "no cached path prefix" exception overwrote the cause.
+                adapters.remove(target)
                 _error.value = WorkspaceError(
                     message = error.message ?: error::class.java.simpleName,
                     detail = error.stackTraceToString(),
                 )
             }
+            .getOrNull() ?: return null
         return adapter
+    }
+
+    /**
+     * P0-4: picking ANY model in the unified picker switches the active
+     * engine to the one that serves it — OpenCode Free -> OpenCode,
+     * Claude -> Claude Code.
+     */
+    fun onModelPicked(model: ai.kubedroid.core.agentbridge.ModelRef) {
+        chat.selectModel(model)
+        val target = engineForModel(model)
+        if (target != currentEngineId) {
+            switchEngine(target)
+        }
     }
 
     private suspend fun ensureOpenCodePassword() {
@@ -292,10 +332,21 @@ class WorkspaceViewModel(
 
     fun slashClear() = chat.clear()
 
-    /** Quota bar: switch to the candidate and continue the SAME chat. */
+    /**
+     * Quota bar: switch to the candidate and continue the chat — when
+     * the candidate lives on the OTHER engine (P0-6: switch any
+     * key/account in 1 tap on quota), switch engines first and resume
+     * the turn on the new engine.
+     */
     fun quotaSwitch(candidate: ai.kubedroid.core.agentbridge.ModelRef) {
         chat.selectModel(candidate)
-        chat.retry()
+        val target = engineForModel(candidate)
+        if (target != currentEngineId) {
+            resumeAfterSwitch = true
+            switchEngine(target)
+        } else {
+            chat.retry()
+        }
     }
 
     fun dismissQuota() = chat.dismissQuota()
@@ -381,6 +432,19 @@ class WorkspaceViewModel(
             EngineId.OPENCODE -> "OpenCode"
             EngineId.CLAUDE_CODE -> "Claude Code"
         }
+
+        /**
+         * P0-4: unified picker → engine routing. Models know their source
+         * engine; anything unattributed falls back to the provider name
+         * (anthropic = Claude Code, everything else = OpenCode).
+         */
+        fun engineForModel(model: ai.kubedroid.core.agentbridge.ModelRef): EngineId =
+            model.sourceEngine
+                ?: if (model.provider.equals("anthropic", ignoreCase = true)) {
+                    EngineId.CLAUDE_CODE
+                } else {
+                    EngineId.OPENCODE
+                }
 
         fun factory(context: Context, vault: SecretVault): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {

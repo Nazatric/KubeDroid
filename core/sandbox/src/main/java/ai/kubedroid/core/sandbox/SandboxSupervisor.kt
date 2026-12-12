@@ -210,7 +210,7 @@ class SandboxSupervisor(private val paths: SandboxPaths) {
     companion object {
         /**
          * Fast landscape desktop (M6 device request): Live Spectator and
-         * `linux_gui_*` frames are read back at this size — 1600x2400
+         * `linux_gui_*` frames are read back at this size — 1280x720
          * portrait wasted bandwidth for a phone-held preview.
          */
         const val DESKTOP_GEOMETRY = "1280x720x24"

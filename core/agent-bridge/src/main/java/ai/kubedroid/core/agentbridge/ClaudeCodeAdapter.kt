@@ -94,9 +94,21 @@ class ClaudeCodeAdapter(
      * vault or the container's OAuth material.
      */
     override suspend fun listModels(): List<ModelRef> = listOf(
-        ModelRef("anthropic", "sonnet", "Claude Sonnet", isFree = false, contextWindow = null, reasoning = true),
-        ModelRef("anthropic", "opus", "Claude Opus", isFree = false, contextWindow = null, reasoning = true),
-        ModelRef("anthropic", "haiku", "Claude Haiku", isFree = false, contextWindow = null, reasoning = false),
+        ModelRef(
+            "anthropic", "sonnet", "Claude Sonnet",
+            isFree = false, contextWindow = null, reasoning = true,
+            sourceEngine = EngineId.CLAUDE_CODE,
+        ),
+        ModelRef(
+            "anthropic", "opus", "Claude Opus",
+            isFree = false, contextWindow = null, reasoning = true,
+            sourceEngine = EngineId.CLAUDE_CODE,
+        ),
+        ModelRef(
+            "anthropic", "haiku", "Claude Haiku",
+            isFree = false, contextWindow = null, reasoning = false,
+            sourceEngine = EngineId.CLAUDE_CODE,
+        ),
     )
 
     override suspend fun newSession(projectDir: String): String {

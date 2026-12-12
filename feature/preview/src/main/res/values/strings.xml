@@ -8,5 +8,7 @@
     <string name="preview_hint_apk">No sandboxed APK is in the foreground — launch one with apk_launch.</string>
     <string name="preview_hint_linux">Linux desktop is not running — start the sandbox first.</string>
     <string name="preview_idle">Pick a surface to watch it live.</string>
+    <string name="preview_start_desktop">Start Desktop</string>
+    <string name="preview_starting_desktop">Starting desktop…</string>
     <string name="preview_stale">Waiting for frames…</string>
 </resources>

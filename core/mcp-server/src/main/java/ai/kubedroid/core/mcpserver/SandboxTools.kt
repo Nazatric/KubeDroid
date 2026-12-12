@@ -43,7 +43,7 @@ class SandboxTools(
             buildJsonObject {
                 put("max_width", buildJsonObject {
                     put("type", "integer")
-                    put("description", "Resize cap in pixels (default 800, max 1600).")
+                    put("description", "Resize cap in pixels (default 800, max 1280).")
                 })
             },
         ),
@@ -57,7 +57,7 @@ class SandboxTools(
             (args?.get("max_width") as? kotlinx.serialization.json.JsonPrimitive)
                 ?.content?.toIntOrNull()
             ?: 800
-        ).coerceIn(64, 1600)
+        ).coerceIn(64, 1280)
 
         val check = runner.sh(
             engine,
@@ -93,7 +93,7 @@ class SandboxTools(
         name = "linux_gui_input",
         description = "Drive the Xvfb :1 desktop with xdotool: click, " +
             "rightclick, dblclick, move, drag, type and key combos " +
-            "(e.g. 'ctrl+c'). Coordinates are pixels on the 1600x2400 screen.",
+            "(e.g. 'ctrl+c'). Coordinates are pixels on the 1280x720 screen.",
         schema = toolSchema(
             buildJsonObject {
                 put("action", buildJsonObject {

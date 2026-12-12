@@ -238,7 +238,7 @@ fun WorkspaceScreen(
             ModelSheetContent(
                 models = viewModel.chat.visibleModels(),
                 selected = state.selectedModel,
-                onSelect = viewModel.chat::selectModel,
+                onSelect = viewModel::onModelPicked,
                 onClose = { viewModel.chat.openSheet(null) },
             )
         }

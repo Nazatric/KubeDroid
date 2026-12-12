@@ -18,6 +18,14 @@ data class ModelRef(
      * [reasoning] false = no Thinking pill at all.
      */
     val reasoningEfforts: List<String> = emptyList(),
+    /**
+     * Which engine SERVED this model (P0-4): picking a model in the
+     * unified picker auto-switches the active engine to it — OpenCode
+     * Free catalog / opencode endpoints -> [EngineId.OPENCODE], the
+     * Claude list -> [EngineId.CLAUDE_CODE]. Null = unknown, resolved
+     * from [provider] heuristics.
+     */
+    val sourceEngine: EngineId? = null,
 )
 
 /** Engine-normalized reasoning effort (`off|low|medium|high|max`). */

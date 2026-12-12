@@ -250,12 +250,12 @@ class ApkTools(private val context: Context?) {
             buildJsonObject {
                 put("max_width", buildJsonObject {
                     put("type", "integer")
-                    put("description", "Resize cap in pixels (default 800, max 1600).")
+                    put("description", "Resize cap in pixels (default 800, max 1280).")
                 })
             },
         ),
     ) { args ->
-        val maxWidth = (args.int("max_width") ?: 800).coerceIn(64, 1600)
+        val maxWidth = (args.int("max_width") ?: 800).coerceIn(64, 1280)
         agentGuard() ?: run {
             val base64 = AgentClient.payload(AgentProtocol.Request(newId(), "screenshot", maxWidth = maxWidth))
             ToolOutcome.Multi(
