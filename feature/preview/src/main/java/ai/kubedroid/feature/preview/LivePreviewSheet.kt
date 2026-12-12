@@ -259,7 +259,6 @@ fun LivePreviewSheet(
                                     if (starting) {
                                         androidx.compose.material3.CircularWavyProgressIndicator(
                                             modifier = Modifier.size(18.dp),
-                                            strokeWidth = 2.dp,
                                         )
                                     }
                                     Text(
