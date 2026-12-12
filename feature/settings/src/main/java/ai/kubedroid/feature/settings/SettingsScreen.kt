@@ -432,6 +432,43 @@ private val providerOptions = listOf(
     ProviderOption(R.string.key_openai, VaultKeys.OPENAI_API_KEY),
     ProviderOption(R.string.key_openrouter, VaultKeys.OPENROUTER_API_KEY),
     ProviderOption(R.string.key_gemini, VaultKeys.GEMINI_API_KEY),
+    ProviderOption(R.string.key_github, VaultKeys.GITHUB_API_KEY),
+)
+
+/**
+ * P0-6 Account Logins row: browser / device-code sign-in next to its
+ * paired API-key action (the GitHub row shows BOTH controls in ONE row —
+ * never split across sections). [keyOption] null = engine account with
+ * no API-key twin (OpenCode).
+ */
+private data class AccountRow(
+    val titleRes: Int,
+    val loginId: String,
+    val keyOption: ProviderOption?,
+)
+
+private val accountRows = listOf(
+    AccountRow(
+        R.string.account_claude,
+        "anthropic",
+        providerOptions.first { it.key == VaultKeys.ANTHROPIC_API_KEY },
+    ),
+    AccountRow(R.string.account_opencode, "opencode", keyOption = null),
+    AccountRow(
+        R.string.account_google,
+        "gemini",
+        providerOptions.first { it.key == VaultKeys.GEMINI_API_KEY },
+    ),
+    AccountRow(
+        R.string.account_github,
+        "github",
+        providerOptions.first { it.key == VaultKeys.GITHUB_API_KEY },
+    ),
+    AccountRow(
+        R.string.account_openai,
+        "openai",
+        providerOptions.first { it.key == VaultKeys.OPENAI_API_KEY },
+    ),
 )
 
 private val customProviderOption = ProviderOption(
@@ -459,6 +496,8 @@ private fun ProvidersContent(
         configured = states
     }
 
+    // ---- P0-6 section 1: No-Login Free Mode (ON by default) ----
+    SectionHeader(stringResource(R.string.section_free_mode))
     ToggleRow(
         title = stringResource(R.string.free_mode_title),
         description = stringResource(R.string.free_mode_desc),
@@ -485,7 +524,58 @@ private fun ProvidersContent(
         },
     )
 
-    SectionHeader(stringResource(R.string.settings_providers))
+    // ---- P0-6 section 2: Account Logins (browser / device-code) ----
+    val inspectorVm: InspectorViewModel = viewModel()
+    val login by inspectorVm.login.collectAsStateWithLifecycle()
+    val profileStore = remember { ai.kubedroid.core.data.AuthProfileStore(context, vault) }
+    var accountConnected by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    LaunchedEffect(vault, login) {
+        val states = mutableMapOf<String, Boolean>()
+        for (row in accountRows) {
+            val provider = row.loginId
+            val key = row.keyOption?.key ?: provider
+            val active = profileStore.activeId(key)
+            states[provider] = active != null &&
+                profileStore.list(key).any {
+                    it.id == active && it.kind == ai.kubedroid.core.data.AuthProfileKind.ACCOUNT
+                }
+        }
+        accountConnected = states
+    }
+    SectionHeader(stringResource(R.string.section_account_logins))
+    accountRows.forEach { row ->
+        val saveName = stringResource(row.titleRes)
+        AccountLoginRow(
+            row = row,
+            connected = accountConnected[row.loginId] == true,
+            onSignIn = {
+                loginScript(row.loginId)?.let { script ->
+                    inspectorVm.startProviderLogin(row.loginId, script)
+                }
+            },
+            onApiKey = row.keyOption?.let { option -> { editing = option } },
+        )
+        val rowLogin = login
+        if (rowLogin != null && rowLogin.provider == row.loginId) {
+            LoginFlowPanel(
+                loginState = rowLogin,
+                onSaveAccount = {
+                    scope.launch {
+                        profileStore.saveAccount(
+                            row.keyOption?.key ?: row.loginId,
+                            saveName,
+                        )
+                        inspectorVm.dismissLogin()
+                    }
+                },
+                onDismiss = { inspectorVm.dismissLogin() },
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
+    }
+
+    // ---- P0-6 section 3: API Keys (named multi-profile rows) ----
+    SectionHeader(stringResource(R.string.section_api_keys))
 
     (providerOptions + customProviderOption).forEach { option ->
         val isConfigured = configured[option.key] == true
@@ -559,6 +649,166 @@ private fun ProvidersContent(
     }
 }
 
+/**
+ * P0-6 Account Logins row: title + browser/device-code subtitle, the
+ * Connected badge, then the Sign in and API-key controls SIDE BY SIDE
+ * (the GitHub device-code row and its API-key action live together —
+ * never in two different sections).
+ */
+@Composable
+private fun AccountLoginRow(
+    row: AccountRow,
+    connected: Boolean,
+    onSignIn: () -> Unit,
+    onApiKey: (() -> Unit)?,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                Text(
+                    text = stringResource(row.titleRes),
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                )
+                Text(
+                    text = stringResource(R.string.account_oauth_desc),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+            if (connected) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                ) {
+                    Text(
+                        text = stringResource(R.string.account_connected),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+            }
+            TextButton(
+                onClick = onSignIn,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.account_sign_in),
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+            if (onApiKey != null) {
+                TextButton(
+                    onClick = onApiKey,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.account_api_key),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Shared WAITING/OK/FAILED panel for one running account login (C1c
+ * dialog + P0-6 account rows): streams the browser URL, the device
+ * code, and the save/dismiss actions.
+ */
+@Composable
+private fun LoginFlowPanel(
+    loginState: ai.kubedroid.feature.settings.ProviderLoginState,
+    onSaveAccount: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(10.dp)) {
+            when (loginState.status) {
+                LoginStatus.WAITING -> {
+                    Text(
+                        text = stringResource(R.string.login_waiting),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    loginState.url?.let { url ->
+                        Text(
+                            text = url,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                        Row {
+                            TextButton(onClick = {
+                                clipboard.setText(
+                                    androidx.compose.ui.text.AnnotatedString(url),
+                                )
+                            }) { Text(stringResource(R.string.login_copy)) }
+                            TextButton(onClick = {
+                                val intent = android.content.Intent(
+                                    android.content.Intent.ACTION_VIEW,
+                                    android.net.Uri.parse(url),
+                                )
+                                runCatching { context.startActivity(intent) }
+                            }) { Text(stringResource(R.string.login_open)) }
+                        }
+                    }
+                    loginState.code?.let { code ->
+                        Text(
+                            text = stringResource(R.string.login_code, code),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                }
+                LoginStatus.OK -> {
+                    Text(
+                        text = stringResource(R.string.login_ok),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    TextButton(onClick = onSaveAccount) {
+                        Text(stringResource(R.string.login_save_account))
+                    }
+                }
+                LoginStatus.FAILED -> {
+                    Text(
+                        text = stringResource(
+                            R.string.login_failed,
+                            loginState.detail ?: "",
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    TextButton(onClick = onDismiss) {
+                        Text(stringResource(R.string.inspector_cancel))
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** Configured = key present (custom endpoint = base URL present). */
 private suspend fun providerConfigured(
     vault: ai.kubedroid.core.data.SecretVault,
@@ -588,9 +838,8 @@ private fun ProviderKeyDialog(
     val inspectorVm: InspectorViewModel = viewModel()
     val login by inspectorVm.login.collectAsStateWithLifecycle()
     val providerScript = remember(option.key) { loginScript(option.key) }
-    // Hoisted out of onClick lambdas: .current and stringResource are
-    // composable-context only.
-    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    // Hoisted out of onClick lambdas: stringResource is composable-context
+    // only (the login panel owns its own clipboard access).
     val accountName = stringResource(R.string.login_account_name)
     AlertDialog(
         onDismissRequest = { onDone(false) },
@@ -713,79 +962,17 @@ private fun ProviderKeyDialog(
                 }
                 val loginState = login
                 if (loginState != null && loginState.provider == option.key) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(Modifier.padding(10.dp)) {
-                            when (loginState.status) {
-                                LoginStatus.WAITING -> {
-                                    Text(
-                                        text = stringResource(R.string.login_waiting),
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                    loginState.url?.let { url ->
-                                        Text(
-                                            text = url,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontFamily = FontFamily.Monospace,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.padding(top = 4.dp),
-                                        )
-                                        Row {
-                                            TextButton(onClick = {
-                                                clipboard.setText(
-                                                    androidx.compose.ui.text.AnnotatedString(url),
-                                                )
-                                            }) { Text(stringResource(R.string.login_copy)) }
-                                            TextButton(onClick = {
-                                                val intent = android.content.Intent(
-                                                    android.content.Intent.ACTION_VIEW,
-                                                    android.net.Uri.parse(url),
-                                                )
-                                                runCatching { context.startActivity(intent) }
-                                            }) { Text(stringResource(R.string.login_open)) }
-                                        }
-                                    }
-                                    loginState.code?.let { code ->
-                                        Text(
-                                            text = stringResource(R.string.login_code, code),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontFamily = FontFamily.Monospace,
-                                        )
-                                    }
-                                }
-                                LoginStatus.OK -> {
-                                    Text(
-                                        text = stringResource(R.string.login_ok),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                    TextButton(onClick = {
-                                        scope.launch {
-                                            profileStore.saveAccount(option.key, accountName)
-                                            profiles = profileStore.list(option.key)
-                                            inspectorVm.dismissLogin()
-                                        }
-                                    }) { Text(stringResource(R.string.login_save_account)) }
-                                }
-                                LoginStatus.FAILED -> {
-                                    Text(
-                                        text = stringResource(
-                                            R.string.login_failed,
-                                            loginState.detail ?: "",
-                                        ),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error,
-                                    )
-                                    TextButton(onClick = { inspectorVm.dismissLogin() }) {
-                                        Text(stringResource(R.string.inspector_cancel))
-                                    }
-                                }
+                    LoginFlowPanel(
+                        loginState = loginState,
+                        onSaveAccount = {
+                            scope.launch {
+                                profileStore.saveAccount(option.key, accountName)
+                                profiles = profileStore.list(option.key)
+                                inspectorVm.dismissLogin()
                             }
-                        }
-                    }
+                        },
+                        onDismiss = { inspectorVm.dismissLogin() },
+                    )
                 }
             }
         },

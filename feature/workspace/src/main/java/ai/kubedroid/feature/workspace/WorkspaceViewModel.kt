@@ -8,6 +8,7 @@ import ai.kubedroid.core.agentbridge.Health
 import ai.kubedroid.core.agentbridge.OpenCodeAdapter
 import ai.kubedroid.core.data.SecretVault
 import ai.kubedroid.core.data.VaultKeys
+import ai.kubedroid.core.data.settingsRepository
 import ai.kubedroid.core.sandbox.ContainerRunner
 import ai.kubedroid.core.sandbox.EngineChoice
 import ai.kubedroid.core.sandbox.SandboxPaths
@@ -73,6 +74,16 @@ class WorkspaceViewModel(
     fun start() {
         if (started) return
         started = true
+        // P0-6: the No-Login Free Mode toggle (ON by default) must reach
+        // the picker — this collector was missing, so the settings switch
+        // never changed what the model sheet showed.
+        viewModelScope.launch {
+            runCatching {
+                appContext.settingsRepository().settings.collect { settings ->
+                    chat.setFreeModeOnly(settings.freeModeOnly)
+                }
+            }
+        }
         viewModelScope.launch(crashHandler) {
             try {
                 runCatching {

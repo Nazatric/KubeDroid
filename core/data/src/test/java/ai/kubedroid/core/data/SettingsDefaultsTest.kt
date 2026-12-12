@@ -14,6 +14,8 @@ class SettingsDefaultsTest {
         assertTrue(SettingsDefaults.OLED_DARK)
         assertFalse(SettingsDefaults.DYNAMIC_COLOR)
         assertFalse(SettingsDefaults.ONBOARDING_COMPLETE)
+        // P0-6: No-Login Free Mode toggle ships ON.
+        assertTrue(SettingsDefaults.FREE_MODE_ONLY)
     }
 
     @Test

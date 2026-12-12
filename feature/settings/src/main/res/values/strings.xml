@@ -11,8 +11,8 @@
     <string name="dynamic_color_unavailable">Requires Android 12 or newer.</string>
 
     <string name="section_agents">Agents</string>
-    <string name="free_mode_title">Free models only</string>
-    <string name="free_mode_desc">Show only no-login FREE models in the OpenCode picker.</string>
+    <string name="free_mode_title">OpenCode Free Models</string>
+    <string name="free_mode_desc">No-login OpenCode Free catalog in the picker — on by default.</string>
     <string name="fallback_auto_title">Auto-Fallback Order</string>
     <string name="profiles_title">Saved profiles</string>
     <string name="profiles_kind_key">API key</string>
@@ -36,6 +36,7 @@
     <string name="key_openai">OpenAI API key</string>
     <string name="key_openrouter">OpenRouter API key</string>
     <string name="key_gemini">Gemini API key</string>
+    <string name="key_github">GitHub API key</string>
     <string name="key_api_hint">API key…</string>
     <string name="key_custom_title">Custom OpenAI-compatible</string>
     <string name="key_custom_base_hint">Base URL (http://host:port/v1)</string>
@@ -115,6 +116,18 @@
 
     <string name="settings_appearance_sub">Pure OLED black, Dynamic color</string>
     <string name="settings_providers">Providers &amp; Auth</string>
+    <string name="section_free_mode">No-Login Free Mode</string>
+    <string name="section_account_logins">Account Logins</string>
+    <string name="section_api_keys">API Keys</string>
+    <string name="account_claude">Claude Account (Pro/Max)</string>
+    <string name="account_opencode">OpenCode Account</string>
+    <string name="account_google">Google Account (Gemini/Antigravity)</string>
+    <string name="account_github">GitHub Account</string>
+    <string name="account_openai">OpenAI Account</string>
+    <string name="account_oauth_desc">Browser / device-code sign-in</string>
+    <string name="account_api_key">API key</string>
+    <string name="account_connected">Connected</string>
+    <string name="account_sign_in">Sign in</string>
     <string name="settings_providers_sub">API keys sealed in the keystore</string>
     <string name="settings_extensions">Extensions &amp; MCPs</string>
     <string name="settings_extensions_sub">MCP servers and container skills</string>

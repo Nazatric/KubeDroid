@@ -20,6 +20,7 @@ object VaultKeys {
     const val DEEPSEEK_API_KEY = "deepseek_api_key"
     const val OPENROUTER_API_KEY = "openrouter_api_key"
     const val GEMINI_API_KEY = "gemini_api_key"
+    const val GITHUB_API_KEY = "github_api_key"
     const val CUSTOM_OPENAI_BASE_URL = "custom_openai_base_url"
     const val CUSTOM_OPENAI_API_KEY = "custom_openai_api_key"
 
@@ -30,6 +31,7 @@ object VaultKeys {
         DEEPSEEK_API_KEY,
         OPENROUTER_API_KEY,
         GEMINI_API_KEY,
+        GITHUB_API_KEY,
         CUSTOM_OPENAI_BASE_URL,
         CUSTOM_OPENAI_API_KEY,
     )

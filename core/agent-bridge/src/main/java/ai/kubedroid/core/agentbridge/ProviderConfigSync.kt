@@ -41,6 +41,8 @@ object ProviderConfigSync {
         put(VaultKeys.OPENROUTER_API_KEY, "OPENROUTER_API_KEY")
         // ai-sdk's google provider accepts either name.
         put(VaultKeys.GEMINI_API_KEY, "GEMINI_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY")
+        // P0-6: GitHub key (API-key row or device-flow account marker).
+        put(VaultKeys.GITHUB_API_KEY, "GITHUB_TOKEN", "GITHUB_API_KEY")
         return env
     }
 

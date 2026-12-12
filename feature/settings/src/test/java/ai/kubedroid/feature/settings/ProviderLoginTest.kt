@@ -27,13 +27,43 @@ class ProviderLoginTest {
     }
 
     @Test
-    fun `scripts exist only for CLIs this build ships`() {
+    fun `every account row has a real login flow`() {
+        // P0-6: all five Account Logins rows stream a flow — no dead buttons.
         assertNotNull("claude is installed in the sandbox", loginScript("anthropic"))
         assertNotNull("opencode is installed in the sandbox", loginScript("opencode"))
-        assertNull("codex CLI is not in this build", loginScript("openai"))
-        assertNull("antigravity CLI is not in this build", loginScript("gemini"))
-        assertNull("copilot CLI is not in this build", loginScript("github"))
-        assertNull("deepseek uses an API key", loginScript("deepseek"))
+        assertNotNull("github device flow is pure curl", loginScript("github"))
+        assertNotNull("openai runs codex device-auth", loginScript("openai"))
+        assertNotNull("gemini runs the agy CLI flow", loginScript("gemini"))
+        assertNull("deepseek stays API-key only", loginScript("deepseek"))
+        // Vault keys normalize to the same table (settings dialog path).
+        assertEquals(loginScript("anthropic"), loginScript("anthropic_api_key"))
+        assertEquals(loginScript("github"), loginScript("github_api_key"))
+        assertEquals(loginScript("gemini"), loginScript("gemini_api_key"))
+    }
+
+    @Test
+    fun `github script is the documented device flow`() {
+        val script = loginScript("github")!!
+        assertTrue(script.contains("https://github.com/login/device/code"))
+        assertTrue(script.contains("https://github.com/login/oauth/access_token"))
+        // gh CLI's public embedded OAuth client id (cli/cli authflow).
+        assertTrue(script.contains("178c6fc778ccc68e1d6a"))
+        assertTrue(script.contains("jq -r '.device_code"))
+        assertTrue(script.contains("LOGIN_OK"))
+    }
+
+    @Test
+    fun `openai and gemini scripts poll their real status checks`() {
+        val openai = loginScript("openai")!!
+        assertTrue(openai.contains("codex login --device-auth"))
+        assertTrue(openai.contains("@openai/codex"))
+        assertTrue(openai.contains("/root/.codex/auth.json"))
+        val gemini = loginScript("gemini")!!
+        assertTrue(gemini.contains("agy login --no-browser"))
+        assertTrue(gemini.contains("agy login --status"))
+        // Both must fail honestly when the CLI is absent.
+        assertTrue(gemini.contains("command -v agy"))
+        assertTrue(openai.contains("command -v codex"))
     }
 
     @Test

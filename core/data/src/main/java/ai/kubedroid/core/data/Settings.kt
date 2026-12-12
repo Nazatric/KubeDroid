@@ -22,7 +22,9 @@ object SettingsDefaults {
     const val OLED_DARK = true
     const val DYNAMIC_COLOR = false
     const val ONBOARDING_COMPLETE = false
-    const val FREE_MODE_ONLY = false
+
+    /** P0-6: the no-login OpenCode Free catalog is ON by default. */
+    const val FREE_MODE_ONLY = true
 
     fun defaultSettings(): UserSettings = UserSettings(
         oledDark = OLED_DARK,
