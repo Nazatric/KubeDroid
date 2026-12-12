@@ -255,6 +255,66 @@ Studied before touching any Compose UI, per the device report's mandate.
 | `erkamyaman/unslop-anything` (design guide, not just linter) | `/unslop-anything` visual/UX principles | Applied per screen: real hierarchy (one primary action per row), thumb-reachable controls, no truncated labels (single-line pills sized to content, never ellipsised buttons), grouped settings instead of a wall of text, empty states that teach the next action, consistent 48dp touch targets, Lucide-only icons. |
 | Claude Code root guard (v2.1.345) | Bundle-source check quoted in `anthropics/claude-code#58150` (`getuid() === 0 && IS_SANDBOX !== "1" && CLAUDE_CODE_BUBBLEWRAP !== "1"` → refusal), corroborated by independent tests on 2.1.282/2.1.322/2.1.329; the pinned `@anthropic-ai/claude-code-linux-x64@2.1.345` binary was downloaded from the npm registry this session and `strings`-verified to contain both `IS_SANDBOX` and the exact refusal text | `--permission-mode bypassPermissions` (our adapter's BUILD mode) hits the same root refusal as `--dangerously-skip-permissions`. `SandboxCommand.claudePrint` now always injects `IS_SANDBOX=1` (exact value — `yes`/`true` are rejected upstream); pinned by `SandboxCommandTest`. The alternative (non-root `agent` user) would move HOME/credentials/ownership and was not needed once the env switch was verified against the real binary. |
 
+#### Round 4 — Phase 0 live research (2026-12-10): UI craft + auth flows
+
+Read directly from the extracted reference trees in `/tmp/refs/` and live
+docs/searches today. Split into (A) UI craft for Phase B and (B) auth/thinking
+metadata for Phase C.
+
+##### A. UI craft — exact numbers from the reference apps
+
+**`mistqkw/cl0udly-mobile` (`app/src/main/java/app/ocmobile/ui/`)**
+
+| Area | Exact pattern (file) |
+|---|---|
+| Screen frame | Full-bleed `Box(fillMaxSize).imePadding()`; `TopBar` at `TopCenter` and composer at `BottomCenter` each report `onSizeChanged` → `topPad`/`bottomPad`; transcript `LazyColumn` fills the screen and the content column pads `top = topPad`, `horizontal = 20.dp, vertical = 16.dp`, `Arrangement.spacedBy(28.dp)` (ChatScreen.kt:280–296). Chrome floats over the list; no double padding. |
+| User bubble | Right-aligned `Column(fillMaxWidth, horizontalAlignment=End, padding h=16)`; bubble `widthIn(max = 85% screen)` (`widthIn85()`), shapes: `22dp` round bubble (default), `18dp` card w/ `1dp` border, `10dp` line w/ border only; bubble padding `h=18, v=12`, text `15sp/22sp` line-height (Messages.kt:110–176). |
+| Assistant reply | Default frame = **no box**: `fillMaxWidth + horizontal 20.dp`, children `spacedBy(10.dp)`; optional `bubble`/`card` looks. Footnote "OpenCode can make mistakes…" `13sp` `textDim` (Messages.kt:202–253). |
+| Tool timeline | `ToolCard`: single `Row(fillMaxWidth, clickable, padding h=14 v=12)` = collapsed one-liner; expanded body `Column(padding start/end/bottom 14, spacedBy 10)`; icon 20dp + title `15sp` + `+N/-M` counts. `ReasoningBlock`: `Row clip(round 10dp) clickable padding(vertical = 4.dp)`. |
+| Composer card | Card = `clip(round 18dp)` (cloud) / `28–34dp` other looks, `padding(h 12–16, v 8)`; field `Box heightIn(min 40, max 160)` (cloud) or `min 26, max 200`; control strip `Row(padding 8)` with chips `padding(h 16)`; send `40dp` circle (cloud) / `44dp` (compact), icon `ArrowUp 20dp`, morphs to `Stop` while busy. Comment at Composer.kt:743: *"One line, 62dp: +, text, mic, send, 11dp in from every edge."* — i.e. the collapsed composer is exactly one 62dp row. |
+| Chips row inside card | Model chip `weight(1, fill=false)` + `padding(h 16)` so a long model name truncates but never squeezes mic/send (Composer.kt:354–379). |
+| Effort sheet | `EffortMenu`: heading `14sp textDim padding(h 24, v 10)`; each `LevelRow padding(h 24, v 12)` = strength bars + title `18sp Medium` + one-line sub `14sp`; levels ordered `Auto → … → max` from `Levels.ordered(model)` — **levels are per-model metadata, not a fixed list** (EffortMenu.kt:34–80). |
+| Working indicator | `ThinkingIndicator`: 22dp per-work glyph + 10dp spacer + `AnimatedContent` label (220ms slide+fade) — smooth, no blink (Thinking.kt:37–55). |
+| Empty state wordmark | `PixelWordmark`: 4×8 pixel-grid glyphs per letter, `open` dimmer / `code` brighter, easter-egg taps (Wordmark.kt). |
+
+**`Eslamasabry/opencode-mobile-next` (`native/`)**
+
+| Area | Exact pattern |
+|---|---|
+| Spacing scale | `Space.S1..S6 = 4/8/12/16/20/24 dp` (FlutterKit.kt:51–56) — screens use ONLY these steps. |
+| Empty state | `ChatStartArea`: `fillMaxSize + kitScreenChromePadding()`, column `padding(vertical = S4)`, `spacedBy(S3)`; name/facts/tip each `padding(horizontal = S4)`; starter chips `Row(spacedBy(S2))` of `KitChip`. |
+| Composer slab | KitComposerBox (Glass style): one slab — *under the words one row holds plus, approval mode, model, Stop while a reply runs, and mic or Send; nothing rides above the box, so the transcript scrolls sharp up to the glass* (KitComposerBox.kt doc). Short field shares ONE row with controls; **growing text keeps its field slot and moves the controls below** — never clipped. |
+| Field row | `KitComposerFieldRow`: `Row(heightIn(min = minTarget), Alignment.Bottom)`, field `weight(1)` + tail slot — control keeps its 48dp target, text takes the rest (no overlap at any font size). |
+| Model sheet | `KitModelSheet`: sections for favorites/recent/current; **thinking levels = `KitSectionLabel` + `KitChipWrap` of `KitChip(kind=Action, selected)`** with labels `None/Low/Medium/High/Extra High/Max` (modelEffort* strings); loading shows `KitNotice` over kept list, retry is a user tap (ModelSheet.kt:78–110). |
+| Header | `ChatHeaderBar`: facts sheet = `KitRowGroup` rows (`server / project / model / agent / context / tokens / cost`), trailing `Value(text, chevron=false)` — read-only facts, no truncation. |
+
+→ **Adoption rules for Phase B:** feed gets `weight(1f)`, composer wraps its own
+height above `imePadding()+navigationBarsPadding()`; one 56dp header row below
+`statusBarsPadding()`; chips inside the composer are content-sized with
+`weight(1, fill=false)` on the longest one; tool calls render as single-line
+collapsible rows (`▸ bash · ls -la · 0.4s`); effort/thinking levels come from
+per-model metadata and the pill hides when the model has none; settings pages
+pad with `S`-steps (12/16/20/24).
+
+##### B. Account OAuth vs API-key auth flows (verified live, 2026-12-10)
+
+| Provider | Account/subscription login | API-key path | Credential location | Notes for KubeDroid |
+|---|---|---|---|---|
+| **OpenCode (v1/v2)** | `opencode auth login` → provider list → browser/`/connect` (e.g. DigitalOcean OAuth opens browser, redirects back) | same command, paste key (`opencode auth login <provider>` in v2) | **v1:** `~/.local/share/opencode/auth.json`; **v2:** own DB `~/.local/share/opencode/opencode.db` (path from `opencode debug paths db`), reads `auth.json` once to migrate | `opencode auth list` lists saved creds. **Free no-login catalog is live**: 8 models (GLM-5.3-Flash Free, DeepSeek V4.1 Flash Free, Big Pickle, MiMo-V2.6-Flash Free, Nemotron 3.5 Lightning Free, Nemotron 3.5 Super VL Free, Flint 40B Free, +1), fetched keyless from `https://opencode.ai/inference/v1/models` filtering `cost.text.input.price == 0`; `OPENCODE_DISABLE_FREE_MODELS=1` hides them. |
+| **Claude Code** | `claude auth login` / `/login` → claude.ai OAuth (Pro/Max/Ultra/Team/Enterprise), browser flow; headless prints a code to paste back into the terminal (normal in containers/SSH). `claude auth status [--text]` → JSON `authMethod ∈ {none, claude.ai, oauth_token, api_key, api_key_helper, third_party}`, exit 0 when signed in. Auto-refreshing login; `claude setup-token` mints a 1-year token → `CLAUDE_CODE_OAUTH_TOKEN` for CI. | `ANTHROPIC_API_KEY` (Console key; interactive approve-once, always used in `-p`), `ANTHROPIC_AUTH_TOKEN` (gateway bearer), `apiKeyHelper` script | `~/.claude/` (+ `ANTHROPIC_CONFIG_DIR` for `ant` profiles) | **Precedence:** `ANTHROPIC_AUTH_TOKEN` > `ANTHROPIC_API_KEY` > `apiKeyHelper` > `CLAUDE_CODE_OAUTH_TOKEN` > subscription `/login`. An approved env key silently wins over the subscription — unset it to fall back. `/status` marks the credential in use and warns `Login expires in 3 days`. |
+| **Google / Gemini (`agy` Antigravity CLI)** | First launch: Google OAuth (personal) or Google Cloud project (Gemini Enterprise/ADC) → browser opens, **paste the authorization code back** into the terminal; over SSH it prints an auth URL to open elsewhere. v1.5.28+ (2026-12-10): `agy login`, `agy login --status` (exit 0/1), `agy login --no-browser` (prints URL, takes pasted code), `agy logout`. Credentials in OS keyring. | Gemini API key: **requires** `"modelProvider": "gemini"` in `~/.gemini/antigravity-cli/settings.json` **plus** `GEMINI_API_KEY` env (key alone has no effect). ADC: `AGY_ADC_AUTH=true`. | system keyring (no keyring in container → falls back to file/prompt) | Headless is **supported and ToS-clean**: `agy -p "prompt" --output-format json` (or stdin without `-p`, NDJSON via `--input-format stream-json`), sessions reused with `-c/--conversation <id>` to conserve quota; ACP server `agy acp` (JSON-RPC stdio) + `agy acp --login` (terminal paste-code). **ToS clause 6 permits the unmodified harness through supported interfaces (headless, ACP) but forbids extracting/forwarding its OAuth tokens into other software** — so we drive `agy` as a subprocess only, never touch its keyring tokens. No token-scraping. |
+| **OpenAI Codex CLI** | `codex login` → browser OAuth (ChatGPT Plus/Pro/Go/Business…), callback on `localhost:1455`; headless: `codex login --device-auth` (enable device-code in ChatGPT security settings first) prints a one-time code → open link, enter code. `codex login status` reports the active method. | `printenv OPENAI_API_KEY \| codex login --with-api-key` (stdin, never argv); `CODEX_API_KEY` honored only by `codex exec` | `~/.codex/auth.json` (plaintext) or OS credential store; auto-refreshing | `forced_login_method` in `config.toml` can pin chatgpt/api. Exporting `OPENAI_API_KEY` alone does NOT override a stored ChatGPT login. |
+| **GitHub Copilot CLI** | `copilot login` / `/login`: **web flow** (loopback callback) on desktop; **device code flow** (8-char code at `https://github.com/login/device`) auto-selected on SSH/Codespaces/CI; force with `--web-flow` / `--device-code`. Displays code + copy/open-browser prompt. | `COPILOT_GITHUB_TOKEN` > `GH_TOKEN` > `GITHUB_TOKEN` env; fine-grained PAT (`github_pat_…` with *Copilot Requests* permission) or GitHub App token (`ghu_`) — **classic `ghp_` NOT supported** | OS keychain (service `copilot-cli`); headless without daemon writes `~/.copilot/config.json` | Resolution order: env tokens → stored OAuth → `gh auth token` fallback. Multi-account: `/user list`, `/user switch`. Env var silently overrides the stored login. |
+
+**Per-model thinking/reasoning metadata (source of truth: models.dev):**
+
+- OpenCode model config: `capabilities.reasoning = { supported: bool, effort: [none|low|medium|high|xhigh|max], toggle: bool (adds a "none" variant), budget: {min,max} thinking tokens (ignored when effort set) }`; explicit `variants[]` (`settings.reasoningEffort`, optional `headers`/`body`) layer on top. Variants are selected as `model#variant` per run/session. A model with neither variants nor capabilities gets the generic `low/medium/high` ladder (openai-compatible only).
+- models.dev v2 `reasoning_options`: `[{type:'effort', values:[…]}]` or `[{type:'toggle'}]`; binary instant/thinking sets map to toggle; mandatory-reasoning models map to `['high']`.
+- Claude side: thinking = Anthropic `thinking.budget_tokens` (a budget, not an effort ladder) — `off` ⇔ budget 0/omitted.
+- Gemini side: `thinkingBudget` integer (0 = off, -1 = dynamic).
+- **Rule for Phase C:** the Thinking pill must be built from the selected model's metadata (`effort` list, else `budget`-style, else hide the pill entirely) — never a hardcoded ladder.
+
+
 ---
 
 ## 6. Embedded MCP server + Compose stack
