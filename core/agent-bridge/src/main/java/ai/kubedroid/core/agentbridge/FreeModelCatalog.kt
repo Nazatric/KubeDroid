@@ -88,11 +88,11 @@ object FreeModelCatalog {
         else -> GENERIC_EFFORTS
     }
 
-    /** Next level in the model's own ladder (wraps). */
+    /** Next level in the model's own ladder (wraps); unknown -> first. */
     fun nextLevel(levels: List<String>, current: String): String {
         if (levels.isEmpty()) return current
-        val active = if (levels.contains(current)) current else levels.first()
-        val index = levels.indexOf(active)
+        if (!levels.contains(current)) return levels.first()
+        val index = levels.indexOf(current)
         return levels[(index + 1) % levels.size]
     }
 
