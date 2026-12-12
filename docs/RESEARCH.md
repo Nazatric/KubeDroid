@@ -317,6 +317,15 @@ pad with `S`-steps (12/16/20/24).
 
 ---
 
+### Round 5 — Phase A/B/C implementation research (2026-12-10)
+
+| Area | Finding (source) | Action |
+|---|---|---|
+| shroot bind mounts | `shroot exec` supports `--bind HOST GUEST`, `--bind-ro`, `--bind-create HOST GUEST` (and variants) — `attachment_option.h` + `launch_usage.h` in `mekhontsev/shroot@main`, read this session; the CLI parses them as option pairs before `--` (`src/cli.c` `cli_launch`) | Phase C2 uses `--bind-create` for the single user-picked folder (creates the guest path); PRoot uses `-b host:guest`. `assertNoHostStorage` gained an explicit allow-list for exactly that path — every other host path still throws `SandboxJailViolation` (unit tested). |
+| OpenCode free catalog | `GET https://opencode.ai/inference/v1/models` — no login; free = `cost.text.input.price == 0`; entries carry `limit.context`, `capabilities.reasoning.{supported,effort}` / `reasoning_options[].values` | `FreeModelCatalog` fetches+filters live at every model refresh (Round-4 table); Thinking pill cycles only declared levels. |
+| Engine account logins | `claude auth login` headless prints URL/code then polls; `claude auth status` exit 0 = logged in; `opencode auth login` equivalent. Codex (`codex login --device-auth`), Antigravity (`agy login --no-browser`), Copilot (device code) CLIs are **not installed in this sandbox build** | Login framework streams `URL=`/`CODE=`/`LOGIN_OK` from a host script (6-min status poll); `loginScript()` returns null for un-shipped CLIs — API-key path shown instead of a dead button. |
+| Quota fallback | 429/quota/rate-limit text arrives in `AgentEvent.Failed(code, detail)` | `isQuotaFailure` regex → inline "Switch & Continue" bar; `FallbackStore` auto-order switches model + `retry()` on the SAME engine session (full history). |
+
 ## 6. Embedded MCP server + Compose stack
 
 | Artifact | Verified version / API |
