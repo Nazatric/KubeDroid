@@ -44,8 +44,8 @@ import android.os.Build
 import android.os.Environment
 import android.provider.Settings as AndroidSettings
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.LocalContext
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -707,7 +707,12 @@ private fun WorkspaceFolderSection() {
         }
     }
 
-    SectionHeader(stringResource(SettingsR.string.workspace_folder_header))
+    Text(
+        text = stringResource(SettingsR.string.workspace_folder_header),
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
+    )
     Text(
         text = if (hostPath != null) {
             stringResource(SettingsR.string.workspace_folder_bound, hostPath!!)
