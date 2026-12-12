@@ -120,14 +120,16 @@ object FreeModelCatalog {
     }
 
     private fun JsonObject.contextWindow(): Long? {
-        val direct = listOf("context_window", "contextLength", "ctx")
-            .firstNotNullOfNotNull { key ->
-                (this[key] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.toLongOrNull()
-            }
-        if (direct != null) return direct
+        for (key in listOf("context_window", "contextLength", "ctx")) {
+            val candidate = (this[key] as? kotlinx.serialization.json.JsonPrimitive)
+                ?.contentOrNull
+                ?.toLongOrNull()
+            if (candidate != null) return candidate
+        }
         val limit = this["limit"] as? JsonObject ?: return null
         return (limit["context"] as? kotlinx.serialization.json.JsonPrimitive)
-            ?.contentOrNull?.toLongOrNull()
+            ?.contentOrNull
+            ?.toLongOrNull()
     }
 
     private fun reasoningEfforts(obj: JsonObject, reasoningNode: JsonObject?): List<String> {
