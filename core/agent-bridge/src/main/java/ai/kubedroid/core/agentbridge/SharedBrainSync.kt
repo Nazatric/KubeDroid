@@ -131,6 +131,18 @@ object SharedBrainSync {
     }
 
     /**
+     * Both config payloads, or null when the MCP host has not published
+     * its endpoint yet. Device report: a null URL used to be serialized
+     * as an empty `kubedroid` object, which the Inspector parses as
+     * `missing url/command (type=?)` — Deferred means the existing
+     * configs stay byte-for-byte untouched instead.
+     */
+    fun brainPayloads(url: String?, token: String?): Pair<String, String>? {
+        if (url == null || token == null) return null
+        return opencodeMcpPayload(url, token) to claudeMcpPayload(url, token)
+    }
+
+    /**
      * Run both syncs. Failures are captured as marker text — the caller
      * records them for `health()`; nothing throws.
      */
@@ -150,25 +162,31 @@ object SharedBrainSync {
             }
         }.getOrElse { "skills_sync=error: ${'$'}{it.message}" }
 
-        val brain = runCatching {
-            val result = runner.sh(
-                engine = engine,
-                script = brainScript(),
-                timeoutMs = 15_000,
-                extraEnv = mapOf(
-                    "KUBE_MCP_OC" to opencodeMcpPayload(mcpUrl, mcpToken),
-                    "KUBE_MCP_CL" to claudeMcpPayload(mcpUrl, mcpToken),
-                ),
-            )
-            when {
-                !result.succeeded -> "shared_brain=failed(exit ${'$'}{result.exitCode}): " +
-                    result.output.take(200)
-                CORRUPT_OPENCODE in result.output -> CORRUPT_OPENCODE
-                CORRUPT_CLAUDE in result.output -> CORRUPT_CLAUDE
-                BRAIN_MARKER in result.output -> BRAIN_MARKER
-                else -> "shared_brain=no_marker: ${'$'}{result.output.take(200)}"
-            }
-        }.getOrElse { "shared_brain=error: ${'$'}{it.message}" }
+        val payloads = brainPayloads(mcpUrl, mcpToken)
+        val brain = if (payloads == null) {
+            // Never overwrite a good entry with `{}` — wait for the host.
+            "shared_brain=deferred_no_endpoint"
+        } else {
+            runCatching {
+                val result = runner.sh(
+                    engine = engine,
+                    script = brainScript(),
+                    timeoutMs = 15_000,
+                    extraEnv = mapOf(
+                        "KUBE_MCP_OC" to payloads.first,
+                        "KUBE_MCP_CL" to payloads.second,
+                    ),
+                )
+                when {
+                    !result.succeeded -> "shared_brain=failed(exit ${'$'}{result.exitCode}): " +
+                        result.output.take(200)
+                    CORRUPT_OPENCODE in result.output -> CORRUPT_OPENCODE
+                    CORRUPT_CLAUDE in result.output -> CORRUPT_CLAUDE
+                    BRAIN_MARKER in result.output -> BRAIN_MARKER
+                    else -> "shared_brain=no_marker: ${'$'}{result.output.take(200)}"
+                }
+            }.getOrElse { "shared_brain=error: ${'$'}{it.message}" }
+        }
 
         return Report(skills = skills, brain = brain)
     }

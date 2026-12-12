@@ -2,8 +2,10 @@ package ai.kubedroid.app
 
 import android.app.Application
 import android.content.Context
+import android.util.Log
 import ai.kubedroid.core.apksandbox.ApkPackageManager
 import ai.kubedroid.core.apksandbox.ApkSandbox
+import ai.kubedroid.core.data.CrashLog
 import ai.kubedroid.core.data.SettingsRepository
 import ai.kubedroid.core.data.settingsRepository
 import ai.kubedroid.core.mcpserver.ApkTools
@@ -14,6 +16,7 @@ import ai.kubedroid.core.sandbox.SandboxPaths
 import ai.kubedroid.core.sandbox.SandboxRuntime
 import ai.kubedroid.feature.onboarding.AndroidSystemInfo
 import ai.kubedroid.feature.onboarding.PermissionChecker
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -34,7 +37,15 @@ class KubeDroidApp : Application() {
     lateinit var graph: AppGraph
         private set
 
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    // Device report (P0): a Ktor bind, session, or engine failure inside a
+    // background launch must never take the Android process down — the
+    // handler records it and the UI surfaces it as an inline banner.
+    private val appScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default +
+            CoroutineExceptionHandler { thread, error ->
+                recordCrash(thread, error)
+            },
+    )
 
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
@@ -45,17 +56,45 @@ class KubeDroidApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        installCrashHandler()
         // Hydrates sandbox checkpoints before any screen can render them.
-        SandboxRuntime.init(this)
+        // A failure here would otherwise explode later in composition with
+        // no trace — record it and let the safe state getters degrade.
+        runCatching { SandboxRuntime.init(this) }
+            .onFailure { recordCrash(Thread.currentThread(), it) }
         // Engine hooks + the UI agent local-socket server (Milestone 5).
-        ApkSandbox.onCreate(this)
+        runCatching { ApkSandbox.onCreate(this) }
+            .onFailure { recordCrash(Thread.currentThread(), it) }
         graph = AppGraph(this)
-        startMcpHostWithService()
+        runCatching { startMcpHostWithService() }
+            .onFailure { recordCrash(Thread.currentThread(), it) }
+    }
+
+    /**
+     * Full stack traces survive the process: written to
+     * `filesDir/last_crash.txt` before the system handler runs, surfaced
+     * by Settings → About & Diagnostics → Last Crash Log.
+     */
+    private fun installCrashHandler() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            recordCrash(thread, error)
+            previous?.uncaughtException(thread, error)
+        }
+    }
+
+    private fun recordCrash(thread: Thread, error: Throwable) {
+        runCatching { CrashLog.record(this, thread, error) }
+            .onFailure { Log.e(TAG, "crash log write failed", error) }
     }
 
     /**
      * M4: the loopback MCP server lives exactly as long as the sandbox
-     * foreground service — start on attach, stop on detach.
+     * foreground service — but it starts eagerly too, so adapter boots
+     * always find a published [ai.kubedroid.core.sandbox.McpEndpoint]
+     * (device report: `kubedroid` MCP entries were written as `{}` when
+     * the host had not bound yet, parsing as `missing url/command`).
+     * The service watcher only stops the host after a real detach.
      */
     private fun startMcpHostWithService() {
         val registry = ToolRegistry()
@@ -68,14 +107,38 @@ class KubeDroidApp : Application() {
                 ).registry().snapshot(),
             )
             .registerAll(ApkTools(this).registry().snapshot())
+        // Eager bind (guarded): publish the endpoint before any adapter
+        // runs SharedBrainSync. A bind failure is logged, not fatal.
+        KubedroidMcpHost.start(registry).onFailure { error ->
+            Log.w(TAG, "eager MCP host start failed: ${error.message}")
+        }
+        var wasAttached = false
         appScope.launch {
             SandboxRuntime.serviceAttached.collect { attached ->
-                if (attached) {
-                    KubedroidMcpHost.start(registry)
-                } else {
-                    KubedroidMcpHost.stop()
-                }
+                runCatching {
+                    when {
+                        attached -> {
+                            KubedroidMcpHost.start(registry)
+                                .onFailure { error ->
+                                    Log.w(TAG, "MCP host start failed: ${error.message}")
+                                }
+                            wasAttached = true
+                        }
+                        // Only a genuine detach stops the host — the eager
+                        // start above must not be undone by the first
+                        // `false` emission before the service attaches.
+                        wasAttached -> {
+                            KubedroidMcpHost.stop()
+                            wasAttached = false
+                        }
+                        else -> Unit
+                    }
+                }.onFailure { recordCrash(Thread.currentThread(), it) }
             }
         }
+    }
+
+    private companion object {
+        const val TAG = "KubeDroidApp"
     }
 }

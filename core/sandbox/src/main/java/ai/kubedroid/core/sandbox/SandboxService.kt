@@ -3,6 +3,7 @@ package ai.kubedroid.core.sandbox
 import ai.kubedroid.core.common.Format
 import android.app.Notification
 import android.app.NotificationChannel
+import android.util.Log
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
@@ -11,6 +12,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.ServiceCompat
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,7 +28,14 @@ import kotlinx.coroutines.launch
  */
 class SandboxService : Service() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    // Device report (P0): notification/collect failures inside this scope
+    // must degrade to a log line, never an uncaught exception.
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main +
+            CoroutineExceptionHandler { _, error ->
+                Log.e(TAG, "service scope failure", error)
+            },
+    )
     private var observeJob: Job? = null
     private var lastNotifyAt = 0L
 
@@ -50,16 +59,28 @@ class SandboxService : Service() {
             return START_NOT_STICKY
         }
         // Foreground immediately: the 5s contract starts at this call.
-        startForegroundCompat(buildNotification(SandboxRuntime.state.value))
-        SandboxRuntime.attachService(this)
+        // Android 12+/15+/16 enforce background-start, service-type and
+        // notification-permission rules here — a SecurityException or
+        // ForegroundServiceStartNotAllowedException must never kill the
+        // process (device report: hard crash ~2s after workspace entry).
+        try {
+            startForegroundCompat(buildNotification(SandboxRuntime.state.value))
+            SandboxRuntime.attachService(this)
+        } catch (error: Throwable) {
+            Log.e(TAG, "startForeground failed — stopping service", error)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         observeJob?.cancel()
         observeJob = scope.launch {
             SandboxRuntime.state.collect { state ->
                 val now = System.currentTimeMillis()
                 if (now - lastNotifyAt >= 500 || state.phase != BootstrapPhase.RUNNING) {
                     lastNotifyAt = now
-                    getSystemService(NotificationManager::class.java)
-                        .notify(NOTIFICATION_ID, buildNotification(state))
+                    runCatching {
+                        getSystemService(NotificationManager::class.java)
+                            .notify(NOTIFICATION_ID, buildNotification(state))
+                    }.onFailure { Log.w(TAG, "notify failed", it) }
                 }
             }
         }
@@ -171,6 +192,7 @@ class SandboxService : Service() {
     }
 
     companion object {
+        private const val TAG = "SandboxService"
         const val CHANNEL_ID = "kubedroid_sandbox"
         const val NOTIFICATION_ID = 42
         const val ACTION_STOP = "ai.kubedroid.core.sandbox.action.STOP"

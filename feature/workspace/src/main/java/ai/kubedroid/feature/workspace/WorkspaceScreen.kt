@@ -2,15 +2,23 @@ package ai.kubedroid.feature.workspace
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -19,10 +27,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import ai.kubedroid.core.agentbridge.EngineId
 import ai.kubedroid.core.data.VaultStore
 import ai.kubedroid.core.apksandbox.ApkPackageManager
 import ai.kubedroid.core.apksandbox.SpectatorState
@@ -31,10 +47,12 @@ import ai.kubedroid.core.sandbox.SandboxRuntime
 import kotlinx.coroutines.launch
 
 /**
- * M3 workspace: expressive top bar (engine pills, model sheet, effort,
- * build/plan), streaming chat feed with thinking/tool/error cards,
- * composer with attachment copier and send/stop morph, slash sheet, and the
- * collapsible raw-shell drawer bound to the live container.
+ * M3 workspace, redesigned (device report PART 2): ONE 56dp header row,
+ * an authentic OpenCode empty state (centered monospace wordmark + quick
+ * chips), the unified bottom composer card with the accent stripe and
+ * inline Build/Model/Effort controls, and the streaming chat feed with
+ * markdown/tool/thinking cards. Startup failures render as the header
+ * banner with Details + Retry — never a process crash.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -49,7 +67,7 @@ fun WorkspaceScreen(
     )
     val state by viewModel.chat.state.collectAsStateWithLifecycle()
     val skills by viewModel.skills.collectAsStateWithLifecycle()
-    val engineError by viewModel.engineError.collectAsStateWithLifecycle()
+    val error by viewModel.error.collectAsStateWithLifecycle()
     val shellLines by SandboxRuntime.shellLines.collectAsStateWithLifecycle()
     val sandboxState by SandboxRuntime.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -66,7 +84,11 @@ fun WorkspaceScreen(
     ) { uris ->
         if (uris.isNotEmpty()) {
             scope.launch {
-                stagedAttachments = stagedAttachments + viewModel.stageAttachments(uris)
+                // Attachment staging is best-effort: a ContentResolver
+                // failure must never take the screen down.
+                runCatching {
+                    stagedAttachments = stagedAttachments + viewModel.stageAttachments(uris)
+                }
             }
         }
     }
@@ -75,22 +97,23 @@ fun WorkspaceScreen(
         topBar = {
             WorkspaceTopBar(
                 state = state,
-                engineError = engineError,
+                error = error,
                 onEngineSelected = viewModel::switchEngine,
-                onModelsClick = { viewModel.chat.openSheet(WorkspaceUiState.Sheet.MODELS) },
-                onEffortSelected = viewModel.chat::setEffort,
-                onPlanModeChanged = viewModel.chat::setPlanMode,
                 onSettingsClick = onOpenSettings,
+                onRetry = viewModel::retry,
+                onDismissError = viewModel::dismissError,
                 previewOpen = spectator.surface != SpectatorState.Surface.CLOSED,
                 onPreviewClick = {
                     spectator = if (spectator.surface == SpectatorState.Surface.CLOSED) {
-                        val pkg = ApkPackageManager.runningPackages().firstOrNull()
+                        val pkg = runCatching { ApkPackageManager.runningPackages().firstOrNull() }
+                            .getOrNull()
                         val now = System.currentTimeMillis()
                         if (pkg != null) spectator.openApk(pkg, now) else spectator.openLinux(now)
                     } else {
                         spectator.close()
                     }
                 },
+                onShellClick = { viewModel.chat.setShellOpen(!state.shellOpen) },
             )
         },
     ) { padding ->
@@ -100,12 +123,42 @@ fun WorkspaceScreen(
                 .fillMaxSize()
                 .imePadding(),
         ) {
-            ChatFeed(
-                items = state.items,
-                onRetry = { viewModel.chat.retry() },
-                onToggleThinking = viewModel.chat::toggleThinking,
-                modifier = Modifier.weight(1f),
-            )
+            if (state.items.isEmpty()) {
+                WorkspaceEmptyState(
+                    engineLabel = state.engineLabel,
+                    onCommands = { viewModel.chat.openSheet(WorkspaceUiState.Sheet.SLASH) },
+                    onSwitchEngine = {
+                        val target = if (state.engineLabel ==
+                            stringResource(R.string.engine_opencode)
+                        ) {
+                            EngineId.CLAUDE_CODE
+                        } else {
+                            EngineId.OPENCODE
+                        }
+                        viewModel.switchEngine(target)
+                    },
+                    onPreview = {
+                        if (spectator.surface == SpectatorState.Surface.CLOSED) {
+                            val pkg = runCatching { ApkPackageManager.runningPackages().firstOrNull() }
+                                .getOrNull()
+                            val now = System.currentTimeMillis()
+                            spectator = if (pkg != null) {
+                                spectator.openApk(pkg, now)
+                            } else {
+                                spectator.openLinux(now)
+                            }
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                ChatFeed(
+                    items = state.items,
+                    onRetry = { viewModel.chat.retry() },
+                    onToggleThinking = viewModel.chat::toggleThinking,
+                    modifier = Modifier.weight(1f),
+                )
+            }
             Composer(
                 streaming = state.streaming,
                 canSend = state.canSend,
@@ -130,6 +183,12 @@ fun WorkspaceScreen(
                 },
                 onStop = viewModel.chat::abort,
                 onSlash = { viewModel.chat.openSheet(WorkspaceUiState.Sheet.SLASH) },
+                planMode = state.planMode,
+                onPlanModeChanged = viewModel.chat::setPlanMode,
+                selectedModel = state.selectedModel,
+                onModelsClick = { viewModel.chat.openSheet(WorkspaceUiState.Sheet.MODELS) },
+                effort = state.effort,
+                onEffortSelected = viewModel.chat::setEffort,
             )
             RawShellDrawer(
                 open = state.shellOpen,
@@ -173,7 +232,7 @@ fun WorkspaceScreen(
                     viewModel.slashInit()
                     viewModel.chat.openSheet(null)
                 },
-                onSkill = { skill ->
+                onSkill = { _ ->
                     viewModel.chat.openSheet(null)
                 },
                 onClose = { viewModel.chat.openSheet(null) },
@@ -198,7 +257,8 @@ fun WorkspaceScreen(
                 state = spectator,
                 onSelectApk = {
                     val pkg = spectator.apkPackage
-                        ?: ApkPackageManager.runningPackages().firstOrNull()
+                        ?: runCatching { ApkPackageManager.runningPackages().firstOrNull() }
+                            .getOrNull()
                     if (pkg != null) spectator = spectator.openApk(pkg, System.currentTimeMillis())
                 },
                 onSelectLinux = { spectator = spectator.openLinux(System.currentTimeMillis()) },
@@ -212,6 +272,67 @@ fun WorkspaceScreen(
                         runCatching { ApkPackageManager.stop(pkg) }
                     }
                 },
+            )
+        }
+    }
+}
+
+/**
+ * Authentic OpenCode empty state: centered monospace wordmark, active
+ * engine + `/workspace` path in muted monospace, and touchable
+ * quick-action chips — a calm focus, not a dead void.
+ */
+@Composable
+private fun WorkspaceEmptyState(
+    engineLabel: String,
+    onCommands: () -> Unit,
+    onSwitchEngine: () -> Unit,
+    onPreview: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = "KUBEDROID",
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = 30.sp,
+            letterSpacing = 6.sp,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = engineLabel.ifBlank { stringResource(R.string.engine_opencode) },
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            text = "/workspace",
+            fontFamily = FontFamily.Monospace,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.outline,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(modifier = Modifier.height(24.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AssistChip(
+                onClick = onCommands,
+                label = { Text(stringResource(R.string.sheet_slash)) },
+            )
+            AssistChip(
+                onClick = onSwitchEngine,
+                label = { Text(stringResource(R.string.switch_engine)) },
+            )
+            AssistChip(
+                onClick = onPreview,
+                label = { Text(stringResource(R.string.workspace_preview)) },
             )
         }
     }

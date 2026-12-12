@@ -82,6 +82,32 @@
     <string name="build_release">release</string>
     <string name="label_licenses">Open-source licenses</string>
 
+    <string name="settings_appearance_sub">Pure OLED black, Dynamic color</string>
+    <string name="settings_providers">Providers &amp; Auth</string>
+    <string name="settings_providers_sub">API keys sealed in the keystore</string>
+    <string name="settings_extensions">Extensions &amp; MCPs</string>
+    <string name="settings_extensions_sub">MCP servers and container skills</string>
+    <string name="settings_sandbox_tools">Sandbox &amp; Tools</string>
+    <string name="settings_sandbox_tools_sub">Storage, packages, snapshot, reset</string>
+    <string name="settings_sandboxed_apks">Sandboxed APKs</string>
+    <string name="settings_sandboxed_apks_sub">Installed, preview, install</string>
+    <string name="settings_about_diag">About &amp; Diagnostics</string>
+    <string name="settings_about_diag_sub">Version, crash log, licenses</string>
+    <string name="badge_configured">Configured</string>
+    <string name="badge_not_set">Not set</string>
+    <string name="key_clear_hint">Paste key — leave blank to clear</string>
+    <string name="preflight_shortcut">System Pre-flight</string>
+    <string name="preflight_shortcut_sub">Re-run permission and storage checks</string>
+    <string name="crash_log_title">Last Crash Log</string>
+    <string name="crash_log_none">No crashes recorded yet.</string>
+    <string name="crash_log_copy">Copy Stack Trace</string>
+    <string name="crash_log_more">Show more</string>
+    <string name="crash_log_less">Show less</string>
+    <string name="crash_log_copied">Stack trace copied</string>
+    <string name="appearance_swatch_background">background</string>
+    <string name="appearance_swatch_surface">surface</string>
+    <string name="appearance_swatch_accent">accent</string>
+
     <string name="licenses_title">Open-source licenses</string>
     <string name="licenses_close">Close</string>
     <string name="license_kubedroid">KubeDroid — Apache License 2.0</string>

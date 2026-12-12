@@ -1,21 +1,32 @@
 package ai.kubedroid.feature.workspace
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,13 +36,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import ai.kubedroid.core.agentbridge.ModelRef
 import ai.kubedroid.core.design.R as DesignR
 
 /**
- * Composer: multiline draft, attachment copier (ACTION_OPEN_DOCUMENT result
- * already staged into the jail), slash-command entry, and the send/stop
- * morph button. Draft text survives streaming; Stop aborts the live turn.
+ * OpenCode-style unified composer card (device report, PART 2): a sleek
+ * surface with a **3dp left accent stripe** (primary for Build,
+ * secondary for Plan), a borderless `Ask anything…` field, and the whole
+ * control strip INSIDE the card bottom — Build/Plan toggle, Model,
+ * Effort on the left; slash, attach and the send/stop circle on the
+ * right. All prompt controls are thumb-first; the top bar stays clean.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -44,95 +60,223 @@ fun Composer(
     onSend: (String) -> Boolean,
     onStop: () -> Unit,
     onSlash: () -> Unit,
+    planMode: Boolean,
+    onPlanModeChanged: (Boolean) -> Unit,
+    selectedModel: ModelRef?,
+    onModelsClick: () -> Unit,
+    effort: String,
+    onEffortSelected: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var draft by remember { mutableStateOf("") }
-    Column(
-        modifier = Modifier
+    val accent = if (planMode) {
+        MaterialTheme.colorScheme.secondary
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
+    Surface(
+        modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant,
+        ),
     ) {
-        if (draftAttachments.isNotEmpty()) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(bottom = 6.dp),
-            ) {
-                for (name in draftAttachments) {
-                    androidx.compose.material3.SuggestionChip(
-                        onClick = onClearAttachments,
-                        label = {
-                            Text(
-                                text = name.substringAfterLast('/'),
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                            )
-                        },
-                    )
-                }
-            }
-        }
-        Row(
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            FilledTonalIconButton(onClick = onSlash) {
-                Icon(
-                    painter = painterResource(DesignR.drawable.terminal),
-                    contentDescription = stringResource(R.string.composer_slash),
-                )
-            }
-            FilledTonalIconButton(onClick = onAttachClick) {
-                Icon(
-                    painter = painterResource(DesignR.drawable.paperclip),
-                    contentDescription = stringResource(R.string.composer_attach),
-                )
-            }
-            OutlinedTextField(
-                value = draft,
-                onValueChange = { draft = it },
+        Row(modifier = Modifier.fillMaxWidth()) {
+            // Signature 3dp accent stripe — the mode reads at a glance.
+            Box(
                 modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp, max = 160.dp),
-                placeholder = {
-                    Text(
-                        text = stringResource(R.string.composer_hint),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                },
-                textStyle = MaterialTheme.typography.bodyMedium,
-                minLines = 1,
-                maxLines = 6,
+                    .width(3.dp)
+                    .fillMaxHeight()
+                    .background(accent),
             )
-            if (streaming) {
-                FilledIconButton(
-                    onClick = onStop,
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    ),
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Icon(
-                        painter = painterResource(DesignR.drawable.square),
-                        contentDescription = stringResource(R.string.composer_stop),
-                    )
+            Column(modifier = Modifier.weight(1f).padding(start = 10.dp, top = 8.dp, end = 8.dp, bottom = 6.dp)) {
+                if (draftAttachments.isNotEmpty()) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(bottom = 6.dp),
+                    ) {
+                        for (name in draftAttachments) {
+                            SuggestionChip(
+                                onClick = onClearAttachments,
+                                label = {
+                                    Text(
+                                        text = name.substringAfterLast('/'),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                    )
+                                },
+                            )
+                        }
+                    }
                 }
-            } else {
-                FilledIconButton(
-                    onClick = {
-                        if (canSend && draft.isNotBlank() && onSend(draft)) {
-                            draft = ""
+                BasicTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 40.dp, max = 150.dp),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(
+                        MaterialTheme.colorScheme.primary,
+                    ),
+                    minLines = 1,
+                    maxLines = 6,
+                    decorationBox = { inner ->
+                        Box {
+                            if (draft.isEmpty()) {
+                                Text(
+                                    text = stringResource(R.string.composer_ask_hint),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            inner()
                         }
                     },
-                    enabled = canSend && draft.isNotBlank(),
-                    modifier = Modifier.size(48.dp),
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 6.dp),
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Icon(
-                        painter = painterResource(DesignR.drawable.send),
-                        contentDescription = stringResource(R.string.composer_send),
-                    )
+                    // Left: mode / model / effort chips (single line, scrollable).
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FilterChip(
+                            selected = planMode,
+                            onClick = { onPlanModeChanged(!planMode) },
+                            label = {
+                                Text(
+                                    text = if (planMode) {
+                                        stringResource(R.string.mode_plan)
+                                    } else {
+                                        stringResource(R.string.mode_build)
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            },
+                        )
+                        FilterChip(
+                            selected = false,
+                            onClick = onModelsClick,
+                            label = {
+                                Text(
+                                    text = selectedModel?.let {
+                                        shortModelName(it.displayName)
+                                    } ?: stringResource(R.string.model_pick),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                        )
+                        FilterChip(
+                            selected = effort != "off",
+                            onClick = { onEffortSelected(nextEffort(effort)) },
+                            label = {
+                                Text(
+                                    text = stringResource(
+                                        R.string.effort_label,
+                                        effortDisplay(effort),
+                                    ),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            },
+                        )
+                    }
+                    // Right: slash / attach / send-stop.
+                    IconButton(
+                        onClick = onSlash,
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(DesignR.drawable.terminal),
+                            contentDescription = stringResource(R.string.composer_slash),
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(
+                        onClick = onAttachClick,
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(DesignR.drawable.paperclip),
+                            contentDescription = stringResource(R.string.composer_attach),
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (streaming) {
+                        FilledIconButton(
+                            onClick = onStop,
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError,
+                            ),
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(DesignR.drawable.square),
+                                contentDescription = stringResource(R.string.composer_stop),
+                            )
+                        }
+                    } else {
+                        FilledIconButton(
+                            onClick = {
+                                if (canSend && draft.isNotBlank() && onSend(draft)) {
+                                    draft = ""
+                                }
+                            },
+                            enabled = canSend && draft.isNotBlank(),
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(DesignR.drawable.send),
+                                contentDescription = stringResource(R.string.composer_send),
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 }
+
+/** Keeps long model names to one chip line without ellipsis mid-word. */
+private fun shortModelName(displayName: String): String =
+    displayName.take(22).let { if (displayName.length > 22) "$it…" else it }
+
+/** Cycles the five engine-normalized efforts (ARCHITECTURE §5). */
+private fun nextEffort(current: String): String = when (current) {
+    "off" -> "low"
+    "low" -> "medium"
+    "medium" -> "high"
+    "high" -> "max"
+    else -> "off"
+}
+
+private fun effortDisplay(effort: String): String = if (effort == "medium") "med" else effort

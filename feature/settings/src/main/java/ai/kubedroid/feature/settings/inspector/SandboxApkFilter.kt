@@ -10,11 +10,15 @@ package ai.kubedroid.feature.settings.inspector
 object SandboxApkFilter {
     const val BLACKBOX_PREFIX = "top.niunaijun.blackbox"
 
-    fun visible(packageName: String, hostPackage: String): Boolean {
-        if (packageName == hostPackage) return false
-        // Boundary-safe: prefix must end at a package-segment dot so a
-        // lookalike like `top.niunaijun.blackboxx` stays visible.
-        if (packageName == BLACKBOX_PREFIX) return false
-        return !packageName.startsWith("$BLACKBOX_PREFIX.")
-    }
+    /**
+     * Defence in depth: the root filter lives in
+     * [ai.kubedroid.core.apksandbox.ApkPackageManager.isUserInstalled];
+     * this layer keeps the Settings UI on the exact same rules (host,
+     * framework prefix with segment boundary, `BlackBoxCore` label).
+     */
+    fun visible(packageName: String, hostPackage: String): Boolean =
+        ai.kubedroid.core.apksandbox.ApkPackageManager.isUserInstalled(
+            packageName = packageName,
+            hostPackage = hostPackage,
+        )
 }

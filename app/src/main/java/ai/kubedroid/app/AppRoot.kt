@@ -1,6 +1,19 @@
 package ai.kubedroid.app
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -8,10 +21,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import ai.kubedroid.core.data.CrashLog
 import ai.kubedroid.core.data.UserSettings
+import ai.kubedroid.core.design.R as DesignR
 import ai.kubedroid.feature.bootstrap.BootstrapScreen
 import ai.kubedroid.feature.onboarding.OnboardingScreen
 import ai.kubedroid.feature.onboarding.PreflightScreen
+import ai.kubedroid.feature.settings.SettingsRoute
 import ai.kubedroid.feature.settings.SettingsScreen
 import ai.kubedroid.feature.workspace.WorkspaceScreen
 import kotlinx.coroutines.launch
@@ -33,39 +55,131 @@ fun AppRoot(graph: AppGraph, settings: UserSettings) {
         )
     }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var settingsInitialRoute by remember { mutableStateOf(SettingsRoute.HUB) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    // Device report: a crash is never silent — next launch shows a
+    // dismissible banner pointing at Settings → About & Diagnostics.
+    var crashBanner by remember { mutableStateOf(CrashLog.pendingBanner(context)) }
 
     BackHandler(enabled = settingsOpen) { settingsOpen = false }
 
+    Column(modifier = Modifier.fillMaxSize()) {
+        crashBanner?.let { _ ->
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        painter = painterResource(DesignR.drawable.triangle_alert),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.crash_banner_title),
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 2,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 10.dp),
+                    )
+                    TextButton(
+                        onClick = {
+                            settingsInitialRoute = SettingsRoute.ABOUT
+                            settingsOpen = true
+                            crashBanner = null
+                        },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.crash_banner_open),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            CrashLog.dismissBanner(context)
+                            crashBanner = null
+                        },
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(DesignR.drawable.x),
+                            contentDescription = stringResource(R.string.crash_banner_dismiss),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+            AppRoutes(
+                graph = graph,
+                settings = settings,
+                settingsOpen = settingsOpen,
+                settingsInitialRoute = settingsInitialRoute,
+                onCloseSettings = { settingsOpen = false },
+                onOpenSettings = { settingsInitialRoute = SettingsRoute.HUB; settingsOpen = true },
+                mainRoute = mainRoute,
+                onMainRoute = { mainRoute = it },
+                scope = scope,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AppRoutes(
+    graph: AppGraph,
+    settings: UserSettings,
+    settingsOpen: Boolean,
+    settingsInitialRoute: SettingsRoute,
+    onCloseSettings: () -> Unit,
+    onOpenSettings: () -> Unit,
+    mainRoute: Route,
+    onMainRoute: (Route) -> Unit,
+    scope: kotlinx.coroutines.CoroutineScope,
+) {
     when {
         settingsOpen -> SettingsScreen(
-            onBack = { settingsOpen = false },
+            onBack = onCloseSettings,
             settingsRepository = graph.settings,
             onSandboxReset = {
-                settingsOpen = false
-                mainRoute = Route.BOOTSTRAP
+                onCloseSettings()
+                onMainRoute(Route.BOOTSTRAP)
             },
+            onOpenPreflight = {
+                onCloseSettings()
+                onMainRoute(Route.PREFLIGHT)
+            },
+            initialRoute = settingsInitialRoute,
         )
         mainRoute == Route.ONBOARDING -> OnboardingScreen(
             checker = graph.permissionChecker,
             onContinue = {
                 scope.launch { graph.settings.setOnboardingComplete(true) }
-                mainRoute = Route.BOOTSTRAP
+                onMainRoute(Route.BOOTSTRAP)
             },
         )
         mainRoute == Route.BOOTSTRAP -> BootstrapScreen(
-            onDone = { mainRoute = Route.PREFLIGHT },
+            onDone = { onMainRoute(Route.PREFLIGHT) },
         )
         mainRoute == Route.PREFLIGHT -> PreflightScreen(
             checker = graph.permissionChecker,
             systemInfo = graph.systemInfo,
-            onOpenAppSettings = { settingsOpen = true },
-            onRestartSetup = { mainRoute = Route.ONBOARDING },
-            onEnterWorkspace = { mainRoute = Route.WORKSPACE },
+            onOpenAppSettings = onOpenSettings,
+            onRestartSetup = { onMainRoute(Route.ONBOARDING) },
+            onEnterWorkspace = { onMainRoute(Route.WORKSPACE) },
         )
         mainRoute == Route.WORKSPACE -> WorkspaceScreen(
-            onOpenSettings = { settingsOpen = true },
-            onBackToSetup = { mainRoute = Route.ONBOARDING },
+            onOpenSettings = onOpenSettings,
+            onBackToSetup = { onMainRoute(Route.ONBOARDING) },
         )
         else -> Unit
     }

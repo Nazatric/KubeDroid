@@ -2,16 +2,20 @@ package ai.kubedroid.feature.settings
 
 import android.content.pm.ApplicationInfo
 import android.os.Build
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,7 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -28,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -35,35 +40,50 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ai.kubedroid.core.data.CrashLog
 import ai.kubedroid.core.data.SettingsDefaults
-import androidx.compose.material3.OutlinedTextField
 import ai.kubedroid.core.data.SettingsRepository
 import ai.kubedroid.core.data.VaultKeys
 import ai.kubedroid.core.data.VaultStore
 import ai.kubedroid.core.design.R as DesignR
-import ai.kubedroid.feature.settings.inspector.InspectorSection
 import ai.kubedroid.core.apksandbox.SpectatorState
 import ai.kubedroid.feature.preview.LivePreviewSheet
+import ai.kubedroid.feature.settings.inspector.ApksTab
+import ai.kubedroid.feature.settings.inspector.InspectorActionMessages
+import ai.kubedroid.feature.settings.inspector.InspectorConfigDialog
+import ai.kubedroid.feature.settings.inspector.InspectorSnapshotResetDialogs
+import ai.kubedroid.feature.settings.inspector.InspectorTab
 import ai.kubedroid.feature.settings.inspector.InspectorViewModel
+import ai.kubedroid.feature.settings.inspector.McpTab
+import ai.kubedroid.feature.settings.inspector.SkillsTab
+import ai.kubedroid.feature.settings.inspector.StorageTab
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
 
 /**
- * Real, persisted settings: the OLED canvas toggle and the Material You
- * opt-in, plus device-true build/version facts and the bundled licenses.
+ * Material 3 Expressive settings hub (device report PART 2): a
+ * LazyColumn of grouped navigation rows — each opening a dedicated
+ * sub-page with its own TopAppBar + Back. No single scroll wall: the
+ * six pages are Appearance, Providers & Auth, Extensions & MCPs,
+ * Sandbox & Tools, Sandboxed APKs, and About & Diagnostics.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -71,6 +91,8 @@ fun SettingsScreen(
     onBack: () -> Unit,
     settingsRepository: SettingsRepository,
     onSandboxReset: () -> Unit = {},
+    onOpenPreflight: () -> Unit = {},
+    initialRoute: SettingsRoute = SettingsRoute.HUB,
 ) {
     val context = LocalContext.current
     val inspectorViewModel: InspectorViewModel = viewModel(
@@ -81,8 +103,68 @@ fun SettingsScreen(
     )
     val scope = rememberCoroutineScope()
     var licensesOpen by remember { mutableStateOf(false) }
-    // Read-only Live Spectator preview for a sandboxed APK (Inspector → Storage).
+    // Read-only Live Spectator preview for a sandboxed APK (APKS page).
     var spectator by remember { mutableStateOf(SpectatorState()) }
+
+    // Sub-route: plain enum name (Bundle-safe), reduced by SettingsNav rules.
+    var routeName by rememberSaveable { mutableStateOf(initialRoute.name) }
+    val route = SettingsRoute.entries.firstOrNull { it.name == routeName }
+        ?: SettingsRoute.HUB
+    fun navigate(target: SettingsRoute) {
+        routeName = SettingsNavState(SettingsRoute.HUB).open(target).route.name
+    }
+    BackHandler(enabled = route != SettingsRoute.HUB) {
+        routeName = SettingsRoute.HUB.name
+    }
+
+    when (route) {
+        SettingsRoute.HUB -> SettingsHub(onNavigate = ::navigate)
+        SettingsRoute.APPEARANCE -> SubPage(
+            title = stringResource(R.string.section_appearance),
+            onBack = { routeName = SettingsRoute.HUB.name },
+        ) {
+            AppearanceContent(settings = settings, repository = settingsRepository, scope = scope)
+        }
+        SettingsRoute.PROVIDERS -> SubPage(
+            title = stringResource(R.string.settings_providers),
+            onBack = { routeName = SettingsRoute.HUB.name },
+        ) {
+            ProvidersContent(settings = settings, repository = settingsRepository, scope = scope)
+        }
+        SettingsRoute.EXTENSIONS -> SubPage(
+            title = stringResource(R.string.settings_extensions),
+            onBack = { routeName = SettingsRoute.HUB.name },
+        ) {
+            ExtensionsContent(vm = inspectorViewModel)
+        }
+        SettingsRoute.SANDBOX -> SubPage(
+            title = stringResource(R.string.settings_sandbox_tools),
+            onBack = { routeName = SettingsRoute.HUB.name },
+        ) {
+            SandboxContent(vm = inspectorViewModel, onSandboxReset = onSandboxReset)
+        }
+        SettingsRoute.APKS -> SubPage(
+            title = stringResource(R.string.settings_sandboxed_apks),
+            onBack = { routeName = SettingsRoute.HUB.name },
+        ) {
+            ApksContent(
+                vm = inspectorViewModel,
+                onPreviewApk = { pkg ->
+                    spectator = SpectatorState().openApk(pkg, System.currentTimeMillis())
+                },
+            )
+        }
+        SettingsRoute.ABOUT -> SubPage(
+            title = stringResource(R.string.settings_about_diag),
+            onBack = { routeName = SettingsRoute.HUB.name },
+        ) {
+            AboutContent(
+                context = context,
+                onOpenPreflight = onOpenPreflight,
+                onOpenLicenses = { licensesOpen = true },
+            )
+        }
+    }
 
     if (spectator.surface != SpectatorState.Surface.CLOSED) {
         ModalBottomSheet(
@@ -108,12 +190,24 @@ fun SettingsScreen(
         }
     }
 
+    if (licensesOpen) {
+        LicensesDialog(onClose = { licensesOpen = false })
+    }
+}
+
+// -------------------------------------------------------------------- hub
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SettingsHub(onNavigate: (SettingsRoute) -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.settings_title)) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    // Closed by the caller's BackHandler; keeps the hub
+                    // consistent with sub-page top bars.
+                    IconButton(onClick = { onNavigate(SettingsRoute.HUB) }) {
                         Icon(
                             painter = painterResource(DesignR.drawable.arrow_left),
                             contentDescription = stringResource(R.string.settings_back),
@@ -126,279 +220,570 @@ fun SettingsScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                // Provider-key fields sit at the list bottom: keep them
-                // above the keyboard (M6 inset audit).
-                .imePadding(),
+                .padding(padding),
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item(key = "section-appearance") {
-                SectionHeader(stringResource(R.string.section_appearance))
-            }
-            item(key = "oled") {
-                ToggleRow(
-                    title = stringResource(R.string.oled_title),
-                    description = stringResource(R.string.oled_desc),
-                    checked = settings.oledDark,
-                    enabled = true,
-                    onCheckedChange = { value ->
-                        scope.launch { settingsRepository.setOledDark(value) }
-                    },
+            item(key = "appearance") {
+                SettingsNavRow(
+                    icon = DesignR.drawable.palette,
+                    title = stringResource(R.string.section_appearance),
+                    subtitle = stringResource(R.string.settings_appearance_sub),
+                    onClick = { onNavigate(SettingsRoute.APPEARANCE) },
                 )
             }
-            item(key = "dynamic-color") {
-                val dynamicAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                ToggleRow(
-                    title = stringResource(R.string.dynamic_color_title),
-                    description = if (dynamicAvailable) {
-                        stringResource(R.string.dynamic_color_desc)
-                    } else {
-                        stringResource(R.string.dynamic_color_unavailable)
-                    },
-                    checked = settings.dynamicColor && dynamicAvailable,
-                    enabled = dynamicAvailable,
-                    onCheckedChange = { value ->
-                        scope.launch { settingsRepository.setDynamicColor(value) }
-                    },
+            item(key = "providers") {
+                SettingsNavRow(
+                    icon = DesignR.drawable.key,
+                    title = stringResource(R.string.settings_providers),
+                    subtitle = stringResource(R.string.settings_providers_sub),
+                    onClick = { onNavigate(SettingsRoute.PROVIDERS) },
                 )
             }
+            item(key = "extensions") {
+                SettingsNavRow(
+                    icon = DesignR.drawable.puzzle,
+                    title = stringResource(R.string.settings_extensions),
+                    subtitle = stringResource(R.string.settings_extensions_sub),
+                    onClick = { onNavigate(SettingsRoute.EXTENSIONS) },
+                )
+            }
+            item(key = "sandbox") {
+                SettingsNavRow(
+                    icon = DesignR.drawable.box,
+                    title = stringResource(R.string.settings_sandbox_tools),
+                    subtitle = stringResource(R.string.settings_sandbox_tools_sub),
+                    onClick = { onNavigate(SettingsRoute.SANDBOX) },
+                )
+            }
+            item(key = "apks") {
+                SettingsNavRow(
+                    icon = DesignR.drawable.package,
+                    title = stringResource(R.string.settings_sandboxed_apks),
+                    subtitle = stringResource(R.string.settings_sandboxed_apks_sub),
+                    onClick = { onNavigate(SettingsRoute.APKS) },
+                )
+            }
+            item(key = "about") {
+                SettingsNavRow(
+                    icon = DesignR.drawable.info,
+                    title = stringResource(R.string.settings_about_diag),
+                    subtitle = stringResource(R.string.settings_about_diag_sub),
+                    onClick = { onNavigate(SettingsRoute.ABOUT) },
+                )
+            }
+        }
+    }
+}
 
-            item(key = "section-agents") {
-                SectionHeader(stringResource(R.string.section_agents))
-            }
-            item(key = "free-mode") {
-                ToggleRow(
-                    title = stringResource(R.string.free_mode_title),
-                    description = stringResource(R.string.free_mode_desc),
-                    checked = settings.freeModeOnly,
-                    enabled = true,
-                    onCheckedChange = { value ->
-                        scope.launch { settingsRepository.setFreeModeOnly(value) }
-                    },
+/** One hub navigation row: Lucide icon, title, 1-line subtitle, chevron. */
+@Composable
+private fun SettingsNavRow(
+    icon: Int,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painter = painterResource(icon),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
                 )
             }
-            item(key = "provider-keys") {
-                ProviderKeys(vault = remember { VaultStore(context).vault })
-            }
+            Icon(
+                painter = painterResource(DesignR.drawable.chevron_right),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
 
-            item(key = "section-inspector") {
-                InspectorSection(
-                    vm = inspectorViewModel,
-                    onSandboxReset = onSandboxReset,
-                    onPreviewApk = { pkg ->
-                        spectator = SpectatorState()
-                            .openApk(pkg, System.currentTimeMillis())
-                    },
-                )
-            }
-            item(key = "section-about") {
-                SectionHeader(stringResource(R.string.section_about))
-            }
-            item(key = "version") {
-                val packageInfo = remember(context) {
-                    context.packageManager.getPackageInfo(context.packageName, 0)
-                }
-                InfoRow(
-                    label = stringResource(R.string.label_version),
-                    value = "${packageInfo.versionName} " +
-                        "(${androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(packageInfo)})",
-                )
-            }
-            item(key = "build") {
-                val isDebug = remember(context) {
-                    (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
-                }
-                InfoRow(
-                    label = stringResource(R.string.label_build),
-                    value = stringResource(
-                        if (isDebug) R.string.build_debug else R.string.build_release,
-                    ),
-                )
-            }
-            item(key = "licenses") {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { licensesOpen = true }
-                            .padding(horizontal = 16.dp, vertical = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+/** Shared scaffold for every sub-page: own TopAppBar + Back + scroll. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SubPage(
+    title: String,
+    onBack: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(title) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
                         Icon(
-                            painter = painterResource(DesignR.drawable.info),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            text = stringResource(R.string.label_licenses),
-                            style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Icon(
-                            painter = painterResource(DesignR.drawable.chevron_right),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
+                            painter = painterResource(DesignR.drawable.arrow_left),
+                            contentDescription = stringResource(R.string.settings_back),
                         )
                     }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .imePadding()
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            content()
+        }
+    }
+}
+
+// ------------------------------------------------------------- appearance
+
+@Composable
+private fun AppearanceContent(
+    settings: ai.kubedroid.core.data.UserSettings,
+    repository: SettingsRepository,
+    scope: kotlinx.coroutines.CoroutineScope,
+) {
+    ToggleRow(
+        title = stringResource(R.string.oled_title),
+        description = stringResource(R.string.oled_desc),
+        checked = settings.oledDark,
+        enabled = true,
+        onCheckedChange = { value ->
+            scope.launch { repository.setOledDark(value) }
+        },
+    )
+    val dynamicAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    ToggleRow(
+        title = stringResource(R.string.dynamic_color_title),
+        description = if (dynamicAvailable) {
+            stringResource(R.string.dynamic_color_desc)
+        } else {
+            stringResource(R.string.dynamic_color_unavailable)
+        },
+        checked = settings.dynamicColor && dynamicAvailable,
+        enabled = dynamicAvailable,
+        onCheckedChange = { value ->
+            scope.launch { repository.setDynamicColor(value) }
+        },
+    )
+    SectionHeader(stringResource(R.string.section_appearance))
+    val scheme = MaterialTheme.colorScheme
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        ColorSwatch(scheme.background, stringResource(R.string.appearance_swatch_background))
+        ColorSwatch(scheme.surface, stringResource(R.string.appearance_swatch_surface))
+        ColorSwatch(scheme.primary, stringResource(R.string.appearance_swatch_accent))
+    }
+}
+
+@Composable
+private fun ColorSwatch(color: androidx.compose.ui.graphics.Color, label: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            modifier = Modifier
+                .size(56.dp)
+                .background(
+                    color = color,
+                    shape = RoundedCornerShape(10.dp),
+                ),
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+// -------------------------------------------------------------- providers
+
+private data class ProviderOption(val titleRes: Int, val key: String, val custom: Boolean = false)
+
+private val providerOptions = listOf(
+    ProviderOption(R.string.key_anthropic, VaultKeys.ANTHROPIC_API_KEY),
+    ProviderOption(R.string.key_deepseek, VaultKeys.DEEPSEEK_API_KEY),
+    ProviderOption(R.string.key_openai, VaultKeys.OPENAI_API_KEY),
+    ProviderOption(R.string.key_openrouter, VaultKeys.OPENROUTER_API_KEY),
+    ProviderOption(R.string.key_gemini, VaultKeys.GEMINI_API_KEY),
+)
+
+private val customProviderOption = ProviderOption(
+    titleRes = R.string.key_custom_title,
+    key = VaultKeys.CUSTOM_OPENAI_API_KEY,
+    custom = true,
+)
+
+@Composable
+private fun ProvidersContent(
+    settings: ai.kubedroid.core.data.UserSettings,
+    repository: SettingsRepository,
+    scope: kotlinx.coroutines.CoroutineScope,
+) {
+    val context = LocalContext.current
+    val vault = remember { VaultStore(context).vault }
+    var configured by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    var editing by remember { mutableStateOf<ProviderOption?>(null) }
+
+    LaunchedEffect(vault) {
+        val states = mutableMapOf<String, Boolean>()
+        (providerOptions + customProviderOption).forEach { option ->
+            states[option.key] = providerConfigured(vault, option)
+        }
+        configured = states
+    }
+
+    ToggleRow(
+        title = stringResource(R.string.free_mode_title),
+        description = stringResource(R.string.free_mode_desc),
+        checked = settings.freeModeOnly,
+        enabled = true,
+        onCheckedChange = { value ->
+            scope.launch { repository.setFreeModeOnly(value) }
+        },
+    )
+
+    SectionHeader(stringResource(R.string.settings_providers))
+
+    (providerOptions + customProviderOption).forEach { option ->
+        val isConfigured = configured[option.key] == true
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { editing = option }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(option.titleRes),
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                    )
                 }
+                Spacer(Modifier.width(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (isConfigured) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (isConfigured) R.string.badge_configured
+                            else R.string.badge_not_set,
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isConfigured) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Icon(
+                    painter = painterResource(DesignR.drawable.chevron_right),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
     }
 
-    if (licensesOpen) {
-        LicensesDialog(onClose = { licensesOpen = false })
+    editing?.let { option ->
+        ProviderKeyDialog(
+            option = option,
+            vault = vault,
+            onDone = { saved ->
+                if (saved) {
+                    scope.launch {
+                        configured = configured +
+                            (option.key to providerConfigured(vault, option))
+                    }
+                }
+                editing = null
+            },
+        )
     }
 }
 
-/**
- * Provider credential rows — every value is sealed as AES-256-GCM
- * ciphertext in the keystore vault ([VaultStore]) and injected into the
- * OpenCode/Claude launch environment on boot ([ProviderConfigSync]).
- * Empty input deletes the stored secret.
- */
-@Composable
-private fun ProviderKeys(vault: ai.kubedroid.core.data.SecretVault) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        SecretKeyRow(vault, VaultKeys.ANTHROPIC_API_KEY, R.string.key_anthropic, R.string.key_anthropic_hint)
-        SecretKeyRow(vault, VaultKeys.DEEPSEEK_API_KEY, R.string.key_deepseek, R.string.key_api_hint)
-        SecretKeyRow(vault, VaultKeys.OPENAI_API_KEY, R.string.key_openai, R.string.key_api_hint)
-        SecretKeyRow(vault, VaultKeys.OPENROUTER_API_KEY, R.string.key_openrouter, R.string.key_api_hint)
-        SecretKeyRow(vault, VaultKeys.GEMINI_API_KEY, R.string.key_gemini, R.string.key_api_hint)
-        CustomEndpointRow(vault)
-    }
-}
-
-/** One password-style key field with Save; blank input wipes the secret. */
-@Composable
-private fun SecretKeyRow(
+/** Configured = key present (custom endpoint = base URL present). */
+private suspend fun providerConfigured(
     vault: ai.kubedroid.core.data.SecretVault,
-    vaultKey: String,
-    labelRes: Int,
-    hintRes: Int,
+    option: ProviderOption,
+): Boolean = if (option.custom) {
+    vault.get(VaultKeys.CUSTOM_OPENAI_BASE_URL) != null
+} else {
+    vault.get(option.key) != null
+}
+
+/** One-provider bottom-of-screen dialog: paste / save / clear. */
+@Composable
+private fun ProviderKeyDialog(
+    option: ProviderOption,
+    vault: ai.kubedroid.core.data.SecretVault,
+    onDone: (Boolean) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var key by remember { mutableStateOf("") }
-    var saved by remember { mutableStateOf(false) }
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Text(
-            text = stringResource(labelRes),
-            style = MaterialTheme.typography.labelLarge,
-        )
-        OutlinedTextField(
-            value = key,
-            onValueChange = { key = it; saved = false },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            placeholder = { Text(stringResource(hintRes)) },
-            textStyle = MaterialTheme.typography.bodyMedium,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
+    var input by remember { mutableStateOf("") }
+    var baseUrl by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = { onDone(false) },
+        title = { Text(stringResource(option.titleRes)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (option.custom) {
+                    OutlinedTextField(
+                        value = baseUrl,
+                        onValueChange = { baseUrl = it },
+                        singleLine = true,
+                        placeholder = { Text(stringResource(R.string.key_custom_base_hint)) },
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    placeholder = {
+                        Text(
+                            text = stringResource(
+                                if (option.custom) R.string.key_api_hint
+                                else R.string.key_clear_hint,
+                            ),
+                        )
+                    },
+                    textStyle = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
                 onClick = {
                     scope.launch {
-                        if (key.isBlank()) {
-                            vault.delete(vaultKey)
+                        if (option.custom) {
+                            if (baseUrl.isBlank()) {
+                                vault.delete(VaultKeys.CUSTOM_OPENAI_BASE_URL)
+                                vault.delete(VaultKeys.CUSTOM_OPENAI_API_KEY)
+                            } else {
+                                vault.set(VaultKeys.CUSTOM_OPENAI_BASE_URL, baseUrl.trim())
+                                if (input.isNotBlank()) {
+                                    vault.set(VaultKeys.CUSTOM_OPENAI_API_KEY, input.trim())
+                                }
+                            }
+                        } else if (input.isBlank()) {
+                            vault.delete(option.key)
                         } else {
-                            vault.set(vaultKey, key.trim())
+                            vault.set(option.key, input.trim())
                         }
-                        saved = true
-                        key = ""
+                        onDone(true)
                     }
                 },
             ) {
                 Text(stringResource(R.string.key_save))
             }
-            if (saved) {
-                Text(
-                    text = stringResource(R.string.key_saved),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.align(Alignment.CenterVertically),
-                )
+        },
+        dismissButton = {
+            TextButton(onClick = { onDone(false) }) {
+                Text(stringResource(R.string.inspector_cancel))
             }
-        }
-    }
+        },
+    )
 }
 
-/** Custom OpenAI-compatible endpoint: visible base URL + sealed key. */
+// ------------------------------------------------------------- extensions
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CustomEndpointRow(vault: ai.kubedroid.core.data.SecretVault) {
-    val scope = rememberCoroutineScope()
-    var baseUrl by remember { mutableStateOf("") }
-    var apiKey by remember { mutableStateOf("") }
-    var saved by remember { mutableStateOf(false) }
-    Column(
+private fun ExtensionsContent(vm: InspectorViewModel) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    var tab by remember { mutableStateOf(InspectorTab.MCP) }
+    LaunchedEffect(tab) { vm.selectTab(tab) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(
+            selected = tab == InspectorTab.MCP,
+            onClick = { tab = InspectorTab.MCP },
+            label = { Text(stringResource(R.string.inspector_tab_mcp)) },
+        )
+        FilterChip(
+            selected = tab == InspectorTab.SKILLS,
+            onClick = { tab = InspectorTab.SKILLS },
+            label = { Text(stringResource(R.string.inspector_tab_skills)) },
+        )
+    }
+    InspectorActionMessages(vm)
+    when (tab) {
+        InspectorTab.MCP -> McpTab(state, vm)
+        InspectorTab.SKILLS -> SkillsTab(state, vm)
+        InspectorTab.STORAGE -> Unit
+    }
+    InspectorConfigDialog(vm)
+}
+
+// ---------------------------------------------------------------- sandbox
+
+@Composable
+private fun SandboxContent(vm: InspectorViewModel, onSandboxReset: () -> Unit) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    var snapshotConfirm by remember { mutableStateOf(false) }
+    var resetConfirm by remember { mutableStateOf(false) }
+    InspectorActionMessages(vm)
+    StorageTab(
+        state = state,
+        vm = vm,
+        onSnapshot = { snapshotConfirm = true },
+        onReset = { resetConfirm = true },
+    )
+    InspectorSnapshotResetDialogs(
+        vm = vm,
+        snapshotConfirm = snapshotConfirm,
+        resetConfirm = resetConfirm,
+        onDismissSnapshot = { snapshotConfirm = false },
+        onDismissReset = { resetConfirm = false },
+        onResetDone = onSandboxReset,
+    )
+}
+
+// ------------------------------------------------------------------- apks
+
+@Composable
+private fun ApksContent(vm: InspectorViewModel, onPreviewApk: (String) -> Unit) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    InspectorActionMessages(vm)
+    ApksTab(state = state, vm = vm, onPreviewApk = onPreviewApk)
+}
+
+// ------------------------------------------------------------------ about
+
+@Composable
+private fun AboutContent(
+    context: android.content.Context,
+    onOpenPreflight: () -> Unit,
+    onOpenLicenses: () -> Unit,
+) {
+    val packageInfo = remember(context) {
+        context.packageManager.getPackageInfo(context.packageName, 0)
+    }
+    val isDebug = remember(context) {
+        (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+    }
+    InfoRow(
+        label = stringResource(R.string.label_version),
+        value = "${packageInfo.versionName} " +
+            "(${androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(packageInfo)})",
+    )
+    InfoRow(
+        label = stringResource(R.string.label_build),
+        value = stringResource(if (isDebug) R.string.build_debug else R.string.build_release),
+    )
+
+    SectionHeader(stringResource(R.string.crash_log_title))
+    val crashLog = remember { CrashLog.read(context) }
+    val clipboard = LocalClipboardManager.current
+    var expanded by remember { mutableStateOf(false) }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(
-            text = stringResource(R.string.key_custom_title),
-            style = MaterialTheme.typography.labelLarge,
-        )
-        OutlinedTextField(
-            value = baseUrl,
-            onValueChange = { baseUrl = it; saved = false },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            placeholder = { Text(stringResource(R.string.key_custom_base_hint)) },
-            textStyle = MaterialTheme.typography.bodyMedium,
-        )
-        OutlinedTextField(
-            value = apiKey,
-            onValueChange = { apiKey = it; saved = false },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            placeholder = { Text(stringResource(R.string.key_api_hint)) },
-            textStyle = MaterialTheme.typography.bodyMedium,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = {
-                    scope.launch {
-                        if (baseUrl.isBlank()) {
-                            vault.delete(VaultKeys.CUSTOM_OPENAI_BASE_URL)
-                            vault.delete(VaultKeys.CUSTOM_OPENAI_API_KEY)
-                        } else {
-                            vault.set(VaultKeys.CUSTOM_OPENAI_BASE_URL, baseUrl.trim())
-                            if (apiKey.isNotBlank()) {
-                                vault.set(VaultKeys.CUSTOM_OPENAI_API_KEY, apiKey.trim())
-                            }
-                        }
-                        saved = true
-                        baseUrl = ""
-                        apiKey = ""
-                    }
-                },
-            ) {
-                Text(stringResource(R.string.key_save))
-            }
-            if (saved) {
+        Column(Modifier.padding(14.dp)) {
+            if (crashLog == null) {
                 Text(
-                    text = stringResource(R.string.key_saved),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.align(Alignment.CenterVertically),
+                    text = stringResource(R.string.crash_log_none),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            } else {
+                Text(
+                    text = crashLog,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = if (expanded) 200 else 8,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(crashLog))
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.crash_log_copied),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.crash_log_copy),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                    TextButton(onClick = { expanded = !expanded }) {
+                        Text(
+                            text = stringResource(
+                                if (expanded) R.string.crash_log_less
+                                else R.string.crash_log_more,
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
             }
         }
     }
+
+    SettingsNavRow(
+        icon = DesignR.drawable.shield_check,
+        title = stringResource(R.string.preflight_shortcut),
+        subtitle = stringResource(R.string.preflight_shortcut_sub),
+        onClick = onOpenPreflight,
+    )
+    SettingsNavRow(
+        icon = DesignR.drawable.info,
+        title = stringResource(R.string.label_licenses),
+        subtitle = stringResource(R.string.licenses_title),
+        onClick = onOpenLicenses,
+    )
 }
+
+// ---------------------------------------------------------------- helpers
 
 @Composable
 private fun SectionHeader(title: String) {

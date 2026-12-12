@@ -42,46 +42,126 @@ import ai.kubedroid.feature.settings.R as SettingsR
 import ai.kubedroid.core.design.R as DesignR
 import com.mikepenz.markdown.m3.Markdown
 
-/**
- * Settings → Live AI Ecosystem Inspector: three tabs over the real sandbox
- * (MCP servers with live JSON-RPC probes, skills with frontmatter parsing,
- * package inventory + storage with snapshot/reset). Hosted as one item in
- * the Settings LazyColumn.
- */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun InspectorSection(
-    vm: InspectorViewModel,
-    onSandboxReset: () -> Unit,
-    onPreviewApk: (String) -> Unit = {},
-) {
-    val state by vm.state.collectAsStateWithLifecycle()
-    var snapshotConfirm by remember { mutableStateOf(false) }
-    var resetConfirm by remember { mutableStateOf(false) }
+private fun LaunchedMessageClear(vm: InspectorViewModel) {
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(4_000)
+        vm.consumeMessage()
+    }
+}
 
-    SectionLabel(stringResource(SettingsR.string.inspector_section))
-    FlowRow(
+
+// ---------------------------------------------------------------- APKs tab
+
+/** Installed sandboxed APKs + Install APK picker (Settings → Sandboxed APKs). */
+@Composable
+fun ApksTab(
+    state: InspectorUiState,
+    vm: InspectorViewModel,
+    onPreviewApk: (String) -> Unit,
+) {
+    if (!state.bootstrapped) {
+        EmptyHint(stringResource(SettingsR.string.inspector_not_bootstrapped))
+        return
+    }
+    val installLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri -> if (uri != null) vm.apkInstall(uri) }
+    Spacer(Modifier.height(10.dp))
+    Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        InspectorTab.entries.forEach { tab ->
-            FilterChip(
-                selected = state.tab == tab,
-                onClick = { vm.selectTab(tab) },
-                label = {
+        Text(
+            text = stringResource(SettingsR.string.inspector_apks_title),
+            style = MaterialTheme.typography.labelMedium,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                onClick = { installLauncher.launch(arrayOf("application/vnd.android.package-archive")) },
+                enabled = !state.actionBusy,
+            ) {
+                Icon(
+                    painter = painterResource(DesignR.drawable.plus),
+                    contentDescription = stringResource(SettingsR.string.inspector_apk_install),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            IconButton(onClick = vm::refreshApks, enabled = !state.apksLoading) {
+                Icon(
+                    painter = painterResource(DesignR.drawable.refresh_cw),
+                    contentDescription = stringResource(SettingsR.string.inspector_refresh),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+    when {
+        state.apksLoading -> LinearProgressIndicator(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        )
+        state.apksError != null -> Text(
+            text = state.apksError,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+        state.apks.isEmpty() -> Text(
+            text = stringResource(SettingsR.string.inspector_apks_empty),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    state.apks.forEach { apk ->
+        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = buildString {
+                        append(apk.label)
+                        append(" · ")
+                        append(apk.packageName)
+                        apk.versionName?.let { append(" $it") }
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(
+                    onClick = { onPreviewApk(apk.packageName) },
+                    enabled = !state.actionBusy,
+                ) { Text(stringResource(SettingsR.string.inspector_apk_preview)) }
+                TextButton(
+                    onClick = { vm.apkClearData(apk.packageName) },
+                    enabled = !state.actionBusy,
+                ) { Text(stringResource(SettingsR.string.inspector_apk_clear)) }
+                TextButton(
+                    onClick = { vm.apkUninstall(apk.packageName) },
+                    enabled = !state.actionBusy,
+                ) {
                     Text(
-                        text = when (tab) {
-                            InspectorTab.MCP -> stringResource(SettingsR.string.inspector_tab_mcp)
-                            InspectorTab.SKILLS -> stringResource(SettingsR.string.inspector_tab_skills)
-                            InspectorTab.STORAGE -> stringResource(SettingsR.string.inspector_tab_storage)
-                        },
-                        style = MaterialTheme.typography.labelMedium,
+                        text = stringResource(SettingsR.string.inspector_apk_uninstall),
+                        color = MaterialTheme.colorScheme.error,
                     )
-                },
-            )
+                }
+            }
         }
     }
 
+}
+
+// ------------------------------------------------------- shared page bits
+
+/** actionMessage / actionError toasts with auto-clear (every sub-page). */
+@Composable
+fun InspectorActionMessages(vm: InspectorViewModel) {
+    val state by vm.state.collectAsStateWithLifecycle()
     state.actionMessage?.let { msg ->
         Text(
             text = msg,
@@ -100,20 +180,12 @@ fun InspectorSection(
         )
         LaunchedMessageClear(vm)
     }
+}
 
-    Spacer(Modifier.height(6.dp))
-    when (state.tab) {
-        InspectorTab.MCP -> McpTab(state, vm)
-        InspectorTab.SKILLS -> SkillsTab(state, vm)
-        InspectorTab.STORAGE -> StorageTab(
-            state,
-            vm,
-            onSnapshot = { snapshotConfirm = true },
-            onReset = { resetConfirm = true },
-            onPreviewApk = onPreviewApk,
-        )
-    }
-
+/** View-config dialog for one MCP entry (Settings → Extensions & MCPs). */
+@Composable
+fun InspectorConfigDialog(vm: InspectorViewModel) {
+    val state by vm.state.collectAsStateWithLifecycle()
     state.configText?.let { (source, text) ->
         AlertDialog(
             onDismissRequest = vm::closeConfig,
@@ -149,62 +221,64 @@ fun InspectorSection(
             },
         )
     }
+}
 
+/** Snapshot / Reset-Sandbox confirmation dialogs (Settings → Sandbox & Tools). */
+@Composable
+fun InspectorSnapshotResetDialogs(
+    vm: InspectorViewModel,
+    snapshotConfirm: Boolean,
+    resetConfirm: Boolean,
+    onDismissSnapshot: () -> Unit,
+    onDismissReset: () -> Unit,
+    onResetDone: () -> Unit,
+) {
     if (snapshotConfirm) {
         AlertDialog(
-            onDismissRequest = { snapshotConfirm = false },
+            onDismissRequest = onDismissSnapshot,
             title = { Text(stringResource(SettingsR.string.inspector_snapshot_title)) },
             text = { Text(stringResource(SettingsR.string.inspector_snapshot_body)) },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        snapshotConfirm = false
+                        onDismissSnapshot()
                         vm.createSnapshot()
                     },
                 ) { Text(stringResource(SettingsR.string.inspector_snapshot_confirm)) }
             },
             dismissButton = {
-                TextButton(onClick = { snapshotConfirm = false }) {
+                TextButton(onClick = onDismissSnapshot) {
                     Text(stringResource(SettingsR.string.inspector_cancel))
                 }
             },
         )
     }
-
     if (resetConfirm) {
         AlertDialog(
-            onDismissRequest = { resetConfirm = false },
+            onDismissRequest = onDismissReset,
             title = { Text(stringResource(SettingsR.string.inspector_reset_title)) },
             text = { Text(stringResource(SettingsR.string.inspector_reset_body)) },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        resetConfirm = false
-                        vm.resetSandbox(onDone = onSandboxReset)
+                        onDismissReset()
+                        vm.resetSandbox(onDone = onResetDone)
                     },
                 ) { Text(stringResource(SettingsR.string.inspector_reset_confirm)) }
             },
             dismissButton = {
-                TextButton(onClick = { resetConfirm = false }) {
+                TextButton(onClick = onDismissReset) {
                     Text(stringResource(SettingsR.string.inspector_cancel))
                 }
             },
         )
-    }
-}
-
-@Composable
-private fun LaunchedMessageClear(vm: InspectorViewModel) {
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(4_000)
-        vm.consumeMessage()
     }
 }
 
 // ------------------------------------------------------------------- MCP tab
 
 @Composable
-private fun McpTab(state: InspectorUiState, vm: InspectorViewModel) {
+fun McpTab(state: InspectorUiState, vm: InspectorViewModel) {
     if (!state.bootstrapped) {
         EmptyHint(stringResource(SettingsR.string.inspector_not_bootstrapped))
         return
@@ -358,7 +432,7 @@ private fun SourceBadge(source: McpSource) {
 // --------------------------------------------------------------- Skills tab
 
 @Composable
-private fun SkillsTab(state: InspectorUiState, vm: InspectorViewModel) {
+fun SkillsTab(state: InspectorUiState, vm: InspectorViewModel) {
     var openSkill by remember { mutableStateOf<SkillRow?>(null) }
     if (!state.bootstrapped) {
         EmptyHint(stringResource(SettingsR.string.inspector_not_bootstrapped))
@@ -465,20 +539,16 @@ private fun SkillsTab(state: InspectorUiState, vm: InspectorViewModel) {
 // ------------------------------------------------------------- Storage tab
 
 @Composable
-private fun StorageTab(
+fun StorageTab(
     state: InspectorUiState,
     vm: InspectorViewModel,
     onSnapshot: () -> Unit,
     onReset: () -> Unit,
-    onPreviewApk: (String) -> Unit,
 ) {
     if (!state.bootstrapped) {
         EmptyHint(stringResource(SettingsR.string.inspector_not_bootstrapped))
         return
     }
-    val installLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri -> if (uri != null) vm.apkInstall(uri) }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -537,93 +607,6 @@ private fun StorageTab(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Text(stringResource(SettingsR.string.inspector_clear_downloads))
-    }
-
-    Spacer(Modifier.height(10.dp))
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = stringResource(SettingsR.string.inspector_apks_title),
-            style = MaterialTheme.typography.labelMedium,
-        )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(
-                onClick = { installLauncher.launch(arrayOf("application/vnd.android.package-archive")) },
-                enabled = !state.actionBusy,
-            ) {
-                Icon(
-                    painter = painterResource(DesignR.drawable.plus),
-                    contentDescription = stringResource(SettingsR.string.inspector_apk_install),
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-            IconButton(onClick = vm::refreshApks, enabled = !state.apksLoading) {
-                Icon(
-                    painter = painterResource(DesignR.drawable.refresh_cw),
-                    contentDescription = stringResource(SettingsR.string.inspector_refresh),
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
-    }
-    when {
-        state.apksLoading -> LinearProgressIndicator(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-        )
-        state.apksError != null -> Text(
-            text = state.apksError,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.error,
-        )
-        state.apks.isEmpty() -> Text(
-            text = stringResource(SettingsR.string.inspector_apks_empty),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-    state.apks.forEach { apk ->
-        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = buildString {
-                        append(apk.label)
-                        append(" · ")
-                        append(apk.packageName)
-                        apk.versionName?.let { append(" $it") }
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(
-                    onClick = { onPreviewApk(apk.packageName) },
-                    enabled = !state.actionBusy,
-                ) { Text(stringResource(SettingsR.string.inspector_apk_preview)) }
-                TextButton(
-                    onClick = { vm.apkClearData(apk.packageName) },
-                    enabled = !state.actionBusy,
-                ) { Text(stringResource(SettingsR.string.inspector_apk_clear)) }
-                TextButton(
-                    onClick = { vm.apkUninstall(apk.packageName) },
-                    enabled = !state.actionBusy,
-                ) {
-                    Text(
-                        text = stringResource(SettingsR.string.inspector_apk_uninstall),
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
-        }
     }
 
     Spacer(Modifier.height(10.dp))

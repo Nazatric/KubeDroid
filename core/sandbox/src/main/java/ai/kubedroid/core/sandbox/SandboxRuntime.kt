@@ -31,11 +31,17 @@ object SandboxRuntime {
     @Volatile
     private var initialized = false
 
+    // Composition-critical getters never throw: if init failed (recorded
+    // as a crash at app start), screens observe a sane IDLE state instead
+    // of an UninitializedPropertyAccessException mid-composition.
+    private val unstartedState = kotlinx.coroutines.flow.MutableStateFlow(SandboxUiState())
+    private val unstartedShell = kotlinx.coroutines.flow.MutableStateFlow<List<ShellLine>>(emptyList())
+
     val state: StateFlow<SandboxUiState>
-        get() = pipeline.state
+        get() = if (initialized) pipeline.state else unstartedState
 
     val shellLines: StateFlow<List<ShellLine>>
-        get() = pipeline.shellRing.snapshot
+        get() = if (initialized) pipeline.shellRing.snapshot else unstartedShell
 
     fun init(context: Context) {
         if (initialized) return

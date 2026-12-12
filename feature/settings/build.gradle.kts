@@ -35,4 +35,8 @@ dependencies {
     implementation(libs.markdown.renderer.m3)
 
     testImplementation(libs.junit)
+    // End-to-end MCP round-trip: SharedBrainSync payload → Inspector parser
+    // → McpProbe builder (device bug: `missing url/command (type=?)`).
+    testImplementation(project(":core:agent-bridge"))
+    testImplementation(libs.kotlinx.coroutines.test)
 }

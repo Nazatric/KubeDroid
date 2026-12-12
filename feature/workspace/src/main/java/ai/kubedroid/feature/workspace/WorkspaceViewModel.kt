@@ -20,6 +20,7 @@ import androidx.lifecycle.viewModelScope
 import java.io.File
 import java.security.SecureRandom
 import java.util.UUID
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,8 +45,8 @@ class WorkspaceViewModel(
     private val _skills = MutableStateFlow<List<String>>(emptyList())
     val skills: StateFlow<List<String>> = _skills.asStateFlow()
 
-    private val _engineError = MutableStateFlow<String?>(null)
-    val engineError: StateFlow<String?> = _engineError.asStateFlow()
+    private val _error = MutableStateFlow<WorkspaceError?>(null)
+    val error: StateFlow<WorkspaceError?> = _error.asStateFlow()
 
     private var paths: SandboxPaths? = null
     private val adapters = mutableMapOf<EngineId, AgentEngine>()
@@ -53,45 +54,113 @@ class WorkspaceViewModel(
     private var currentEngineId: EngineId = EngineId.OPENCODE
     private var started = false
 
+    /** Set while a switch failed, so Retry re-runs the same switch. */
+    private var pendingSwitch: EngineId? = null
+
+    /**
+     * Backstop for every launch in this ViewModel (device report, P0):
+     * a daemon, socket, or engine exception is captured as an inline
+     * banner — it can never propagate to the Android process.
+     */
+    private val crashHandler = CoroutineExceptionHandler { _, throwable ->
+        _error.value = WorkspaceError(
+            message = throwable.message ?: throwable::class.java.simpleName,
+            detail = throwable.stackTraceToString(),
+        )
+    }
+
     /** Idempotent: boots the sandbox's chosen engine and loads its models. */
     fun start() {
         if (started) return
         started = true
-        viewModelScope.launch {
-            val engineChoice = SandboxRuntime.state.value.engine
-            if (engineChoice == null) {
-                _engineError.value = "Sandbox engine is not decided yet — finish bootstrap first"
-                return@launch
+        viewModelScope.launch(crashHandler) {
+            try {
+                val engineChoice = SandboxRuntime.state.value.engine
+                if (engineChoice == null) {
+                    started = false
+                    _error.value = WorkspaceError(
+                        message = "Sandbox engine is not decided yet — finish bootstrap first",
+                        detail = "phase=${SandboxRuntime.state.value.phase}",
+                    )
+                    return@launch
+                }
+                paths = SandboxPaths.from(appContext)
+                val adapter = ensureAdapter(EngineId.OPENCODE)
+                if (adapter == null) {
+                    started = false
+                    return@launch
+                }
+                attachEngine(EngineId.OPENCODE, adapter)
+                reportHealth(adapter)
+                discoverSkills()
+            } catch (error: Throwable) {
+                // Startup must never crash the process — banner + Retry.
+                started = false
+                _error.value = WorkspaceError(
+                    message = error.message ?: error::class.java.simpleName,
+                    detail = error.stackTraceToString(),
+                )
             }
-            paths = SandboxPaths.from(appContext)
-            val adapter = ensureAdapter(EngineId.OPENCODE) ?: return@launch
-            attachEngine(EngineId.OPENCODE, adapter)
-            reportHealth(adapter)
-            discoverSkills()
         }
     }
 
     /** Engine pill: abort the active turn, boot the other runtime, resume. */
     fun switchEngine(target: EngineId) {
         if (target == currentEngineId) return
+        pendingSwitch = target
         if (chat.state.value.streaming) chat.abort()
-        viewModelScope.launch {
-            val adapter = ensureAdapter(target) ?: return@launch
-            attachEngine(target, adapter)
-            reportHealth(adapter)
+        viewModelScope.launch(crashHandler) {
+            try {
+                val adapter = ensureAdapter(target) ?: return@launch
+                attachEngine(target, adapter)
+                pendingSwitch = null
+                reportHealth(adapter)
+            } catch (error: Throwable) {
+                _error.value = WorkspaceError(
+                    message = error.message ?: error::class.java.simpleName,
+                    detail = error.stackTraceToString(),
+                )
+            }
         }
     }
 
+    /** Banner Retry: re-runs the failed switch, or cold-starts the engine. */
+    fun retry() {
+        val target = pendingSwitch
+        _error.value = null
+        if (target != null) {
+            pendingSwitch = null
+            switchEngine(target)
+        } else {
+            started = false
+            start()
+        }
+    }
+
+    fun dismissError() {
+        _error.value = null
+    }
+
     fun refreshHealth() {
-        viewModelScope.launch {
-            adapters[currentEngineId]?.let { reportHealth(it) }
+        viewModelScope.launch(crashHandler) {
+            try {
+                adapters[currentEngineId]?.let { reportHealth(it) }
+            } catch (error: Throwable) {
+                _error.value = WorkspaceError(
+                    message = error.message ?: error::class.java.simpleName,
+                    detail = error.stackTraceToString(),
+                )
+            }
         }
     }
 
     private suspend fun reportHealth(adapter: AgentEngine) {
         when (val health = adapter.health()) {
-            is Health.Up -> _engineError.value = null
-            is Health.Down -> _engineError.value = health.reason
+            is Health.Up -> _error.value = null
+            is Health.Down -> _error.value = WorkspaceError(
+                message = health.reason,
+                detail = "engine health check reported the runtime is down",
+            )
         }
     }
 
@@ -107,8 +176,11 @@ class WorkspaceViewModel(
         runCatching { adapter.listModels() }
             .onSuccess { models -> chat.setModels(models, chat.state.value.selectedModel) }
             .onFailure { error ->
-                _engineError.value =
-                    "model list failed: " + (error.message ?: error::class.java.simpleName)
+                _error.value = WorkspaceError(
+                    message = "model list failed: " +
+                        (error.message ?: error::class.java.simpleName),
+                    detail = error.stackTraceToString(),
+                )
             }
     }
 
@@ -135,7 +207,10 @@ class WorkspaceViewModel(
         adapters[target] = adapter
         adapter.boot()
             .onFailure { error ->
-                _engineError.value = error.message ?: error::class.java.simpleName
+                _error.value = WorkspaceError(
+                    message = error.message ?: error::class.java.simpleName,
+                    detail = error.stackTraceToString(),
+                )
             }
         return adapter
     }
@@ -154,7 +229,7 @@ class WorkspaceViewModel(
     fun discoverSkills() {
         val sandboxPaths = paths ?: return
         val engineChoice = SandboxRuntime.state.value.engine ?: return
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + crashHandler) {
             runCatching {
                 val runner = ContainerRunner(sandboxPaths)
                 val result = runner.run(
@@ -199,7 +274,7 @@ class WorkspaceViewModel(
     fun slashClear() = chat.clear()
 
     fun slashCompact() {
-        viewModelScope.launch {
+        viewModelScope.launch(crashHandler) {
             val adapter = adapters[currentEngineId] ?: return@launch
             val sid = sessions[currentEngineId] ?: return@launch
             adapter.compact(sid)

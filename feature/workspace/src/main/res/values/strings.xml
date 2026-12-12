@@ -30,5 +30,10 @@
     <string name="slash_skills_header">Skills in container</string>
     <string name="slash_skill_desc">insert into message</string>
     <string name="raw_shell_title">Raw shell</string>
+    <string name="composer_ask_hint">Ask anything…</string>
+    <string name="effort_label">Effort: %1$s</string>
+    <string name="switch_engine">Switch Engine</string>
+    <string name="action_details">Details</string>
+    <string name="action_hide_details">Hide</string>
     <string name="raw_shell_run">Run</string>
 </resources>

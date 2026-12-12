@@ -64,6 +64,18 @@ data class StreamStatus(
 }
 
 /** One assembled turn handed to an [ai.kubedroid.core.agentbridge.AgentEngine]. */
+/**
+ * Inline, recoverable workspace failure (device report): startup/engine
+ * problems surface as a compact banner with Details + Retry instead of
+ * crashing the process.
+ */
+@Immutable
+data class WorkspaceError(
+    val message: String,
+    val detail: String,
+    val retryable: Boolean = true,
+)
+
 data class OutgoingTurn(
     val text: String,
     val attachments: List<String> = emptyList(),

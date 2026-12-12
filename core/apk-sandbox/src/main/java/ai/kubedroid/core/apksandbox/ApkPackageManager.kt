@@ -2,6 +2,7 @@ package ai.kubedroid.core.apksandbox
 
 import android.content.Context
 import java.io.File
+import java.util.Locale
 import top.niunaijun.blackbox.BlackBoxCore
 
 /**
@@ -15,6 +16,23 @@ object ApkPackageManager {
     data class InstallOutcome(val success: Boolean, val packageName: String, val message: String)
 
     data class InstalledApp(val packageName: String, val versionName: String?, val label: String)
+
+    /**
+     * Root predicate for "is this a real user-installed sandboxed APK?"
+     * (device report: `top.niunaijun.blackbox.BlackBoxCore` — BlackBox's
+     * own framework/stub — still listed). Hides the host app, every
+     * `top.niunaijun.blackbox*` framework/proxy package (segment-boundary
+     * safe, case-insensitive), and anything labelled `BlackBoxCore`.
+     * Pure — unit-tested on the JVM without the BlackBox runtime.
+     */
+    fun isUserInstalled(packageName: String, hostPackage: String, label: String? = null): Boolean {
+        if (packageName.isBlank()) return false
+        if (packageName.equals(hostPackage, ignoreCase = true)) return false
+        val name = packageName.lowercase(Locale.ROOT)
+        if (name == BLACKBOX_PREFIX || name.startsWith("$BLACKBOX_PREFIX.")) return false
+        if (label != null && label.equals(BLACKBOX_STUB_LABEL, ignoreCase = true)) return false
+        return true
+    }
 
     /** Resolves [path] (absolute or filesDir-relative) inside the jail. */
     fun jailedFile(context: Context, path: String): File {
@@ -68,6 +86,9 @@ object ApkPackageManager {
                 }
                 InstalledApp(pkg, info.versionName, label)
             }
+            // Root-level filter: the Settings UI and the apk_* MCP tools
+            // both read this list — the stub can never leak out of here.
+            .filter { isUserInstalled(it.packageName, context.packageName, it.label) }
             .sortedBy { it.packageName }
 
     fun running(): List<SandboxUiAgent.RunningApk> =
@@ -97,4 +118,7 @@ object ApkPackageManager {
 
     /** Exposed for tests / status: package names of running guest apps. */
     fun runningPackages(): List<String> = running().map { it.packageName }.distinct()
+
+    private const val BLACKBOX_PREFIX = "top.niunaijun.blackbox"
+    private const val BLACKBOX_STUB_LABEL = "BlackBoxCore"
 }

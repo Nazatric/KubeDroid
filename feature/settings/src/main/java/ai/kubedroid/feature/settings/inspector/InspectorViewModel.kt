@@ -432,20 +432,35 @@ class InspectorViewModel(
     fun clearDownloads() {
         _state.update { it.copy(actionBusy = true, actionError = null, actionMessage = null) }
         viewModelScope.launch {
-            val freed = withContext(Dispatchers.IO) {
+            val cleared = withContext(Dispatchers.IO) {
                 runCatching {
                     val downloads = SandboxPaths.from(appContext).downloads
                     val before = DiskUsage.allocatedBytes(downloads)
-                    downloads.listFiles()?.forEach { it.deleteRecursively() }
-                    before
+                    // Device report: deletion must be VERIFIED — a silent
+                    // partial delete left the 520 MB figure untouched.
+                    var stuck = 0
+                    downloads.listFiles()?.forEach { child ->
+                        if (!child.deleteRecursively() && child.exists()) stuck++
+                    }
+                    val after = DiskUsage.allocatedBytes(downloads)
+                    if (stuck > 0) {
+                        val left = humanBytes(after)
+                        error("could not delete $stuck item(s) in downloads ($left left)")
+                    }
+                    (before - after).coerceAtLeast(0L) to after
                 }
             }
-            freed.fold(
-                onSuccess = { bytes ->
+            cleared.fold(
+                onSuccess = { (freed, remaining) ->
                     _state.update {
                         it.copy(
                             actionBusy = false,
-                            actionMessage = "downloads cleared (${humanBytes(bytes)})",
+                            actionMessage = if (remaining <= 0L) {
+                                "downloads cleared (${humanBytes(freed)})"
+                            } else {
+                                "downloads cleared (${humanBytes(freed)} freed, " +
+                                    "${humanBytes(remaining)} left)"
+                            },
                         )
                     }
                 },
