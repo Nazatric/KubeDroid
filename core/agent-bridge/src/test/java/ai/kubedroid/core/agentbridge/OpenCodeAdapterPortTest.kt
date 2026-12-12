@@ -108,7 +108,7 @@ class OpenCodeAdapterPortTest {
                 listOf("kill-stale", "spawn"),
                 events.map { it.substringBefore(':') },
             )
-            val chosen = events.first().substringAfter(':')
+            val chosen = events.first { it.startsWith("spawn:") }.substringAfter(':')
             assertTrue("fallback port must be a real ephemeral port: $chosen", chosen.toIntOrNull() != null)
             assertFalse(
                 "must NOT spawn on the held port 4096: $chosen",
