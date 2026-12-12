@@ -14,9 +14,17 @@ import org.junit.Test
 class P0FolderPickerGuardTest {
 
     private fun source(vararg candidates: String): String {
-        val file = candidates.map { File(it) }.firstOrNull { it.exists() }
-            ?: error("source file not found: ${candidates.joinToString()}")
-        return file.readText()
+        // Gradle runs tests with workingDir = THIS module, so candidates
+        // are tried against every directory up to (and past) the repo root.
+        var dir: File? = File(System.getProperty("user.dir"))
+        while (dir != null) {
+            for (candidate in candidates) {
+                val file = File(dir, candidate)
+                if (file.exists()) return file.readText()
+            }
+            dir = dir.parentFile
+        }
+        error("source file not found: ${candidates.joinToString()}")
     }
 
     @Test

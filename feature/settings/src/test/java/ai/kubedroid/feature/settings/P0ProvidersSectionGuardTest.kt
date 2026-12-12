@@ -15,9 +15,17 @@ import org.junit.Test
 class P0ProvidersSectionGuardTest {
 
     private fun source(vararg candidates: String): String {
-        val file = candidates.map { File(it) }.firstOrNull { it.exists() }
-            ?: error("source file not found: ${candidates.joinToString()}")
-        return file.readText()
+        // Gradle runs tests with workingDir = THIS module, so candidates
+        // are tried against every directory up to (and past) the repo root.
+        var dir: File? = File(System.getProperty("user.dir"))
+        while (dir != null) {
+            for (candidate in candidates) {
+                val file = File(dir, candidate)
+                if (file.exists()) return file.readText()
+            }
+            dir = dir.parentFile
+        }
+        error("source file not found: ${candidates.joinToString()}")
     }
 
     private val settingsScreen: String by lazy {
@@ -66,7 +74,10 @@ class P0ProvidersSectionGuardTest {
     fun `github api key row exists in the api keys section`() {
         assertTrue(settingsScreen.contains("ProviderOption(R.string.key_github, VaultKeys.GITHUB_API_KEY)"))
         val apiSection = settingsScreen.substringAfter("R.string.section_api_keys")
-        assertTrue("GitHub key row lives in API Keys", apiSection.contains("VaultKeys.GITHUB_API_KEY"))
+        assertTrue(
+            "the API Keys section renders the providerOptions list (incl. GitHub)",
+            apiSection.contains("(providerOptions + customProviderOption)"),
+        )
         // The shared login panel powers both the dialog and the rows.
         assertTrue(settingsScreen.contains("LoginFlowPanel("))
         assertEquals(1, settingsScreen.split("private fun LoginFlowPanel").size - 1)
