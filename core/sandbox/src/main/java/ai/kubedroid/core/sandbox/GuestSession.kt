@@ -55,6 +55,11 @@ class GuestSession private constructor(
 
     private fun startReader() {
         Thread {
+            // Device P0 (2s crash): this loop must NEVER take the Android
+            // process down. EOF diagnoses the daemon (exit code + stderr
+            // tail below); any Throwable becomes a dead session, not an
+            // uncaught exception on guest-session-reader.
+            var reason = "guest session ended"
             try {
                 process.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
                     while (true) {
@@ -64,8 +69,24 @@ class GuestSession private constructor(
                 }
             } catch (_: IOException) {
                 // Stream closed — handled by onSessionDeath below.
+            } catch (t: Throwable) {
+                reason = "guest session reader failed: $t"
             }
-            onSessionDeath("guest session ended")
+            // Give the daemon a beat to surface its exit code, then report
+            // exactly why it died (premature EOF ~2s after Workspace entry
+            // was the device symptom).
+            val exitCode = try {
+                if (process.waitFor(500, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                    process.exitValue()
+                } else {
+                    null
+                }
+            } catch (_: InterruptedException) {
+                null
+            } catch (_: Throwable) {
+                null
+            }
+            onSessionDeath(reason, exitCode)
         }.apply {
             isDaemon = true
             name = "guest-session-reader"
@@ -83,6 +104,8 @@ class GuestSession private constructor(
                 }
             } catch (_: IOException) {
                 // Stream closed with the process.
+            } catch (_: Throwable) {
+                // Diagnostics thread: never propagate.
             }
         }.apply {
             isDaemon = true
@@ -104,11 +127,19 @@ class GuestSession private constructor(
         }
     }
 
-    private fun onSessionDeath(reason: String) {
+    private fun onSessionDeath(reason: String, exitCode: Int? = null) {
         if (!isAlive) return
         isAlive = false
         if (active === this) active = null
-        val error = IOException(reason)
+        // Surface the daemon's exact exit code + captured stderr so a
+        // premature EOF is diagnosable from the inline banner, not a
+        // silent 2-second death.
+        val detail = buildString {
+            append(reason)
+            if (exitCode != null) append(" (daemon exit $exitCode)")
+            append(stderrText())
+        }
+        val error = IOException(detail)
         pending.values.forEach { it.completeExceptionally(error) }
         pending.clear()
         lineCallbacks.clear()
@@ -333,11 +364,7 @@ class GuestSession private constructor(
                     }
                     val storeRoot = captureStoreRoot(paths, engine)
                     val scriptBytes = SessionDaemon.SOURCE.toByteArray(Charsets.UTF_8)
-                    val bootstrap = buildString {
-                        append("mkdir -p /root/.sandbox-shared && ")
-                        append("head -c ${scriptBytes.size} > ${SessionDaemon.GUEST_PATH} && ")
-                        append("exec python3 -u ${SessionDaemon.GUEST_PATH}")
-                    }
+                    val bootstrap = bootstrapScript(scriptBytes.size)
                     val container = SandboxCommand.inEngine(paths, engine, listOf("sh", "-c", bootstrap))
                     val process = container.processBuilder.start()
                     try {
@@ -365,6 +392,20 @@ class GuestSession private constructor(
                     session
                 }
             }
+
+        /**
+         * Exact guest bootstrap: verify `python3` exists first (a missing
+         * interpreter was one candidate for the premature daemon EOF — the
+         * failure now exits 127 with a stderr line the death detail
+         * surfaces), then stream the daemon source in and exec it unbuffered.
+         */
+        internal fun bootstrapScript(scriptBytes: Int): String = buildString {
+            append("command -v python3 >/dev/null 2>&1 || ")
+            append("{ echo 'python3 not found in engine PATH' >&2; exit 127; }; ")
+            append("mkdir -p /root/.sandbox-shared && ")
+            append("head -c $scriptBytes > ${SessionDaemon.GUEST_PATH} && ")
+            append("exec python3 -u ${SessionDaemon.GUEST_PATH}")
+        }
 
         /** Non-suspend teardown for stop/reset paths. */
         fun stopActive() {
@@ -436,57 +477,89 @@ object GuestLease {
     val mutex = kotlinx.coroutines.sync.Mutex()
 }
 
-/** One named child of the session: queued line pumps + exit signal. */
+/**
+ * One named child of the session: queued line pumps + exit signal.
+ *
+ * Device P0: the old implementation poisoned the queue with `null`
+ * (`LinkedBlockingQueue.offer(null)`), which throws NPE at
+ * `LinkedBlockingQueue.offer(LinkedBlockingQueue.java:404)` on the
+ * `guest-session-reader` thread and took the whole Android process down
+ * ~2s after Workspace entry (daemon EOF → child.exited → poison → NPE).
+ * Queues now carry a non-null sealed [ChildItem] with an [ChildItem.Eof]
+ * sentinel — a null can never enter them.
+ */
 internal class SessionChild(val name: String, pid: Long) {
     @Volatile
     var pid: Long = pid
 
-    private val outQueue = LinkedBlockingQueue<String?>(2_000)
-    private val errQueue = LinkedBlockingQueue<String?>(2_000)
+    private sealed interface ChildItem {
+        data class Line(val text: String) : ChildItem
+        data object Eof : ChildItem
+    }
+
+    private val outQueue = LinkedBlockingQueue<ChildItem>(2_000)
+    private val errQueue = LinkedBlockingQueue<ChildItem>(2_000)
     private val outPipe = PipedOutputStream()
     private val errPipe = PipedOutputStream()
     val outStream: InputStream = PipedInputStream(outPipe, 64 * 1024)
     val errStream: InputStream = PipedInputStream(errPipe, 64 * 1024)
     val exit = CompletableDeferred<Int>()
+
+    /** Set once [exited] fires: post-exit lines are dropped, never queued. */
+    @Volatile
+    private var closed = false
+
     init {
         pump(outQueue, outPipe, "session-$name-out")
         pump(errQueue, errPipe, "session-$name-err")
     }
 
     fun offer(kind: String, line: String) {
+        if (closed) return
         val queue = if (kind == "out") outQueue else errQueue
-        if (!queue.offer(line)) {
+        if (!queue.offer(ChildItem.Line(line))) {
             queue.poll()
-            queue.offer(line)
+            queue.offer(ChildItem.Line(line))
         }
     }
 
     fun exited(code: Int) {
         if (exit.complete(code)) {
+            closed = true
             poison(outQueue)
             poison(errQueue)
         }
     }
 
-    private fun poison(queue: LinkedBlockingQueue<String?>) {
-        if (!queue.offer(null)) {
+    private fun poison(queue: LinkedBlockingQueue<ChildItem>) {
+        if (!queue.offer(ChildItem.Eof)) {
             queue.poll()
-            queue.offer(null)
+            queue.offer(ChildItem.Eof)
         }
     }
 
-    private fun pump(queue: LinkedBlockingQueue<String?>, pipe: PipedOutputStream, threadName: String) {
+    private fun pump(
+        queue: LinkedBlockingQueue<ChildItem>,
+        pipe: PipedOutputStream,
+        threadName: String,
+    ) {
         Thread {
             try {
                 while (true) {
-                    val line = queue.take() ?: break
-                    pipe.write((line + "\n").toByteArray(Charsets.UTF_8))
-                    pipe.flush()
+                    when (val item = queue.take()) {
+                        ChildItem.Eof -> break
+                        is ChildItem.Line -> {
+                            pipe.write((item.text + "\n").toByteArray(Charsets.UTF_8))
+                            pipe.flush()
+                        }
+                    }
                 }
             } catch (_: IOException) {
                 // Consumer went away.
             } catch (_: InterruptedException) {
                 // Session teardown.
+            } catch (_: Throwable) {
+                // Pump thread must never kill the process.
             } finally {
                 try {
                     pipe.close()

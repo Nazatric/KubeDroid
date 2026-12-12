@@ -45,6 +45,8 @@ data class SkillRow(
     val brokenLink: Boolean,
     val markdown: String?,
     val path: String,
+    /** Origin shown as a viewer chip: frontmatter `source` or the skill dir. */
+    val source: String? = null,
 )
 
 data class ToolInventory(
@@ -625,6 +627,8 @@ object SkillsScan {
                         brokenLink = false,
                         markdown = body.toString(),
                         path = path,
+                        source = fm.source
+                            ?: path.substringBeforeLast('/', "").substringAfterLast('/'),
                     )
                 }
             }

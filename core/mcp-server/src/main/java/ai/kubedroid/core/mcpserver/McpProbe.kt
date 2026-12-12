@@ -89,12 +89,12 @@ object McpProbe {
                 ),
             )
             val initOut = exec.sh(
-                curlScript(),
+                curlScript(timeoutSecondsFor(timeoutMs)),
                 mapOf(
                     "KUBE_PROBE_URL" to url,
                     "KUBE_PROBE_AUTH" to (authHeader ?: ""),
                     "KUBE_RPC_BODY" to initBody,
-                ) + timeoutEnv(timeoutMs),
+                ),
             )
             val initResponse = parseHttpBody(initOut)
                 ?: return@withContext ProbeResult(
@@ -119,12 +119,12 @@ object McpProbe {
                 }
 
             val listOut = exec.sh(
-                curlScript(),
+                curlScript(timeoutSecondsFor(timeoutMs)),
                 mapOf(
                     "KUBE_PROBE_URL" to url,
                     "KUBE_PROBE_AUTH" to (authHeader ?: ""),
                     "KUBE_RPC_BODY" to rpcBody(id = 2, method = "tools/list"),
-                ) + timeoutEnv(timeoutMs),
+                ),
             )
             val listResponse = parseHttpBody(listOut)
                 ?: return@withContext ProbeResult(
@@ -271,25 +271,38 @@ object McpProbe {
             append('}')
         }
 
-    /** curl with fixed flags; auth/body/url only ever arrive via env. */
-    internal fun curlScript(): String = """
+    /** Default probe budget as whole seconds — ASCII digits only. */
+    const val DEFAULT_TIMEOUT_SECONDS: Int = 8
+
+    /**
+     * curl with fixed flags; auth/body/url only ever arrive via env.
+     *
+     * Device bug: `-m "$KUBE_CURL_TIMEOUT"` reached curl with an empty
+     * value (`curl: option -m: expected a proper numerical parameter`,
+     * exit 2) because the env var did not survive the exec plumbing.
+     * The timeout is now a baked ASCII integer literal inside the script
+     * — `-m` can never see an empty or locale-formatted value again.
+     */
+    internal fun curlScript(timeoutSeconds: Int = DEFAULT_TIMEOUT_SECONDS): String {
+        val seconds = timeoutSecondsFor(timeoutMs = timeoutSeconds * 1000L)
+        return """
         set -e
         if [ -n "${'$'}KUBE_PROBE_AUTH" ]; then
-          curl -sS -m "${'$'}KUBE_CURL_TIMEOUT" -H 'Content-Type: application/json' \
+          curl -sS -m $seconds -H 'Content-Type: application/json' \
             -H 'Accept: application/json, text/event-stream' \
             -H "${'$'}KUBE_PROBE_AUTH" \
             -d "${'$'}KUBE_RPC_BODY" "${'$'}KUBE_PROBE_URL"
         else
-          curl -sS -m "${'$'}KUBE_CURL_TIMEOUT" -H 'Content-Type: application/json' \
+          curl -sS -m $seconds -H 'Content-Type: application/json' \
             -H 'Accept: application/json, text/event-stream' \
             -d "${'$'}KUBE_RPC_BODY" "${'$'}KUBE_PROBE_URL"
         fi
     """.trimIndent()
-
-    private fun timeoutEnv(timeoutMs: Long): Map<String, String> {
-        val seconds = (timeoutMs / 1000).coerceAtLeast(1).toString()
-        return mapOf("KUBE_CURL_TIMEOUT" to seconds)
     }
+
+    /** Whole seconds for a millisecond budget: 1..600, ASCII digits only. */
+    internal fun timeoutSecondsFor(timeoutMs: Long): Int =
+        (timeoutMs / 1000).coerceIn(1, 600).toInt()
 
     /**
      * Extract the JSON-RPC payload from a curl body: plain JSON, or the

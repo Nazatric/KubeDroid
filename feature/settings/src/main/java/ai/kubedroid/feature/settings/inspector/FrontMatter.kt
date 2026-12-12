@@ -12,6 +12,8 @@ data class FrontMatter(
     val version: String?,
     val malformed: Boolean,
     val error: String? = null,
+    /** Optional `source:` frontmatter key (skill origin for the viewer chips). */
+    val source: String? = null,
 )
 
 object FrontMatterParser {
@@ -37,6 +39,7 @@ object FrontMatterParser {
         var name: String? = null
         var description: String? = null
         var version: String? = null
+        var source: String? = null
         var i = 1
         while (i < end) {
             val line = lines[i]
@@ -69,13 +72,14 @@ object FrontMatterParser {
                 "name" -> name = value.ifBlank { null }
                 "description" -> description = value.ifBlank { null }
                 "version" -> version = value.ifBlank { null }
+                "source" -> source = value.ifBlank { null }
                 // Unknown keys are legal YAML — ignored, not malformed.
             }
             i++
         }
         if (name == null) {
-            return FrontMatter(null, description, version, malformed = true, error = "frontmatter missing 'name'")
+            return FrontMatter(null, description, version, malformed = true, error = "frontmatter missing 'name'", source = source)
         }
-        return FrontMatter(name, description, version, malformed = false)
+        return FrontMatter(name, description, version, malformed = false, source = source)
     }
 }

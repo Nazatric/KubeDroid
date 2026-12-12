@@ -4,10 +4,13 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -31,7 +34,9 @@ import ai.kubedroid.core.data.CrashLog
 import ai.kubedroid.core.data.UserSettings
 import ai.kubedroid.core.design.R as DesignR
 import ai.kubedroid.feature.bootstrap.BootstrapScreen
+import ai.kubedroid.feature.onboarding.OnboardingGate
 import ai.kubedroid.feature.onboarding.OnboardingScreen
+import ai.kubedroid.core.sandbox.SandboxRuntime
 import ai.kubedroid.feature.onboarding.PreflightScreen
 import ai.kubedroid.feature.settings.SettingsRoute
 import ai.kubedroid.feature.settings.SettingsScreen
@@ -41,6 +46,20 @@ import kotlinx.coroutines.launch
 enum class Route { ONBOARDING, BOOTSTRAP, PREFLIGHT, WORKSPACE }
 
 /**
+ * Initial route at process start (device A5): every launch used to force
+ * Permissions -> Continue -> System Pre-flight even when everything was
+ * already granted and bootstrapped. Pure so it is unit-tested:
+ * missing permissions -> Onboarding; permissions but no sandbox yet ->
+ * Bootstrap; permissions AND bootstrap -> straight into Workspace.
+ * System Pre-flight stays reachable from Settings -> About at any time.
+ */
+internal fun computeStartRoute(permissionsGranted: Boolean, bootstrapped: Boolean): Route = when {
+    !permissionsGranted -> Route.ONBOARDING
+    !bootstrapped -> Route.BOOTSTRAP
+    else -> Route.WORKSPACE
+}
+
+/**
  * Navigation graph: onboarding -> Linux sandbox bootstrap -> pre-flight
  * home, with Settings as a modal layer above whichever screen is active.
  */
@@ -48,10 +67,12 @@ enum class Route { ONBOARDING, BOOTSTRAP, PREFLIGHT, WORKSPACE }
 fun AppRoot(graph: AppGraph, settings: UserSettings) {
     var mainRoute by rememberSaveable {
         mutableStateOf(
-            when {
-                settings.onboardingComplete -> Route.BOOTSTRAP
-                else -> Route.ONBOARDING
-            },
+            computeStartRoute(
+                permissionsGranted = OnboardingGate
+                    .missingRequired(graph.permissionChecker.checkAll())
+                    .isEmpty(),
+                bootstrapped = SandboxRuntime.state.value.engine != null,
+            ),
         )
     }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
@@ -64,10 +85,21 @@ fun AppRoot(graph: AppGraph, settings: UserSettings) {
 
     BackHandler(enabled = settingsOpen) { settingsOpen = false }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    // Device A2: the red banner rendered behind the Android status bar
+    // clock/battery and could not be tapped. The status-bar inset is
+    // consumed ONCE here — the banner pads itself below the system bar,
+    // and every child screen (which also calls statusBarsPadding/TopAppBar
+    // insets) sees a consumed inset instead of padding a second time.
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .consumeWindowInsets(WindowInsets.statusBars),
+    ) {
         crashBanner?.let { _ ->
             Surface(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding(),
                 color = MaterialTheme.colorScheme.errorContainer,
                 contentColor = MaterialTheme.colorScheme.onErrorContainer,
             ) {

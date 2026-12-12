@@ -84,6 +84,28 @@ class McpProbeTest {
     }
 
     @Test
+    fun `curl timeout is a baked ascii integer immediately after -m`() {
+        // Device: `curl: option -m: expected a proper numerical parameter`
+        // (exit 2) — the env var arrived empty. Assert exact argv tokens.
+        for (seconds in listOf(1, 8, 60, 600)) {
+            val script = McpProbe.curlScript(seconds)
+            val matches = Regex("-m (\\S+)").findAll(script).map { it.groupValues[1] }.toList()
+            assertEquals("two curl calls in script", 2, matches.size)
+            for (token in matches) {
+                assertEquals("token for ${seconds}s", seconds.toString(), token)
+                assertTrue(token.all { it in '0'..'9' })
+            }
+            assertTrue(!script.contains("KUBE_CURL_TIMEOUT"))
+        }
+        // Budget conversion clamps to a sane ASCII range.
+        assertEquals(8, McpProbe.timeoutSecondsFor(8_000L))
+        assertEquals(1, McpProbe.timeoutSecondsFor(0L))
+        assertEquals(1, McpProbe.timeoutSecondsFor(-5L))
+        assertEquals(600, McpProbe.timeoutSecondsFor(999_999L))
+        assertEquals(McpProbe.DEFAULT_TIMEOUT_SECONDS, McpProbe.timeoutSecondsFor(McpProbe.DEFAULT_TIMEOUT_MS))
+    }
+
+    @Test
     fun `http probe passes url and auth via env only`() = runBlocking {
         var seenUrl: String? = null
         var seenAuth: String? = null

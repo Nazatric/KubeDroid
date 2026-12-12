@@ -9,13 +9,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -101,10 +107,9 @@ fun ApksTab(
         state.apksLoading -> LinearProgressIndicator(
             modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
         )
-        state.apksError != null -> Text(
-            text = state.apksError,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.error,
+        state.apksError != null -> ApkErrorCard(
+            message = state.apksError,
+            onRetry = vm::refreshApks,
         )
         state.apks.isEmpty() -> Text(
             text = stringResource(SettingsR.string.inspector_apks_empty),
@@ -154,6 +159,55 @@ fun ApksTab(
         }
     }
 
+}
+
+/**
+ * Diagnostic card for a failed APK enumeration (device A4): the raw
+ * `e.message` (e.g. `top.niunaijun.blackbox.BlackBoxCore`) used to print
+ * as if it were an APK row. Now it is a real error surface: what broke,
+ * why it usually happens, and a Retry.
+ */
+@Composable
+private fun ApkErrorCard(message: String, onRetry: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    painter = painterResource(DesignR.drawable.triangle_alert),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = stringResource(SettingsR.string.inspector_apks_error_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = stringResource(SettingsR.string.inspector_apks_error_body),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = message,
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f),
+            )
+            Spacer(Modifier.height(8.dp))
+            TextButton(onClick = onRetry) {
+                Text(stringResource(SettingsR.string.action_retry))
+            }
+        }
+    }
 }
 
 // ------------------------------------------------------- shared page bits
@@ -432,6 +486,7 @@ private fun SourceBadge(source: McpSource) {
 // --------------------------------------------------------------- Skills tab
 
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 fun SkillsTab(state: InspectorUiState, vm: InspectorViewModel) {
     var openSkill by remember { mutableStateOf<SkillRow?>(null) }
     if (!state.bootstrapped) {
@@ -512,26 +567,86 @@ fun SkillsTab(state: InspectorUiState, vm: InspectorViewModel) {
     }
 
     openSkill?.let { skill ->
-        AlertDialog(
+        // Device A6: a full-height sheet with a chip header (name /
+        // version / source) instead of a cramped plain AlertDialog.
+        ModalBottomSheet(
             onDismissRequest = { openSkill = null },
-            title = { Text(skill.name) },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .verticalScroll(rememberScrollState())
-                        .height(360.dp),
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 16.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Markdown(
-                        content = skill.markdown ?: "",
-                        modifier = Modifier.fillMaxWidth(),
+                    FlowRow(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        SkillChip(skill.name, emphasized = true)
+                        skill.version?.let { SkillChip("v$it") }
+                        skill.source?.let { src -> SkillChip(src) }
+                    }
+                    IconButton(onClick = { openSkill = null }) {
+                        Icon(
+                            painter = painterResource(DesignR.drawable.x),
+                            contentDescription = stringResource(SettingsR.string.inspector_close),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                skill.description?.let { desc ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = desc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(10.dp))
+                Markdown(
+                    content = skill.markdown ?: "",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .heightIn(max = 560.dp)
+                        .verticalScroll(rememberScrollState()),
+                )
+            }
+        }
+    }
+}
+
+/** Small pill for the skill viewer header (name / version / source). */
+@Composable
+private fun SkillChip(label: String, emphasized: Boolean = false) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (emphasized) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant
+        },
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            color = if (emphasized) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
             },
-            confirmButton = {
-                TextButton(onClick = { openSkill = null }) {
-                    Text(stringResource(SettingsR.string.inspector_close))
-                }
-            },
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
         )
     }
 }
@@ -573,9 +688,75 @@ fun StorageTab(
         Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
     }
     state.inventory?.let { inv ->
-        InventoryGroup(stringResource(SettingsR.string.inspector_apt), inv.apt)
-        InventoryGroup(stringResource(SettingsR.string.inspector_npm), inv.npm)
-        InventoryGroup(stringResource(SettingsR.string.inspector_pip), inv.pip)
+        // Device A6: never a wall of 80 `lib*` lines. One collapsible
+        // "Installed Packages" section (closed by default) with live
+        // search and a "Show system libraries" toggle that hides the
+        // noisy lib* system dependencies unless asked for.
+        var packagesOpen by remember { mutableStateOf(false) }
+        var packageQuery by remember { mutableStateOf("") }
+        var showSystemLibs by remember { mutableStateOf(false) }
+
+        val total = inv.apt.size + inv.npm.size + inv.pip.size
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { packagesOpen = !packagesOpen }
+                .padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(SettingsR.string.inspector_packages_title, total),
+                style = MaterialTheme.typography.labelMedium,
+            )
+            Icon(
+                painter = painterResource(
+                    if (packagesOpen) DesignR.drawable.chevron_up
+                    else DesignR.drawable.chevron_down,
+                ),
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (packagesOpen) {
+            OutlinedTextField(
+                value = packageQuery,
+                onValueChange = { packageQuery = it },
+                singleLine = true,
+                placeholder = { Text(stringResource(SettingsR.string.inspector_packages_search)) },
+                textStyle = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(6.dp))
+            FilterChip(
+                selected = showSystemLibs,
+                onClick = { showSystemLibs = !showSystemLibs },
+                label = { Text(stringResource(SettingsR.string.inspector_packages_system)) },
+            )
+            Spacer(Modifier.height(4.dp))
+
+            val needle = packageQuery.trim().lowercase()
+            fun List<String>.visible(): List<String> = filter { name ->
+                val isSystemLib = name.startsWith("lib")
+                (showSystemLibs || !isSystemLib) &&
+                    (needle.isEmpty() || name.lowercase().contains(needle))
+            }
+            val apt = inv.apt.visible()
+            val npm = inv.npm.visible()
+            val pip = inv.pip.visible()
+            if (apt.isEmpty() && npm.isEmpty() && pip.isEmpty()) {
+                Text(
+                    text = stringResource(SettingsR.string.inspector_packages_nomatch),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+            InventoryGroup(stringResource(SettingsR.string.inspector_apt), apt)
+            InventoryGroup(stringResource(SettingsR.string.inspector_npm), npm)
+            InventoryGroup(stringResource(SettingsR.string.inspector_pip), pip)
+        }
     }
 
     Spacer(Modifier.height(8.dp))

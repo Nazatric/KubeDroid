@@ -82,6 +82,17 @@ class BootstrapPipeline(
             error = snap.errorMessage,
             buildPackEnabled = snap.buildPackEnabled,
         )
+        // Device A6: devices that finished bootstrap BEFORE the final-stage
+        // reclaim existed still carried the ~520 MB of pinned archives.
+        // Any COMPLETE boot re-checks the download cache on every launch
+        // (in-progress downloads only exist while RUNNING, so this is safe).
+        if (phase == BootstrapPhase.COMPLETE) {
+            scope.launch(Dispatchers.IO) {
+                runCatching {
+                    paths.downloads.listFiles()?.forEach { it.deleteRecursively() }
+                }
+            }
+        }
     }
 
     // ---------------------------------------------------------------- controls

@@ -70,7 +70,14 @@
     <string name="inspector_reset_confirm">Reset</string>
     <string name="inspector_apks_title">Installed Sandbox APKs</string>
     <string name="inspector_apks_empty">No sandboxed APKs installed yet.</string>
+    <string name="inspector_apks_error_title">Sandbox engine unavailable</string>
+    <string name="inspector_apks_error_body">The virtualization framework did not answer, so the installed list cannot be read. This usually means a release-build shrinking problem or that the sandbox engine failed to initialize.</string>
+    <string name="action_retry">Retry</string>
     <string name="inspector_clear_downloads">Clear download cache</string>
+    <string name="inspector_packages_title">Installed Packages (%1$d)</string>
+    <string name="inspector_packages_search">Search packages…</string>
+    <string name="inspector_packages_system">Show system libraries</string>
+    <string name="inspector_packages_nomatch">No packages match the current filter.</string>
     <string name="inspector_apk_install">Install APK</string>
     <string name="inspector_apk_preview">Preview</string>
     <string name="inspector_apk_clear">Clear Data</string>
