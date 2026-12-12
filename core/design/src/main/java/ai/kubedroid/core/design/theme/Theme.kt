@@ -23,18 +23,34 @@ fun KubeDroidTheme(
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-            dynamicDarkColorScheme(context)
-        else ->
-            kubedroidColorScheme(oledDark)
+    val dynamic = if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        dynamicDarkColorScheme(context)
+    } else {
+        null
     }
+    val colorScheme = resolveKdColorScheme(oledDark, dynamic)
 
     MaterialExpressiveTheme(
         colorScheme = colorScheme,
         typography = KdTypography,
         motionScheme = MotionScheme.expressive(),
         content = content,
+    )
+}
+
+/**
+ * Pure scheme resolution (unit-tested): the dynamic Material You palette
+ * only tints accents/containers — when [oledDark] is on, the canvas slots
+ * are forced back to true `#000000` AFTER the dynamic scheme is computed,
+ * so enabling Dynamic color can never turn the OLED black olive.
+ */
+internal fun resolveKdColorScheme(oledDark: Boolean, dynamic: ColorScheme?): ColorScheme {
+    val base = dynamic ?: kubedroidColorScheme(oledDark)
+    if (!oledDark) return base
+    return base.copy(
+        background = Color.Black,
+        surface = Color.Black,
+        surfaceContainerLowest = Color.Black,
     )
 }
 

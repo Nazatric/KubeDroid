@@ -3,6 +3,7 @@ package ai.kubedroid.core.sandbox
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withLock
 
 /**
  * One-shot Xvfb framebuffer capture: `scrot` inside the container, PNG
@@ -51,10 +52,20 @@ object DesktopCapture {
         when (engine) {
             EngineChoice.PROOT -> File(paths.rootfs, relative)
             EngineChoice.SHROOT -> {
-                val result = runCatching {
-                    execCapture(shrootPathCommand(paths), PATH_TIMEOUT_MS)
+                // The session captured the store root during its handshake
+                // (the lease makes a live `shroot path` call unsafe); only
+                // pre-session code runs the direct query, lease-serialized.
+                val cached = GuestSession.activeFor(engine)?.storeRoot
+                val root = cached ?: runCatching {
+                    kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+                        GuestLease.mutex.withLock {
+                            val result = execCapture(shrootPathCommand(paths), PATH_TIMEOUT_MS)
+                            result.output.trim().takeIf {
+                                it.isNotEmpty() && result.exitCode == 0
+                            }
+                        }
+                    }
                 }.getOrNull()
-                val root = result?.output?.trim()?.takeIf { it.isNotEmpty() && result.exitCode == 0 }
                 root?.let { File(it, relative) }
             }
         }

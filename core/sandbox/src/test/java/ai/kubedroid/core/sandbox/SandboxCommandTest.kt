@@ -134,6 +134,29 @@ class SandboxCommandTest {
     }
 
     @Test
+    fun `claude print always pins IS_SANDBOX=1 for the root guard`() {
+        // Device report: as root the CLI refused bypassPermissions with
+        // "--dangerously-skip-permissions cannot be used with root/sudo
+        // privileges". The exact env value "1" is the switch that removes
+        // the check (verified present in claude-linux-x64@2.1.345).
+        val cmd = SandboxCommand.claudePrint(
+            paths = paths(),
+            engine = EngineChoice.SHROOT,
+            claudeArgs = listOf("--permission-mode", "bypassPermissions"),
+        )
+        assertEquals("1", cmd.environment[SandboxCommand.IS_SANDBOX])
+
+        // A caller-supplied value can never weaken the launch contract.
+        val overridden = SandboxCommand.claudePrint(
+            paths = paths(),
+            engine = EngineChoice.SHROOT,
+            claudeArgs = listOf("--verbose"),
+            extraEnv = mapOf(SandboxCommand.IS_SANDBOX to "0"),
+        )
+        assertEquals("1", overridden.environment[SandboxCommand.IS_SANDBOX])
+    }
+
+    @Test
     fun `opencode serve forwards provider env into the guest`() {
         val cmd = SandboxCommand.opencodeServe(
             paths = paths(),

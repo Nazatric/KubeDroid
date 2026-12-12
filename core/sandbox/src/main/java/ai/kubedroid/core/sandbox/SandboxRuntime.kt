@@ -91,6 +91,16 @@ object SandboxRuntime {
     fun runShell(command: String) = requirePipeline().runShell(command)
 
     /**
+     * Workspace entry (and engine attach): exactly ONE guest session plus
+     * the Xvfb desktop stay alive — every later guest operation
+     * multiplexes over that session (M6 single-session lease rule).
+     */
+    suspend fun ensureGuestSession() {
+        if (!initialized) return
+        withContext(Dispatchers.IO) { pipeline.ensureRuntimeSession() }
+    }
+
+    /**
      * Stop action (notification button): kills pipeline, shell and desktop
      * children, then tears the foreground service down.
      */

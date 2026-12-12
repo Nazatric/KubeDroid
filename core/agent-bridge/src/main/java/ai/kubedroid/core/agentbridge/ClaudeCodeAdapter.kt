@@ -29,7 +29,12 @@ class ClaudeCodeAdapter(
     private val engine: EngineChoice,
     private val vault: SecretVault,
     private val spawn: (ai.kubedroid.core.sandbox.ContainerCommand) -> Process =
-        { it.processBuilder.start() },
+        { command ->
+            // M6: children ride the single guest session when it is live —
+            // never a second engine exec against the leased store.
+            ai.kubedroid.core.sandbox.GuestSession.spawnFor(command)
+                ?: command.processBuilder.start()
+        },
 ) : AgentEngine {
 
     override val id: EngineId = EngineId.CLAUDE_CODE

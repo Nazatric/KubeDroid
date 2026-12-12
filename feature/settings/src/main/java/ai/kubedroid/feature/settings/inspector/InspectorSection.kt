@@ -24,6 +24,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -474,6 +476,9 @@ private fun StorageTab(
         EmptyHint(stringResource(SettingsR.string.inspector_not_bootstrapped))
         return
     }
+    val installLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri -> if (uri != null) vm.apkInstall(uri) }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -525,6 +530,15 @@ private fun StorageTab(
         }
     }
 
+    Spacer(Modifier.height(6.dp))
+    TextButton(
+        onClick = vm::clearDownloads,
+        enabled = !state.actionBusy,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(stringResource(SettingsR.string.inspector_clear_downloads))
+    }
+
     Spacer(Modifier.height(10.dp))
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -535,12 +549,24 @@ private fun StorageTab(
             text = stringResource(SettingsR.string.inspector_apks_title),
             style = MaterialTheme.typography.labelMedium,
         )
-        IconButton(onClick = vm::refreshApks, enabled = !state.apksLoading) {
-            Icon(
-                painter = painterResource(DesignR.drawable.refresh_cw),
-                contentDescription = stringResource(SettingsR.string.inspector_refresh),
-                modifier = Modifier.size(18.dp),
-            )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                onClick = { installLauncher.launch(arrayOf("application/vnd.android.package-archive")) },
+                enabled = !state.actionBusy,
+            ) {
+                Icon(
+                    painter = painterResource(DesignR.drawable.plus),
+                    contentDescription = stringResource(SettingsR.string.inspector_apk_install),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            IconButton(onClick = vm::refreshApks, enabled = !state.apksLoading) {
+                Icon(
+                    painter = painterResource(DesignR.drawable.refresh_cw),
+                    contentDescription = stringResource(SettingsR.string.inspector_refresh),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
     }
     when {
@@ -659,7 +685,7 @@ private fun EmptyHint(text: String) {
     )
 }
 
-private fun humanBytes(bytes: Long): String {
+internal fun humanBytes(bytes: Long): String {
     if (bytes < 1024) return "$bytes B"
     val kb = bytes / 1024.0
     if (kb < 1024) return "%.1f KB".format(kb)

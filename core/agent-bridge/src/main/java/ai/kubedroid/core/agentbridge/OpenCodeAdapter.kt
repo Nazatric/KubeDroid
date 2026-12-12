@@ -33,7 +33,12 @@ class OpenCodeAdapter(
     private val vault: SecretVault,
     private val transport: HttpTransport = UrlHttpTransport(),
     private val port: Int = OpenCodeProtocol.DEFAULT_PORT,
-    private val spawn: (ContainerCommand) -> Process = { it.processBuilder.start() },
+    private val spawn: (ContainerCommand) -> Process = { command ->
+        // M6: children ride the single guest session when it is live —
+        // never a second engine exec against the leased store.
+        ai.kubedroid.core.sandbox.GuestSession.spawnFor(command)
+            ?: command.processBuilder.start()
+    },
 ) : AgentEngine {
 
     override val id: EngineId = EngineId.OPENCODE

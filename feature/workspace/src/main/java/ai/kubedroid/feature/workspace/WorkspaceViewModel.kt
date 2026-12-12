@@ -116,6 +116,9 @@ class WorkspaceViewModel(
         adapters[target]?.let { return it }
         val sandboxPaths = paths ?: return null
         val engineChoice = SandboxRuntime.state.value.engine ?: return null
+        // Single-session rule: bring up the guest multiplexer (+ desktop)
+        // before any adapter spawns serve/claude children.
+        SandboxRuntime.ensureGuestSession()
         if (target == EngineId.OPENCODE) ensureOpenCodePassword()
         val adapter: AgentEngine = when (target) {
             EngineId.OPENCODE -> OpenCodeAdapter(
@@ -169,6 +172,28 @@ class WorkspaceViewModel(
             }.onSuccess { found -> _skills.value = found }
                 .onFailure { /* skills are optional — absence shows an empty section */ }
         }
+    }
+
+    /**
+     * Composer entry point: intercepts the local built-in slash commands
+     * (`/models`, `/clear`, `/compact`) exactly like the `/` sheet does —
+     * everything else (including `/init` and `/<skill>` prompts) is sent to
+     * the active agent unchanged.
+     */
+    fun submit(turn: OutgoingTurn): Boolean = when (LocalSlash.intercept(turn.text)) {
+        LocalSlashAction.OPEN_MODELS -> {
+            chat.openSheet(WorkspaceUiState.Sheet.MODELS)
+            true
+        }
+        LocalSlashAction.CLEAR -> {
+            slashClear()
+            true
+        }
+        LocalSlashAction.COMPACT -> {
+            slashCompact()
+            true
+        }
+        null -> chat.send(turn)
     }
 
     fun slashClear() = chat.clear()

@@ -125,3 +125,17 @@ Trigger: on-device report of the M4 APK `01a6835` (Android 15, ARM64) — kernel
 - **Provider/engine switching verified (code level):** engine pills (OpenCode ↔ Claude Code) swap adapters with `engineError` surfacing; model sheet lists provider models with FREE badges over the persisted provider-key vault; Live Spectator toggles APK ↔ Xvfb with Emergency Stop killing the agent turn + stopping the APK; bootstrap retry resumes only non-DONE stages from durable checkpoints.
 - **`README.md` created:** architecture, zero-root guarantees, build/CI instructions, screenshot placeholder instructions, license + `third_party/NOTICE` credits.
 - **Status: GREEN on `7f10d7e` — run `48858317408` (both jobs) ✓** (`v1.0.0` tag intentionally held: the full on-device flow — bootstrap → Workspace → MCP → APK Sandbox — must be verified on hardware first).
+
+### M6 round 2 — real-device bug batch (verification build `da7fe1f`, Android 16)
+
+All 7 bootstrap stages passed on hardware; the screen recording surfaced seven defects, all fixed in this batch:
+
+1. **WorkspaceTopBar overlap (P0 UI)** — the bar emitted a `TopAppBar` plus sibling rows into the Scaffold `topBar` slot, which stacked them on one origin (chips over the status bar, `Model` over `OpenCode`). Rebuilt as one `Surface` + `Column(statusBarsPadding())`: row 1 = engine pills + Live Preview + Settings, row 2 = scrollable `Model`/`Effort`/`Mode` pills (`maxLines=1`, reasoning cycles instead of five permanent chips), 1dp divider under the whole bar.
+2. **Shroot lease `errno=16` (P0 runtime)** — implemented the single-session multiplexer: embedded `SessionDaemon` (Python, toolset) runs inside ONE `shroot exec`; `GuestSession`/`SessionProcess` route every guest op (Xvfb 1280x720x24 + openbox, opencode serve, claude turns, scrot/`shroot path` readback, MCP/inventory probes, raw shell) over that channel; `GuestLease.mutex` serializes pre-session direct execs; session+desktop start at the Desktop stage, are revived by `ensureRuntimeSession()` on Workspace entry/service restart, and die together on Stop. Daemon smoke-tested live (15/15).
+3. **Claude root refusal** — `claudePrint` pins `IS_SANDBOX=1` (verified against the pinned 2.1.345 binary; the guard is `getuid()===0 && IS_SANDBOX!=="1"`), so `bypassPermissions` starts as root.
+4. **105.66 GB breakdown + 519 MB cache** — `DiskUsage` sums `Os.lstat` `st_blocks*512` with `(dev, ino)` hardlink dedup and no symlink following (JVM tests inject stats); Tools & Storage gains **Clear download cache**, and the pipeline auto-prunes `downloads/` once all 7 stages pass.
+5. **OLED × Dynamic color** — `resolveKdColorScheme` forces `background`/`surface`/`surfaceContainerLowest` to `Color.Black` *after* the dynamic scheme, so Material You only tints accents.
+6. **`/models` typed in composer** — `LocalSlash.intercept` in `WorkspaceViewModel.submit()` runs `/models`, `/clear`, `/compact` locally (same dispatch as the sheet); `/init` and `/<skill>` still pass through to the agent.
+7. **Installed Sandbox APKs** — `SandboxApkFilter` hides `top.niunaijun.blackbox.*` (boundary-safe) and the host package; every real APK keeps Preview/Clear Data/Uninstall; **Install APK** picker (`ACTION_OPEN_DOCUMENT`, `application/vnd.android.package-archive`) stages into the filesDir jail and hands off to BlackBox.
+
+**Status:** pending `KubeDroid-APKs` green; **`v1.0.0` still held** for the user's device re-verification.

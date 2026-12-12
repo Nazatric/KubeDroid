@@ -45,7 +45,6 @@ class BootstrapPipeline(
     private var pipelineJob: Job? = null
     private var retryWaiter: CompletableDeferred<Unit>? = null
     private var resumeWaiter: CompletableDeferred<Unit>? = null
-    private val shellProcesses = ArrayList<Process>()
     private var lastDetailAt = 0L
     private val stagePreview = ArrayDeque<String>()
 
@@ -158,7 +157,9 @@ class BootstrapPipeline(
             pipelineJob = null
             retryWaiter?.complete(Unit); retryWaiter = null
             resumeWaiter?.complete(Unit); resumeWaiter = null
-            killShellProcesses()
+            // One session owns every guest process — tearing it down
+            // reaps Xvfb/openbox/serve/claude/shell children with it.
+            GuestSession.stopActive()
             supervisor.stopAll()
             shellRing.append("-- sandbox stopped --")
             _state.update { state ->
@@ -609,13 +610,41 @@ class BootstrapPipeline(
 
     private suspend fun runDesktop() {
         val engine = requireEngine()
-        setDetail("starting Xvfb :1 + openbox")
+        // M6: from the Desktop stage on, exactly ONE engine exec exists —
+        // the guest session multiplexer that owns Xvfb, serve, claude,
+        // probes and the raw shell (concurrent execs hit errno=16).
+        GuestSession.start(paths, engine)
+        setDetail("starting Xvfb :1 ${SandboxSupervisor.DESKTOP_GEOMETRY} + openbox")
         supervisor.startDesktop(engine, runner())
         setDetail(supervisor.desktopDetail)
     }
 
+    /**
+     * Workspace entry / service restart: make sure the single session and
+     * the desktop are alive without re-running bootstrap stages. Skipped
+     * while a bootstrap job is mid-flight (its Desktop stage starts the
+     * session itself).
+     */
+    suspend fun ensureRuntimeSession() {
+        val engine = _state.value.engine ?: return
+        if (pipelineJob?.isActive == true) return
+        val rootfsDone = _state.value.stageState(BootstrapStage.ROOTFS).status == StageStatus.DONE
+        if (!rootfsDone) return
+        GuestSession.start(paths, engine)
+        if (!supervisor.desktopAlive()) {
+            supervisor.startDesktop(engine, runner())
+        }
+    }
+
     private suspend fun runSelftest() {
         val engine = requireEngine()
+        // A retry after a service restart finds the session/desktop gone —
+        // revive them before probing (stages stay checkpointed).
+        GuestSession.start(paths, engine)
+        if (!supervisor.desktopAlive()) {
+            setDetail("desktop not running — restarting Xvfb :1")
+            supervisor.startDesktop(engine, runner())
+        }
         // Runtimes + agent CLIs + skill links + X display, then the two
         // live probes (host MCP loopback + bounded opencode serve boot).
         // Every wait inside the script is capped; timeout stays generous.
@@ -628,6 +657,12 @@ class BootstrapPipeline(
         }
         if (!supervisor.desktopAlive()) {
             throw IOException("desktop supervisor processes are not alive after self-test")
+        }
+        // All 7 stages verified: the pinned bootstrap archives (~520 MB on
+        // device) are disposable — reclaim them now instead of leaving the
+        // download cache forever (M6 storage fix).
+        runCatching {
+            paths.downloads.listFiles()?.forEach { it.deleteRecursively() }
         }
         setDetail("self-test passed: runtimes, agents, host MCP, opencode serve, skill, X display")
     }
@@ -707,9 +742,15 @@ class BootstrapPipeline(
         shellRing.append("\$ $command")
         scope.launch {
             try {
-                val process = startShellProcess(engine, command)
-                val exit = process.waitFor()
-                shellRing.append("[exit $exit]")
+                // Routed through the single guest session when it is up;
+                // direct (lease-serialized) before the Desktop stage.
+                val result = runner().sh(
+                    engine = engine,
+                    script = command,
+                    timeoutMs = 0L,
+                    onLine = { line -> shellRing.append(line) },
+                )
+                shellRing.append("[exit ${result.exitCode}]")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -717,36 +758,6 @@ class BootstrapPipeline(
                 Log.e(TAG, "shell failed", failure)
                 shellRing.append("[error] $message")
             }
-        }
-    }
-
-    private fun startShellProcess(engine: EngineChoice, command: String): Process {
-        val container = when (engine) {
-            EngineChoice.SHROOT ->
-                SandboxCommand.shroot(paths, listOf("sh", "-c", command), paths.shrootRuntimeDir())
-            EngineChoice.PROOT -> SandboxCommand.proot(paths, listOf("sh", "-c", command))
-        }
-        val process = container.processBuilder.start()
-        synchronized(shellProcesses) { shellProcesses.add(process) }
-        Thread {
-            try {
-                process.inputStream.bufferedReader().forEachLine { line ->
-                    shellRing.append(line)
-                }
-            } catch (_: IOException) {
-                // Stream closed when the process exits or is destroyed.
-            } finally {
-                synchronized(shellProcesses) { shellProcesses.remove(process) }
-            }
-        }.apply { isDaemon = true; name = "sandbox-shell"; start() }
-        return process
-    }
-
-    private fun killShellProcesses() {
-        val processes = synchronized(shellProcesses) { shellProcesses.toList() }
-        processes.forEach {
-            if (it.isAlive) it.destroy()
-            if (it.isAlive && !it.waitFor(2, TimeUnit.SECONDS)) it.destroyForcibly()
         }
     }
 

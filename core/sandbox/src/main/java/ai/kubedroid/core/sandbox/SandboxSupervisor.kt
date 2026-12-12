@@ -5,8 +5,8 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Result of a container command: exit code plus captured combined output.
@@ -35,6 +35,37 @@ class ContainerRunner(private val paths: SandboxPaths) {
         onLine: ((String) -> Unit)? = null,
         extraEnv: Map<String, String> = emptyMap(),
     ): ContainerResult = withContext(Dispatchers.IO) {
+        while (true) {
+            // M6: once the single guest session is up, every operation
+            // multiplexes over it — a second engine exec would collide on
+            // the store lease (device: "Device or resource busy", errno=16).
+            val session = GuestSession.activeFor(engine)
+            if (session != null) {
+                return@withContext session.exec(shellJoin(command), timeoutMs, onLine, extraEnv)
+            }
+            val direct = GuestLease.mutex.withLock {
+                // Re-check inside the lease: the session may have started
+                // while we were waiting — never race its handshake.
+                if (GuestSession.activeFor(engine) != null) {
+                    null
+                } else {
+                    directRun(engine, command, timeoutMs, onLine, extraEnv)
+                }
+            }
+            if (direct != null) return@withContext direct
+        }
+        @Suppress("UNREACHABLE_CODE")
+        error("unreachable")
+    }
+
+    /** Pre-session direct exec; always called under [GuestLease.mutex]. */
+    private suspend fun directRun(
+        engine: EngineChoice,
+        command: List<String>,
+        timeoutMs: Long,
+        onLine: ((String) -> Unit)?,
+        extraEnv: Map<String, String>,
+    ): ContainerResult {
         val container = SandboxCommand.inEngine(paths, engine, command, extraEnv)
         // M4.5: merge stderr — npm/apt failures write their diagnostics to
         // stderr only, and an unread stderr pipe is also a latent deadlock.
@@ -43,14 +74,19 @@ class ContainerRunner(private val paths: SandboxPaths) {
         val tail = OutputTail.Ring()
         try {
             process.inputStream.bufferedReader().use { reader ->
-                while (isActive) {
+                while (true) {
                     val line = reader.readLine() ?: break
                     if (onLine != null) onLine(line)
                     tail.offer(line)
                     if (output.length < MAX_CAPTURE) output.appendLine(line)
                 }
             }
-            val finished = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+            val finished = if (timeoutMs > 0) {
+                process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+            } else {
+                process.waitFor()
+                true
+            }
             if (!finished) {
                 process.destroyForcibly()
                 throw IOException(
@@ -58,9 +94,18 @@ class ContainerRunner(private val paths: SandboxPaths) {
                         "${command.joinToString(" ").take(200)}",
                 )
             }
-            ContainerResult(process.exitValue().toLong(), output.toString().trim(), tail.render())
+            return ContainerResult(process.exitValue().toLong(), output.toString().trim(), tail.render())
         } finally {
             if (process.isAlive) process.destroyForcibly()
+        }
+    }
+
+    /** POSIX-quotes an argv back into one `sh -c` string for the session. */
+    private fun shellJoin(command: List<String>): String = command.joinToString(" ") { arg ->
+        if (arg.isNotEmpty() && arg.all { it.isLetterOrDigit() || it in "/._-:=+@," }) {
+            arg
+        } else {
+            "'" + arg.replace("'", "'\\''") + "'"
         }
     }
 
@@ -87,6 +132,22 @@ class ContainerRunner(private val paths: SandboxPaths) {
         timeoutMs: Long,
         onLine: ((String) -> Unit)? = null,
     ): ContainerResult = withContext(Dispatchers.IO) {
+        // Bootstrap-only path (archive pipes): the session starts at the
+        // Desktop stage, after every feedFile stage, so this never races a
+        // live lease — guard loudly if that invariant ever breaks.
+        check(GuestSession.activeFor(engine) == null) {
+            "feedFile cannot run while the guest session is active (M6 single-session rule)"
+        }
+        GuestLease.mutex.withLock { directFeed(engine, command, input, timeoutMs, onLine) }
+    }
+
+    private suspend fun directFeed(
+        engine: EngineChoice,
+        command: List<String>,
+        input: File,
+        timeoutMs: Long,
+        onLine: ((String) -> Unit)?,
+    ): ContainerResult {
         val container = SandboxCommand.inEngine(paths, engine, command)
         val process = container.processBuilder.redirectErrorStream(true).start()
         val output = StringBuilder()
@@ -107,14 +168,19 @@ class ContainerRunner(private val paths: SandboxPaths) {
         }
         try {
             process.inputStream.bufferedReader().use { reader ->
-                while (isActive) {
+                while (true) {
                     val line = reader.readLine() ?: break
                     if (onLine != null) onLine(line)
                     tail.offer(line)
                     if (output.length < MAX_CAPTURE) output.appendLine(line)
                 }
             }
-            val finished = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+            val finished = if (timeoutMs > 0) {
+                process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+            } else {
+                process.waitFor()
+                true
+            }
             if (!finished) {
                 process.destroyForcibly()
                 throw IOException(
@@ -123,7 +189,7 @@ class ContainerRunner(private val paths: SandboxPaths) {
                 )
             }
             feeder.join(2_000)
-            ContainerResult(process.exitValue().toLong(), output.toString().trim(), tail.render())
+            return ContainerResult(process.exitValue().toLong(), output.toString().trim(), tail.render())
         } finally {
             if (process.isAlive) process.destroyForcibly()
         }
@@ -140,6 +206,15 @@ class ContainerRunner(private val paths: SandboxPaths) {
  * the sandbox (service stop, process death, or Stop action).
  */
 class SandboxSupervisor(private val paths: SandboxPaths) {
+
+    companion object {
+        /**
+         * Fast landscape desktop (M6 device request): Live Spectator and
+         * `linux_gui_*` frames are read back at this size — 1600x2400
+         * portrait wasted bandwidth for a phone-held preview.
+         */
+        const val DESKTOP_GEOMETRY = "1280x720x24"
+    }
 
     @Volatile
     private var xvfb: Process? = null
@@ -164,7 +239,7 @@ class SandboxSupervisor(private val paths: SandboxPaths) {
         stopDesktop()
         spawn(
             engine,
-            listOf("Xvfb", ":1", "-screen", "0", "1600x2400x24", "-nolisten", "tcp"),
+            listOf("Xvfb", ":1", "-screen", "0", DESKTOP_GEOMETRY, "-nolisten", "tcp"),
             onStarted = { xvfb = it },
         )
         // Wait for the X11 socket to appear inside the container.
@@ -192,7 +267,7 @@ class SandboxSupervisor(private val paths: SandboxPaths) {
             stopDesktop()
             throw IOException("openbox failed to come up on DISPLAY=:1")
         }
-        desktopDetail = "Xvfb :1 1600x2400x24 + openbox (pid ${xvfb?.pid() ?: "?"} / ${openbox?.pid() ?: "?"})"
+        desktopDetail = "Xvfb :1 $DESKTOP_GEOMETRY + openbox (pid ${xvfb?.pid() ?: "?"} / ${openbox?.pid() ?: "?"})"
     }
 
     private suspend fun spawn(
@@ -201,14 +276,22 @@ class SandboxSupervisor(private val paths: SandboxPaths) {
         environment: Map<String, String> = emptyMap(),
         onStarted: (Process) -> Unit,
     ) {
-        val container = when (engine) {
-            EngineChoice.SHROOT ->
-                SandboxCommand.shroot(paths, command, paths.shrootRuntimeDir())
-            EngineChoice.PROOT -> SandboxCommand.proot(paths, command)
+        // M6: when the single guest session is live the desktop children
+        // are ITS children — never a second engine exec (errno=16 lease).
+        val session = GuestSession.activeFor(engine)
+        val process = if (session != null) {
+            val name = if (command.firstOrNull() == "Xvfb") "xvfb" else "openbox"
+            session.spawnProcess(name, command, environment)
+        } else {
+            val container = when (engine) {
+                EngineChoice.SHROOT ->
+                    SandboxCommand.shroot(paths, command, paths.shrootRuntimeDir())
+                EngineChoice.PROOT -> SandboxCommand.proot(paths, command)
+            }
+            val builder = container.processBuilder
+            environment.forEach { (k, v) -> builder.environment()[k] = v }
+            builder.start()
         }
-        val builder = container.processBuilder
-        environment.forEach { (k, v) -> builder.environment()[k] = v }
-        val process = builder.start()
         onStarted(process)
         // Drain output on a daemon thread so the pipe never blocks the child.
         Thread {

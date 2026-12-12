@@ -124,7 +124,7 @@ fun WorkspaceScreen(
                         },
                         attachments = stagedAttachments,
                     )
-                    val accepted = viewModel.chat.send(turn)
+                    val accepted = viewModel.submit(turn)
                     if (accepted) stagedAttachments = emptyList()
                     accepted
                 },

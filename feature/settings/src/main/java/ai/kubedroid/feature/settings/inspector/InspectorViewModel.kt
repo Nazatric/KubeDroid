@@ -1,12 +1,14 @@
 package ai.kubedroid.feature.settings.inspector
 
 import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import ai.kubedroid.core.apksandbox.ApkPackageManager
 import ai.kubedroid.core.mcpserver.McpProbe
 import ai.kubedroid.core.sandbox.ContainerRunner
+import ai.kubedroid.core.sandbox.DiskUsage
 import ai.kubedroid.core.sandbox.EngineChoice
 import ai.kubedroid.core.sandbox.SandboxPaths
 import ai.kubedroid.core.sandbox.SandboxRuntime
@@ -140,12 +142,6 @@ class InspectorViewModel(
         _state.update { it.copy(actionBusy = false, actionError = message) }
     }
 
-    private fun dirSize(file: File): Long {
-        if (file.isFile) return file.length()
-        var total = 0L
-        file.listFiles()?.forEach { child -> total += dirSize(child) }
-        return total
-    }
 
     private fun configPath(source: McpSource): String = when (source) {
         McpSource.OPENCODE -> "/root/.config/opencode/opencode.json"
@@ -376,7 +372,10 @@ class InspectorViewModel(
                     emptyList()
                 } else {
                     (root.listFiles() ?: emptyArray())
-                        .map { child -> StorageItem(child.name, dirSize(child)) }
+                        // Real allocated bytes (st_blocks*512, hardlinks
+                        // deduped) — File.length() showed sparse catalog
+                        // files as 105 GB on device.
+                        .map { child -> StorageItem(child.name, DiskUsage.allocatedBytes(child)) }
                         .filter { it.bytes > 0 }
                         .sortedByDescending { it.bytes }
                 }
@@ -398,9 +397,13 @@ class InspectorViewModel(
                     onSuccess = { apps ->
                         state.copy(
                             apksLoading = false,
-                            apks = apps.map { app ->
-                                SandboxApk(app.packageName, app.versionName, app.label)
-                            },
+                            // Hide BlackBox's own framework stub + the host
+                            // app — only real sandboxed APKs get rows.
+                            apks = apps
+                                .filter { SandboxApkFilter.visible(it.packageName, appContext.packageName) }
+                                .map { app ->
+                                    SandboxApk(app.packageName, app.versionName, app.label)
+                                },
                         )
                     },
                     onFailure = { error ->
@@ -420,6 +423,83 @@ class InspectorViewModel(
 
     fun apkUninstall(packageName: String) = apkSimpleAction("uninstalled $packageName") {
         ApkPackageManager.uninstall(packageName)
+    }
+
+    /**
+     * Reclaims the pinned bootstrap archives (≈520 MB observed on device)
+     * — verified downloads are disposable once the sandbox is running.
+     */
+    fun clearDownloads() {
+        _state.update { it.copy(actionBusy = true, actionError = null, actionMessage = null) }
+        viewModelScope.launch {
+            val freed = withContext(Dispatchers.IO) {
+                runCatching {
+                    val downloads = SandboxPaths.from(appContext).downloads
+                    val before = DiskUsage.allocatedBytes(downloads)
+                    downloads.listFiles()?.forEach { it.deleteRecursively() }
+                    before
+                }
+            }
+            freed.fold(
+                onSuccess = { bytes ->
+                    _state.update {
+                        it.copy(
+                            actionBusy = false,
+                            actionMessage = "downloads cleared (${humanBytes(bytes)})",
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    fail(error.message ?: "clear downloads failed")
+                },
+            )
+            refreshStorage()
+        }
+    }
+
+    /**
+     * Installs an APK chosen with ACTION_OPEN_DOCUMENT into the sandbox:
+     * staged inside the filesDir jail (standing rule — nothing outside),
+     * handed to the BlackBox engine, then removed from staging.
+     */
+    fun apkInstall(uri: Uri) {
+        _state.update { it.copy(actionBusy = true, actionError = null, actionMessage = null) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val staging = File(appContext.filesDir, "staged-apks").apply { mkdirs() }
+                    val target = File(staging, "pick-${System.nanoTime()}.apk")
+                    val opened = appContext.contentResolver.openInputStream(uri)
+                        ?: error("cannot open picked APK")
+                    opened.use { input -> target.outputStream().use { input.copyTo(it) } }
+                    val relative = target.relativeTo(appContext.filesDir).path
+                    val outcome = try {
+                        ApkPackageManager.install(appContext, relative)
+                    } finally {
+                        target.delete()
+                    }
+                    outcome to relative
+                }
+            }
+            result.fold(
+                onSuccess = { (outcome, _) ->
+                    _state.update {
+                        it.copy(
+                            actionBusy = false,
+                            actionMessage = if (outcome.success) {
+                                "installed ${outcome.packageName}"
+                            } else {
+                                outcome.message.ifBlank { "install failed" }
+                            },
+                        )
+                    }
+                    refreshApks()
+                },
+                onFailure = { error ->
+                    fail(error.message ?: "install failed")
+                },
+            )
+        }
     }
 
     private fun apkSimpleAction(success: String, block: () -> Unit) {

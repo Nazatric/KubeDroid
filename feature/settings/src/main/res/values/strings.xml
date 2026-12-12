@@ -70,6 +70,8 @@
     <string name="inspector_reset_confirm">Reset</string>
     <string name="inspector_apks_title">Installed Sandbox APKs</string>
     <string name="inspector_apks_empty">No sandboxed APKs installed yet.</string>
+    <string name="inspector_clear_downloads">Clear download cache</string>
+    <string name="inspector_apk_install">Install APK</string>
     <string name="inspector_apk_preview">Preview</string>
     <string name="inspector_apk_clear">Clear Data</string>
     <string name="inspector_apk_uninstall">Uninstall</string>

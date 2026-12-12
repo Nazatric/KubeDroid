@@ -13,6 +13,12 @@ class SandboxJailViolation(message: String) : IllegalArgumentException(message)
 data class ContainerCommand(
     val args: List<String>,
     val environment: Map<String, String>,
+    /**
+     * The pure guest-side argv when this command wraps an engine exec
+     * (`inEngine`): the single-session multiplexer spawns children with
+     * exactly this argv — never a second engine wrapper (M6 lease fix).
+     */
+    val guestCommand: List<String>? = null,
 ) {
     val processBuilder: ProcessBuilder
         get() = ProcessBuilder(args).apply { environment().putAll(environment) }
@@ -161,7 +167,7 @@ object SandboxCommand {
             EngineChoice.SHROOT -> shroot(paths, command, paths.shrootRuntimeDir())
             EngineChoice.PROOT -> proot(paths, command)
         }
-        return base.copy(environment = base.environment + extraEnv)
+        return base.copy(environment = base.environment + extraEnv, guestCommand = command)
     }
 
     /** `opencode serve` — long-running HTTP server; caller owns the Process. */
@@ -188,7 +194,20 @@ object SandboxCommand {
         ) + extraEnv,
     )
 
-    /** `claude -p` headless print mode with stream-json on both ends. */
+    /**
+     * `claude -p` headless print mode with stream-json on both ends.
+     *
+     * [IS_SANDBOX] pins Claude Code's root guard off: the CLI refuses
+     * bypass-permissions mode as uid 0 with
+     * "--dangerously-skip-permissions cannot be used with root/sudo
+     * privileges" unless the environment says `IS_SANDBOX=1` (exact value).
+     * The guest is exactly that case — a throwaway app-jailed container —
+     * and the pinned 2.1.345 binary reads this variable (verified against
+     * the release binary: the env name and the refusal string are both
+     * present in `claude-linux-x64@2.1.345`).
+     */
+    const val IS_SANDBOX = "IS_SANDBOX"
+
     fun claudePrint(
         paths: SandboxPaths,
         engine: EngineChoice,
@@ -204,8 +223,28 @@ object SandboxCommand {
                 add("-p")
                 addAll(claudeArgs)
             },
-            extraEnv,
+            // Always wins over a caller-supplied value: the launch contract
+            // requires the exact string "1" for root bypass.
+            extraEnv + (IS_SANDBOX to "1"),
         )
+    }
+
+    /**
+     * `shroot path NAME` — resolves the host-visible store root so guest
+     * files (scrot PNGs) can be read back. Only valid OUTSIDE a live
+     * session exec (the store lease is busy while the session holds it);
+     * [GuestSession] captures it once during its handshake instead.
+     */
+    fun shrootPath(paths: SandboxPaths): ContainerCommand {
+        val args = buildList {
+            add(paths.shrootCli.absolutePath)
+            add("--library"); add(paths.shrootLibrary.absolutePath)
+            add("--runtime"); add(paths.shrootRuntimeDir().absolutePath)
+            add("path")
+            add(ENV_NAME)
+        }
+        assertNoHostStorage(args)
+        return ContainerCommand(args, emptyMap())
     }
 
     /** Copies a resolvable DNS file the PRoot bind source requires. */
