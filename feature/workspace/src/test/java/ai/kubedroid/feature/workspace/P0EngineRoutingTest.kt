@@ -7,7 +7,6 @@ import ai.kubedroid.core.agentbridge.EngineId
 import ai.kubedroid.core.agentbridge.FreeModelCatalog
 import ai.kubedroid.core.agentbridge.Health
 import ai.kubedroid.core.agentbridge.ModelRef
-import ai.kubedroid.core.agentbridge.OutgoingTurn
 import ai.kubedroid.core.agentbridge.ReasoningEffort
 import ai.kubedroid.core.agentbridge.AgentMode
 import kotlinx.coroutines.flow.Flow
