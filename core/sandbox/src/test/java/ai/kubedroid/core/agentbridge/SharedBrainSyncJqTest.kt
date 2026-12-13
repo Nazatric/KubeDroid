@@ -34,7 +34,7 @@ class SharedBrainSyncJqTest {
     }
 
     @Test
-    fun `brainScript writes the v2.5.1 remote mcp schema through real jq`() {
+    fun `brainScript writes the v2_5_1 remote mcp schema through real jq`() {
         assumeTrue("jq not on PATH — contract test cannot run", jqAvailable())
 
         val home = Files.createTempDirectory("kd-brain-home").toFile()

@@ -294,7 +294,10 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
                 )
 
                 else -> TerminalCanvas(
-                    session = active.session,
+                    // TerminalTab lives in :core:sandbox — no cross-module
+                    // smart cast; the branches above prove non-null.
+                    session = active.session
+                        ?: error("active tab lost its session mid-composition"),
                     modifier = Modifier.fillMaxSize(),
                     bridge = inputBridge,
                     onOpenUrl = { url ->

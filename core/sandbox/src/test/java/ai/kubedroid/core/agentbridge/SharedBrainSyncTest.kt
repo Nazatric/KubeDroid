@@ -35,8 +35,8 @@ class SharedBrainSyncTest {
         assertTrue(script.contains("--argjson mine"))
         // v2.5.1 shape: servers live under mcp.servers (opencode mcp add
         // writes ["mcp","servers",name]); our stale flat key is retired.
-        assertTrue(script.contains(".mcp = ($rest +"))
-        assertTrue(script.contains("{servers: ($osrv + $mirrored + $mine)}"))
+        assertTrue(script.contains(".mcp = (${'$'}rest +"))
+        assertTrue(script.contains("{servers: (${'$'}osrv + ${'$'}mirrored + ${'$'}mine)}"))
         assertTrue(script.contains("del(.servers, .kubedroid)"))
         assertTrue(script.contains(".mcpServers = (("))
         assertTrue(script.contains(SharedBrainSync.CORRUPT_OPENCODE))
@@ -65,7 +65,7 @@ class SharedBrainSyncTest {
     }
 
     @Test
-    fun `opencode entry matches the pinned v2.5.1 remote schema exactly`() {
+    fun `opencode entry matches the pinned v2_5_1 remote schema exactly`() {
         val entry = ConfigMirror.opencodeMcpEntry("http://127.0.0.1:8787/mcp", "tok")
         // RemoteConfig contract: type + url required, headers a string
         // map, oauth false (header-only auth) — nothing unknown, nothing
