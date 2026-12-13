@@ -44,8 +44,8 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.TextRange
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -91,7 +91,10 @@ fun TerminalCanvas(
     val reducer = remember { ImeInputReducer() }
     val tapGuard = remember(session) { TapGuard() }
     var imeField by remember { mutableStateOf(TextFieldValue("")) }
-    SideEffect { bridge.keyboard = keyboard }
+    SideEffect {
+        bridge.onShowKeyboard = { keyboard?.show() }
+        bridge.onHideKeyboard = { keyboard?.hide() }
+    }
 
     var fontSizeSp by remember { mutableFloatStateOf(TerminalLayout.DEFAULT_FONT_SP) }
     LaunchedEffect(Unit) {

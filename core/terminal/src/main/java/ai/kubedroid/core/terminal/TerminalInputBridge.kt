@@ -4,7 +4,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.text.input.SoftwareKeyboardController
 
 /**
  * Focus + IME bridge between the touch UI and the hidden text field
@@ -12,17 +11,20 @@ import androidx.compose.ui.text.input.SoftwareKeyboardController
  * anything…" only forwarded an SGR click — the soft keyboard never
  * opened, so OpenCode was untappable).
  *
- * The canvas attaches the composition-local [SoftwareKeyboardController]
- * and applies [focusRequester] to its hidden field; every tap calls
- * [show] so focus and the IME come up together, and the ⌨ pill in the
- * quick bar calls [toggle] for one-tap show/hide anytime.
+ * The canvas wires [onShowKeyboard]/[onHideKeyboard] from its
+ * composition-local keyboard controller and applies [focusRequester] to
+ * its hidden field; every tap calls [show] so focus and the IME come up
+ * together, and the ⌨ pill in the quick bar calls [toggle] for one-tap
+ * show/hide anytime. Lambdas (not the controller type) keep this class
+ * free of compose-ui keyboard API imports.
  */
 class TerminalInputBridge {
 
     internal val focusRequester = FocusRequester()
 
-    /** Attached by the canvas (composition-local; may be null early). */
-    internal var keyboard: SoftwareKeyboardController? = null
+    /** Set every composition by [TerminalCanvas]; null before attach. */
+    internal var onShowKeyboard: (() -> Unit)? = null
+    internal var onHideKeyboard: (() -> Unit)? = null
 
     /**
      * Best-effort IME visibility for the ⌨ pill — flips on show/hide and
@@ -35,12 +37,12 @@ class TerminalInputBridge {
     /** Requests focus on the hidden field and opens the soft keyboard. */
     fun show() {
         runCatching { focusRequester.requestFocus() }
-        keyboard?.show()
+        onShowKeyboard?.invoke()
         keyboardVisible = true
     }
 
     fun hide() {
-        keyboard?.hide()
+        onHideKeyboard?.invoke()
         keyboardVisible = false
     }
 
