@@ -172,7 +172,7 @@ class SessionDaemonPtyLiveTest {
             SessionCodec.OP_PTY_SPAWN,
             listOf(
                 SessionCodec.b64("dup"),
-                "1",
+                "2",
                 SessionCodec.b64("sleep"),
                 SessionCodec.b64("30"),
                 "0",
@@ -186,7 +186,7 @@ class SessionDaemonPtyLiveTest {
             SessionCodec.OP_PTY_SPAWN,
             listOf(
                 SessionCodec.b64("dup"),
-                "1",
+                "2",
                 SessionCodec.b64("sleep"),
                 SessionCodec.b64("30"),
                 "0",
