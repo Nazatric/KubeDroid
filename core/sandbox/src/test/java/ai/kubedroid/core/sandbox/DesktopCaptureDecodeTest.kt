@@ -13,10 +13,10 @@ import org.junit.Test
  */
 class DesktopCaptureDecodeTest {
 
-    /** Minimal valid 1x1 transparent PNG (67 bytes). */
+    /** Minimal valid 1x1 transparent PNG (68 bytes, verified magic). */
     private val png1x1: ByteArray = java.util.Base64.getDecoder().decode(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQAH" +
-            "h7O1JAAAAAElFTkSuQmCC",
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpe" +
+            "qz8AAAAASUVORK5CYII=",
     )
 
     @Test
