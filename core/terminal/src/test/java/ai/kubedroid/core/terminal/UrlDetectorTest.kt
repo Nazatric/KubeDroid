@@ -33,7 +33,7 @@ class UrlDetectorTest {
 
     @Test
     fun `www links gain the https scheme`() {
-        assertEquals("https://opencode.ai/auth", UrlDetector.findLast("go www.opencode.ai/auth"))
+        assertEquals("https://www.opencode.ai/auth", UrlDetector.findLast("go www.opencode.ai/auth"))
     }
 
     @Test
