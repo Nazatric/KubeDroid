@@ -690,3 +690,76 @@ from source before any edit (ZERO GUESSING), then fixed with tests.
   only, CLI-install pill on failure. `P0ProvidersSectionGuardTest`
   updated to the new contract (row navigates; page carries both
   ≥48 dp controls; GitHub pair still mapped to `GITHUB_API_KEY`).
+
+---
+
+## Round 9 — STAGE 0: Terminal pivot deep research (2026-12-13, live upstream inspection)
+
+All facts below were pulled **today** from the live repos/docs via `api.github.com` (sources cached under `.scratch/research/`, uncommitted). Pivot: delete the custom HTTP/SSE chat wrapper; run the REAL OpenCode PC TUI (plus Claude Code, Codex, Ubuntu bash) in a native JNI PTY with mobile touch editing.
+
+### 9.1 `scarif-labs/horus` (MIT) — native PTY + session service
+
+| Fact | Value |
+|---|---|
+| License | **MIT** (`LICENSE` spdx `MIT`), desc: *"Run Claude Code, Codex, and OpenCode on Android in a real Alpine Linux workspace. No root or Termux required."* |
+| App shell | React Native (Kotlin `*Manager.kt` = RN view managers) — our app is native Compose, so only the Kotlin/C terminal layer is reusable, not the RN glue |
+| PTY C helper | `android/app/src/main/cpp/terminal_pty.c` (15,894 B) — JNI exports: `createSubprocess(argv, cwd, env, rows, cols) → {pid, master_fd}` (errno-encoded: failure = `-(errno)`), `setWindowSize` (TIOCSWINSZ), `waitFor` (blocking waitpid, decoded status), `closeFd`, `readMaster` (poll-driven: `0`=timeout, `>0`=bytes, `-1`=EOF), `writeMaster` (poll: `0`=not-ready) |
+| PTY mechanics | child: `setsid()` → open slave → `ioctl(TIOCSCTTY, 0)` → `ioctl(TIOCSWINSZ)` → exec ⇒ **`isatty(0)==1`, ISIG/VINTR (Ctrl+C), TIOCSPGRP job control, SIGWINCH all behave like a real terminal**; master set `O_NONBLOCK`; parent `poll()` deadline-driven (100 ms reads, `PTY_LINGER_GAP_MS` on drain) |
+| JNI wrapper | `TerminalPtyJni.kt`: `System.loadLibrary("horus_pty")`; `PtyBackend` interface + `JniPtyBackend` — supervisor unit-tested against a fake backend (pattern we copy: our engine takes a `PtyBackend` interface so JVM tests never load the .so) |
+| VT engine | `NativeTerminalEngine.kt` (63 KB): DEC modes handled **47/1047/1049** with xterm-exact cursor save/restore semantics (1049 = DECSC on enter, DECRC on exit), **1006** SGR mouse flag, **2004** bracketed paste, **2026** synchronized output (held frames while sync open; parses `2026:1`/`2026;1`-style mode reports), truecolor both `38;2;r;g;b` and colon form, separate normal/alternate `Screen` buffers with `resized()` reflow |
+| Service | `TerminalSessionService.kt` (73 KB): foreground service, `PowerManager.PARTIAL_WAKE_LOCK` tag `"Horus:terminal-sessions"` acquired while sessions live, notification channel + `startForeground`, per-session notifications refreshed on state change, worker-queue pattern (`enqueueWorker`) |
+| Our manifest | `app/src/main/AndroidManifest.xml` **already declares** `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_SPECIAL_USE` (lines 16–17) — Stage 2 service can use `foregroundServiceType="specialUse"` directly |
+
+### 9.2 Terminal emulator engine choice (a/b/c compared)
+
+| Candidate | License | VT/TUI fidelity | Fit for KubeDroid |
+|---|---|---|---|
+| **(a) Horus** `terminal_pty.c` + `NativeTerminalEngine`/`TerminalCanvasView` | MIT | 1049/1006/2004/2026/truecolor ✓ — but engine is welded to React Native view managers (`TerminalCanvasViewManager`), no published artifact, rendering layer would need a full rewrite anyway | **PTY layer: YES (adapted, credited).** Rendering: no |
+| **(b) Termux** `terminal-emulator` + `terminal-view` | lives inside `termux/termux-app`, license `NOASSERTION` (GPL-3.0 family) | battle-tested for shells; Android `View`-based (not Compose); weak TUI mouse support (no SGR 1006 focus on TUIs) | **Rejected**: GPL contamination risk + View paradigm + lowest TUI fidelity |
+| **(c) `JohNan/kmp-terminal-emulator`** | **Apache-2.0** | see matrix below | **CHOSEN — VT engine** |
+
+**(c) feature matrix (verified in repo README + `terminal-core` sources):**
+
+- `terminal-core` (pure Kotlin, **zero UI deps**, JVM-testable): `AnsiParser.kt` (94 KB) parses **OSC 8 hyperlinks** (`setHyperlinkUrl`, line 955-959), **DEC 2026** synchronized output (enable/disable at lines 2168/2248), **DEC 1004** focus reporting (2154/2236), alt-screen `?1049h` (primary + alternate + scrollback buffers, CSI 3J scrollback clear), DECSTBM margins, `UnicodeWidth` (box-drawing/emoji width), `TerminalSelection`/`TerminalSelectionLogic` (word/line select), `KittyKeyboardProtocol` (16-deep flag stack — flags 1/2/4/8/16 = DISAMBIGUATE/REPORT_EVENT_TYPES/REPORT_ALTERNATE_KEYS/…, per-screen isolation across `?1049h/l`), `SixelDecoder`, `KittyGraphics`, `Osc52Policy`, `MouseTrackingMode` enum (None/Click/CellMotion/AllMotion ← maps `?1000h/?1002h/?1003h`), **`PointerMouseEvent.encode(sgrMode)` produces exactly `\x1b[<code;col;rowM` / `…m`** with wheel `64/65`, modifiers OR `4/8/16`, returns `null` for negative coords (our NaN/zero guard starts here).
+- `terminal-ui` (Compose Multiplatform renderer): hardware-accelerated canvas, `TerminalGestureDetector`, **pinch-to-zoom font scaling** `enablePinchToZoom`/`onFontSizeChange` (feeds `TIOCSWINSZ` reflow), **touch-scroll wheel disambiguation** (the mandate's `touchScrollSendsWheelOnly` — drag = wheel when mouse tracking on, native scrollback otherwise), long-press drag selection, IME inline composing, `TerminalRenderer` + `BoxDrawingRenderer`, hover URL pill, key bars, OSC 133 prompt marks, progress bar `OSC 9;4`.
+- Published: **`io.github.johnan:terminal-core:1.2.2`** + **`io.github.johnan:terminal-ui:1.2.2`** on Maven Central (README install snippet; `release.yml` publishes to Sonatype Central Portal; modules `:terminal-core` `:terminal-ui` `:terminal-tui`; latest release `v1.2.2`). Built with the SAME toolchain as us: Kotlin `2.4.21`, AGP `9.5.3` (their `libs.versions.toml`) — zero version-drift risk. `terminal-ui` androidMain only adds `androidx.core:core-ktx`; commonMain `api(project(":terminal-core"))` + `compose.runtime`.
+
+**DECISION (mandate item 2):** engine **(c) kmp-terminal-emulator `terminal-core`+`terminal-ui` 1.2.2** for VT/render (highest OpenTUI fidelity, Compose-native, JVM-testable, Apache-2.0), **PTY from (a) Horus `terminal_pty.c`** (MIT, clean-room adapted — setsid/TIOCSCTTY/TIOCSWINSZ/poll pattern, credited in NOTICE). (b) rejected. Fallback if Maven resolution fails in CI: vendor `terminal-core` sources as `:third_party:kmp-terminal-core` (Apache-2.0 permits with NOTICE).
+
+### 9.3 OpenCode PC TUI (pinned v2.5.1, verified against `services/site/src/docs/content/cli/*` + `anomalyco/opentui`)
+
+| Fact | Source |
+|---|---|
+| `opencode` (no args) = **real full-screen TUI**; `opencode run` = non-interactive; `opencode mini` = minimal UI | `cli/index.mdx` |
+| Default = shared background server per user; `--standalone` = private server; `--server <url>` | `cli/index.mdx` |
+| Leader key **`ctrl+x`** (configurable `leader` in `~/.config/opencode/cli.json`; `OPENCODE_CLI_CONFIG_CONTENT` env overlays inline JSON) | `cli/keybinds.mdx`, `cli/config.mdx` |
+| **Models**: `Ctrl+X` `M` or `/models`; **F2** cycles recent models | `cli/tui.mdx` |
+| **Agents Build/Plan**: `Ctrl+X` `A` or `/agents`; **`Shift+Tab` cycles agents** (NOT plain Tab) | `cli/tui.mdx` |
+| **Sessions**: `Ctrl+X` `L` or `/sessions` (tabs on: `Ctrl+Tab`/`Ctrl+Shift+Tab`, close `Ctrl+X W`) | `cli/tui.mdx` |
+| **New**: `Ctrl+X` `N` or `/new` · **Compact**: `Ctrl+X` `C` or `/compact` · **Undo/Redo**: `Ctrl+X U/R` | `cli/tui.mdx`, `keybinds.mdx` (`session.compact` = `<leader>c`) |
+| **Command palette**: **`Ctrl+P`** (`command.palette.show` = `ctrl+p`) | `cli/keybinds.mdx` |
+| **`/connect`**: TUI provider connect — lists integrations; methods **API key / OAuth / Command / Environment**; *"OAuth opens an authorization URL or shows a code to enter; press `o` to open the URL and `c` to copy the authorization details"*; `opencode auth login [provider] [--method key]` is the CLI twin (needs **interactive TTY**) | `cli/providers.mdx` |
+| Slash commands include `/new` `/sessions` `/models` `/agents` `/undo` `/redo` `/editor` `/btw` `/highlights`; type `/` to list+filter | `cli/tui.mdx` |
+| **Free no-login models**: enabled by default — *"Free means an `opencode` or `opencode-go` model with no input price"*; hide via `OPENCODE_DISABLE_FREE_MODELS=1` on the server process ⇒ **launching bare `opencode` in the PTY gives working models with zero auth/adapter** | `models.mdx` |
+| MCP config: server/project settings live in **`opencode.json(c)`** (global `~/.config/opencode/opencode.json`); CLI `opencode mcp add <name> --url <url>` / `-- cmd…` registers servers; `/mcp` sidebar feature exists (`packages/tui/src/feature-plugins/sidebar/mcp.tsx`) | `cli/commands.mdx`, `cli/config.mdx`, TUI source tree |
+| **OpenTUI renderer terminal requirements** (`anomalyco/opentui` `packages/native/src/terminal.zig`, 85 KB): enables **`?1000h ?1002h ?1003h ?1006h`** (mouse incl. SGR), **`?1004h`** focus, **`?2004h`** bracketed paste, **`?1049h`** alt screen, **DEC 2026** synchronized output (DECRQM probe + `SynchronizedOutput` frame wrapper), **Kitty keyboard** flags `DISAMBIGUATE|ALTERNATE_KEYS`, OSC 66 width probe | `opentui` sources (search hits also in `anomalyco/terminal-control` `src/terminal_core.rs`) |
+| ⇒ our engine MUST support: 24-bit TrueColor, Unicode box/block glyphs, `?1049h`, SGR 1006 mouse, `?2004h`, OSC 8, `?2026h`, kitty keyboard, clean `TIOCSWINSZ` reflow — **kmp-terminal-core covers every item** (9.2 matrix) | — |
+
+### 9.4 shroot PTY compatibility (factual recon, `mekhontsev/shroot` GPL-3.0 — read-only facts, no code reused)
+
+- shroot exec invocation we already use (`SandboxCommand.shroot`): `shroot --library L --runtime R exec NAME --cwd /root --env HOME=/root --env PATH=… --dns … [--bind-create H G] -- COMMAND`.
+- Source recon of `src/exec.c`, `exec_prepare.c`, `guest_execution.c`, `supervisor_execution.c` (124 KB): **no PTY allocation and no dup2-to-pipe of guest stdin/stdout found** — guest stdio is the caller's fds (fd plumbing is for magic-links/`/proc/self/fd` file passing, not tty substitution). ⇒ attaching `shroot exec …` itself to a **PTY slave** gives the guest `isatty(0)==1`; `TIOCSWINSZ` on the master propagates through shroot to the guest process (kernel-level, nothing to relay). **On-device verification gate**: spawn `shroot exec -- bash -c 'tty; test -t 0 && echo TTY_OK'` inside our PTY and assert `TTY_OK` + resize reflow in the Stage 2 PTY test.
+
+### 9.5 Build-system facts for Stage 2
+
+- Native builds already exist in-repo: `:third_party:bcore` uses AGP `externalNativeBuild { ndkBuild { path 'src/main/cpp/Android.mk' } }`, `ndkVersion = "29.0.13846066"`, `abiFilters 'arm64-v8a'` — **our `:core:terminal` copies this exact pattern** with `src/main/cpp/Android.mk` building `libkubedroid_pty.so` from `terminal_pty.c`-style source (clean-room, MIT-credited).
+- Repos available to Gradle: `google()`, `mavenCentral()`, `jitpack.io` (settings.gradle.kts `FAIL_ON_PROJECT_REPOS`) ⇒ `io.github.johnan:terminal-*:1.2.2` resolves in CI.
+- Kotlin `2.4.21`, AGP `9.5.3`, compileSdk 37.2, minSdk 26, arm64-only product.
+
+### 9.6 Stage-0 decisions
+
+1. **PTY**: clean-room adaptation of Horus `terminal_pty.c` (MIT) → `core/terminal/src/main/cpp/terminal_pty.c`, JNI surface `KubedroidPty` (same errno-encoded contract as `TerminalPtyJni`, renamed + `PtyBackend` interface for JVM fakes). NOTICE credits Horus.
+2. **VT/render**: `io.github.johnan:terminal-core:1.2.2` + `terminal-ui:1.2.2` (Apache-2.0). NOTICE credits kmp-terminal-emulator.
+3. **Terminal service**: foreground `specialUse` + `PARTIAL_WAKE_LOCK`, Horus pattern (our manifest already has the permissions).
+4. **OpenCode launch**: `opencode` bare in `/workspace` (or mounted folder) with `TERM=xterm-256color COLORTERM=truecolor LANG=C.UTF-8`; MCP pre-wired in `~/.config/opencode/opencode.json` via the surviving `ConfigMirror`/`SharedBrainSync` logic (relocated out of the deleted agent-bridge); free models work with no login; `/connect` handles keys/OAuth natively in-TUI (our `o`/`c` copy → floating chip wires to Custom Tabs + clipboard).
+5. **Quick-bar key sequences** (verified): Models = `Ctrl+X` `m` (leader chord bytes), Connect = type `/connect\r`, Build/Plan = `Shift+Tab` (`\x1b[Z`), Thinking = F2 (recent-model cycle; variant cycle via `Ctrl+X` chords where defined), Commands = `Ctrl+P`, Sessions = `Ctrl+X` `l`, Attach = bracketed paste `\x1b[200~@/workspace/inbox/<name> \x1b[201~`.
