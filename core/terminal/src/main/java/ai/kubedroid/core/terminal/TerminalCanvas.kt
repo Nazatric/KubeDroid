@@ -263,7 +263,9 @@ fun TerminalCanvas(
         BasicTextField(
             value = imeField,
             onValueChange = { raw ->
-                val composing = raw.composing.start != raw.composing.end
+                // TextFieldValue spells it `composition` (nullable range).
+                val composition = raw.composition
+                val composing = composition != null && composition.start != composition.end
                 val payload = reducer.onValueChange(raw.text, composing)
                 if (!payload.isNullOrEmpty()) sendInput(payload)
                 imeField = if (composing) {
