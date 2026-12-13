@@ -425,7 +425,7 @@ fun LivePreviewSheet(
 @Composable
 private fun TapBusOverlay(
     surface: SpectatorState.Surface,
-    bitmap: Bitmap,
+    bitmap: ImageBitmap,
 ) {
     var tap by remember { mutableStateOf<TapBus.TapEvent?>(null) }
     var tapTick by remember { mutableStateOf(0) }
