@@ -113,7 +113,7 @@ data class WorkspaceUiState(
      */
     val contextUsedTokens: Long?
         get() = items.lastOrNull { it is AssistantMessage }
-            ?.let { (it as AssistantMessage).inputTokens }
+            ?.let { (it as AssistantMessage).inputTokens?.toLong() }
 }
 
 /**
