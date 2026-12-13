@@ -12,6 +12,10 @@ import ai.kubedroid.core.mcpserver.ApkTools
 import ai.kubedroid.core.mcpserver.KubedroidMcpHost
 import ai.kubedroid.core.mcpserver.SandboxTools
 import ai.kubedroid.core.mcpserver.ToolRegistry
+import ai.kubedroid.core.agentbridge.SharedBrainSync
+import ai.kubedroid.core.sandbox.ContainerRunner
+import ai.kubedroid.core.sandbox.GuestSession
+import ai.kubedroid.core.sandbox.McpEndpoint
 import ai.kubedroid.core.sandbox.SandboxPaths
 import ai.kubedroid.core.sandbox.SandboxRuntime
 import ai.kubedroid.feature.onboarding.AndroidSystemInfo
@@ -75,6 +79,41 @@ class KubeDroidApp : Application() {
         graph = AppGraph(this)
         runCatching { startMcpHostWithService() }
             .onFailure { recordCrash(Thread.currentThread(), it) }
+        runCatching { startSharedBrainSync() }
+            .onFailure { recordCrash(Thread.currentThread(), it) }
+    }
+
+    /**
+     * Stage 3: once the guest session exists and the MCP host has
+     * published its loopback endpoint, sync skills + the `kubedroid` MCP
+     * entry into `opencode.json` and `~/.claude/.mcp.json` (SharedBrainSync
+     * is an idempotent jq merge — only our subtree is owned). The loop
+     * re-arms when the endpoint changes (port fallback / host rebind) and
+     * waits through bootstrap: `jq` lands with the TOOLSET stage, so an
+     * early attempt simply fails and retries.
+     */
+    private fun startSharedBrainSync() {
+        val paths = SandboxPaths.from(this)
+        appScope.launch {
+            var syncedKey: String? = null
+            while (true) {
+                kotlinx.coroutines.delay(2_000)
+                val engine = SandboxRuntime.state.value.engine ?: continue
+                val url = McpEndpoint.url ?: continue
+                val token = McpEndpoint.token ?: continue
+                val key = "$url|$token"
+                if (key == syncedKey) continue
+                val session = GuestSession.activeFor(engine) ?: continue
+                val report = runCatching {
+                    SharedBrainSync.sync(ContainerRunner(paths), engine, url, token)
+                }.getOrNull() ?: continue
+                if (report.ok) {
+                    syncedKey = key
+                } else {
+                    Log.w(TAG, "shared brain sync pending: ${report.skills} / ${report.brain}")
+                }
+            }
+        }
     }
 
     /**

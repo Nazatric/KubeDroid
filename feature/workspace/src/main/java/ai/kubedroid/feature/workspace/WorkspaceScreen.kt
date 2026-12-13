@@ -3,11 +3,13 @@ package ai.kubedroid.feature.workspace
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,14 +21,19 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.background
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -36,6 +43,8 @@ import ai.kubedroid.core.apksandbox.SpectatorState
 import ai.kubedroid.core.design.R as DesignR
 import ai.kubedroid.core.sandbox.SandboxRuntime
 import ai.kubedroid.feature.preview.LivePreviewSheet
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Post-pivot workspace shell: the custom HTTP/SSE chat bridge is
@@ -86,27 +95,67 @@ fun WorkspaceScreen(
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f).padding(start = 4.dp),
                 )
+                // Desktop/APK preview pill: green dot = a live surface
+                // (Xvfb :1 socket or a running virtual APK), and opening
+                // Linux auto-brings the desktop up when it is down so the
+                // sheet streams frames instead of a dead panel.
+                val previewScope = rememberCoroutineScope()
+                var aliveTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        delay(3_000)
+                        aliveTick = System.currentTimeMillis()
+                    }
+                }
+                val previewAlive = aliveTick.let {
+                    SandboxRuntime.desktopAlive() ||
+                        runCatching { ApkPackageManager.runningPackages().isNotEmpty() }
+                            .getOrDefault(false)
+                }
                 IconButton(
                     onClick = {
                         spectator = if (spectator.surface == SpectatorState.Surface.CLOSED) {
                             val pkg = runCatching { ApkPackageManager.runningPackages().firstOrNull() }
                                 .getOrNull()
                             val now = System.currentTimeMillis()
-                            if (pkg != null) spectator.openApk(pkg, now) else spectator.openLinux(now)
+                            if (pkg != null) {
+                                spectator.openApk(pkg, now)
+                            } else {
+                                if (!SandboxRuntime.desktopAlive()) {
+                                    previewScope.launch {
+                                        runCatching {
+                                            SandboxRuntime.ensureGuestSession()
+                                            SandboxRuntime.ensureDesktop()
+                                        }
+                                    }
+                                }
+                                spectator.openLinux(now)
+                            }
                         } else {
                             spectator.close()
                         }
                     },
                 ) {
-                    Icon(
-                        painter = painterResource(DesignR.drawable.monitor),
-                        contentDescription = stringResource(R.string.workspace_preview),
-                        tint = if (spectator.surface != SpectatorState.Surface.CLOSED) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
+                    Box {
+                        Icon(
+                            painter = painterResource(DesignR.drawable.monitor),
+                            contentDescription = stringResource(R.string.workspace_preview),
+                            tint = if (spectator.surface != SpectatorState.Surface.CLOSED) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                        if (previewAlive) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = 2.dp, y = (-2).dp)
+                                    .size(8.dp)
+                                    .background(Color(0xFF22C55E), CircleShape),
+                            )
+                        }
+                    }
                 }
             }
         },
