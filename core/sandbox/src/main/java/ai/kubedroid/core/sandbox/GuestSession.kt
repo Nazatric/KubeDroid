@@ -33,7 +33,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * (pre-session) exec path so a second engine process can never race the
  * lease.
  */
-class GuestSession private constructor(
+class GuestSession internal constructor(
     private val process: Process,
     val engine: EngineChoice,
     /** Host-visible store root captured during the handshake (SHroot `path`). */
@@ -43,6 +43,8 @@ class GuestSession private constructor(
     private val pending = ConcurrentHashMap<Long, CompletableDeferred<SessionCodec.Reply>>()
     private val lineCallbacks = ConcurrentHashMap<Long, (String) -> Unit>()
     private val children = ConcurrentHashMap<String, SessionChild>()
+    /** Named PTY channels (terminal tabs) — separate from pipe children. */
+    private val ptys = ConcurrentHashMap<String, PtyChannel>()
     private val nextId = AtomicLong(1)
     private val writeLock = Any()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -55,7 +57,7 @@ class GuestSession private constructor(
 
     // ------------------------------------------------------------ lifecycle
 
-    private fun startReader() {
+    internal fun startReader() {
         Thread {
             // Device P0 (2s crash): this loop must NEVER take the Android
             // process down. EOF diagnoses the daemon (exit code + stderr
@@ -123,6 +125,8 @@ class GuestSession private constructor(
                 "line" -> msg.key.toLongOrNull()?.let { id -> lineCallbacks[id]?.invoke(msg.data) }
                 "out", "err" -> children[msg.key]?.offer(msg.kind, msg.data)
                 "exit" -> children[msg.key]?.exited(msg.data.toIntOrNull() ?: -1)
+                "pty" -> ptys[msg.key]?.offer(msg.bytes)
+                "ptyexit" -> ptys[msg.key]?.exited(msg.data.toIntOrNull() ?: -1)
             }
             else -> // Unknown line — never on the protocol channel; ignore.
                 Unit
@@ -147,6 +151,8 @@ class GuestSession private constructor(
         lineCallbacks.clear()
         children.values.forEach { child -> child.exited(-1) }
         children.clear()
+        ptys.values.forEach { channel -> channel.exited(-1) }
+        ptys.clear()
     }
 
     // -------------------------------------------------------------- requests
@@ -281,6 +287,163 @@ class GuestSession private constructor(
         } catch (failure: Throwable) {
             children.remove(name)
             throw failure
+        }
+    }
+
+    // ------------------------------------------------------------- pty tabs
+
+    /**
+     * Spawns [argv] on a real PTY inside the ONE session (terminal tabs).
+     * Registers the channel before the request — the daemon can emit
+     * `pty` events before the reply is consumed by this coroutine.
+     * Returns the guest pid.
+     */
+    suspend fun ptySpawn(
+        name: String,
+        argv: List<String>,
+        env: Map<String, String>,
+        cwd: String,
+        rows: Int,
+        cols: Int,
+    ): Long {
+        ptys[name] = PtyChannel()
+        val id = newId()
+        try {
+            val args = buildList {
+                add(SessionCodec.b64(name))
+                add(argv.size.toString())
+                argv.forEach { add(SessionCodec.b64(it)) }
+                add(env.size.toString())
+                env.forEach { (key, value) ->
+                    add(SessionCodec.b64(key))
+                    add(SessionCodec.b64(value))
+                }
+                add(SessionCodec.b64(cwd))
+                add(rows.toString())
+                add(cols.toString())
+            }
+            val reply = request(id, SessionCodec.OP_PTY_SPAWN, args, 20_000)
+            if (reply.code != 0) {
+                ptys.remove(name)
+                throw IOException("pty spawn $name failed: ${reply.payload}${stderrText()}")
+            }
+            return reply.payload.toLongOrNull() ?: -1L
+        } catch (failure: Throwable) {
+            ptys.remove(name)
+            throw failure
+        }
+    }
+
+    /** Writes raw bytes to the PTY master (keyboard input). */
+    suspend fun ptyWrite(name: String, data: ByteArray) {
+        val id = newId()
+        val reply = request(
+            id,
+            SessionCodec.OP_PTY_WRITE,
+            listOf(SessionCodec.b64(name), SessionCodec.b64(data)),
+            10_000,
+        )
+        if (reply.code != 0) throw IOException("pty write $name: ${reply.payload}")
+    }
+
+    /** TIOCSWINSZ on the guest master (grid changes / pinch zoom). */
+    suspend fun ptyResize(name: String, rows: Int, cols: Int) {
+        val id = newId()
+        val reply = request(
+            id,
+            SessionCodec.OP_PTY_RESIZE,
+            listOf(SessionCodec.b64(name), rows.toString(), cols.toString()),
+            10_000,
+        )
+        if (reply.code != 0) throw IOException("pty resize $name: ${reply.payload}")
+    }
+
+    /** Signal the PTY child (SIGHUP hangup / SIGKILL). */
+    suspend fun ptySignal(name: String, sig: Int) {
+        val id = newId()
+        request(
+            id,
+            SessionCodec.OP_PTY_SIGNAL,
+            listOf(SessionCodec.b64(name), sig.toString()),
+            10_000,
+        )
+    }
+
+    /** Closes the daemon-side master (EOF + SIGHUP semantics). */
+    suspend fun ptyClose(name: String) {
+        val id = newId()
+        runCatching {
+            request(
+                id,
+                SessionCodec.OP_PTY_CLOSE,
+                listOf(SessionCodec.b64(name)),
+                5_000,
+            )
+        }
+    }
+
+    /**
+     * Pops the next output chunk, waiting up to [timeoutMs].
+     * Returns `null` on timeout; once the child exited and the buffer
+     * drained, returns `null` with [ptyExitCode] completed (reader maps
+     * that to EOF).
+     */
+    fun ptyRead(name: String, timeoutMs: Long): ByteArray? {
+        val channel = ptys[name] ?: return null
+        return channel.poll(timeoutMs)
+    }
+
+    /** Completed exit code once the PTY child is reaped, else null. */
+    fun ptyExitCode(name: String): Int? = ptys[name]?.exitCode()
+
+    /**
+     * Blocks (coroutine-friendly via the caller's dispatcher) up to
+     * [timeoutMs] for the PTY child's exit status; null on timeout.
+     */
+    suspend fun ptyWaitFor(name: String, timeoutMs: Long): Int? =
+        ptys[name]?.awaitExit(timeoutMs)
+
+    /** Drops the channel after the reader has reaped it. */
+    fun ptyForget(name: String) {
+        ptys.remove(name)
+    }
+
+    /** Per-PTY byte queue + exit latch. */
+    internal class PtyChannel {
+        private val queue = LinkedBlockingQueue<ByteArray>(PTY_QUEUE_CHUNKS)
+        private val latch = java.util.concurrent.CountDownLatch(1)
+
+        @Volatile
+        private var code: Int? = null
+
+        fun offer(bytes: ByteArray) {
+            // Event stream has no backpressure: drop oldest on overflow so
+            // a stalled reader cannot OOM the process (display glitch, not
+            // a crash).
+            while (!queue.offer(bytes)) queue.poll()
+        }
+
+        fun poll(timeoutMs: Long): ByteArray? =
+            queue.poll(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+
+        fun exited(status: Int) {
+            if (code == null) {
+                code = status
+                latch.countDown()
+            }
+        }
+
+        fun exitCode(): Int? = code
+
+        fun awaitExit(timeoutMs: Long): Int? =
+            if (latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                code
+            } else {
+                null
+            }
+
+        companion object {
+            const val PTY_QUEUE_CHUNKS = 1024
         }
     }
 

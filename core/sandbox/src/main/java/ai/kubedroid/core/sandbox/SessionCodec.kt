@@ -18,7 +18,8 @@ import java.util.Base64
  *
  * Event kinds: `line` (exec output line, key = request id), `out`/`err`
  * (named child stream, key = child name), `exit` (named child exited,
- * data = exit code).
+ * data = exit code), `pty` (raw PTY chunk, key = pty name, binary-safe
+ * via [Event.bytes]), `ptyexit` (PTY child exited, data = exit code).
  */
 object SessionCodec {
 
@@ -30,6 +31,12 @@ object SessionCodec {
     const val OP_WRITE = "write"
     const val OP_CLOSE_STDIN = "close_stdin"
     const val OP_SHUTDOWN = "shutdown"
+    // Terminal pivot: PTY channel for terminal tabs (one engine exec only).
+    const val OP_PTY_SPAWN = "pty_spawn"
+    const val OP_PTY_WRITE = "pty_write"
+    const val OP_PTY_RESIZE = "pty_resize"
+    const val OP_PTY_SIGNAL = "pty_signal"
+    const val OP_PTY_CLOSE = "pty_close"
 
     /** Host-side cap mirroring [ContainerRunner]'s MAX_CAPTURE. */
     const val MAX_PAYLOAD = 32 * 1024
@@ -53,8 +60,18 @@ object SessionCodec {
     /** Parsed `res` line. */
     data class Reply(val id: Long, val code: Int, val payload: String)
 
-    /** Parsed `evt` line. */
-    data class Event(val kind: String, val key: String, val data: String)
+    /**
+     * Parsed `evt` line. The payload stays base64 until asked for so PTY
+     * chunks survive byte-for-byte ([bytes]) while text consumers keep
+     * the UTF-8 view ([data]).
+     */
+    data class Event(val kind: String, val key: String, val b64: String) {
+        val bytes: ByteArray
+            get() = Base64.getDecoder().decode(b64.toByteArray(Charsets.US_ASCII))
+
+        val data: String
+            get() = runCatching { String(bytes, Charsets.UTF_8) }.getOrDefault("")
+    }
 
     /** Returns a [Reply], an [Event], or null for an unparsable line. */
     fun parse(line: String): Any? {
@@ -66,7 +83,8 @@ object SessionCodec {
                 Reply(id, code, runCatching { unb64(parts[3]) }.getOrDefault(""))
             }
             parts.size >= 4 && parts[0] == "evt" -> {
-                Event(parts[1], parts[2], runCatching { unb64(parts[3]) }.getOrDefault(""))
+                // Raw b64 kept: PTY events carry arbitrary binary.
+                Event(parts[1], parts[2], parts[3])
             }
             else -> null
         }

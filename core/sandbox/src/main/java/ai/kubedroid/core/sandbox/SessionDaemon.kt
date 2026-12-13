@@ -8,7 +8,8 @@ package ai.kubedroid.core.sandbox
  * Contract (see [SessionCodec]): stdin/stdout carry the tab+base64 line
  * protocol; every guest operation — one-shot `exec`, named long-lived
  * children (`spawn` for Xvfb/openbox/opencode serve/claude/shell), their
- * streamed output and lifecycle — rides this single process. Nothing else
+ * streamed output and lifecycle — rides this single process. Terminal
+ * tabs attach PTYs through the `pty_*` ops (one engine exec, real tty). Nothing else
  * may open a second engine exec against a leased store.
  *
  * The source deliberately contains no `$` and no triple quotes so it can
@@ -21,10 +22,15 @@ object SessionDaemon {
 
     val SOURCE: String = """
 import base64
+import fcntl
 import os
+import pty
+import select
 import signal
+import struct
 import subprocess
 import sys
+import termios
 import threading
 import time
 
@@ -38,6 +44,10 @@ CLOCK = threading.Lock()
 STOP = [False]
 EXEC_PROCS = set()
 ECLOCK = threading.Lock()
+# Terminal pivot: named PTY children (terminal tabs). The ONE engine exec
+# owns every tty; tabs never open a second shroot/proot against the store.
+PTY = {}
+PTYLOCK = threading.Lock()
 
 
 def send(line):
@@ -256,6 +266,181 @@ def op_close_stdin(rid, args):
     reply(rid, 0, "")
 
 
+def pty_record(name):
+    with PTYLOCK:
+        return PTY.get(name)
+
+
+def pty_set_winsize(fd, rows, cols):
+    try:
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+    except Exception:
+        pass
+
+
+def pty_pump(name):
+    # Streams raw master bytes as "pty" events until EOF/EIO (child gone)
+    # or the record is closed; closes the master exactly once on the way out.
+    while True:
+        rec = pty_record(name)
+        if rec is None:
+            return
+        master = rec.get("master", -1)
+        if master < 0:
+            return
+        try:
+            ready, _, _ = select.select([master], [], [], 0.2)
+        except Exception:
+            break
+        if not ready:
+            if rec.get("exit") is not None:
+                break
+            continue
+        try:
+            data = os.read(master, 4096)
+        except (OSError, IOError):
+            break
+        if not data:
+            break
+        evt("pty", name, data)
+    rec = pty_record(name)
+    if rec is not None and rec.get("master", -1) >= 0:
+        master = rec["master"]
+        rec["master"] = -1
+        try:
+            os.close(master)
+        except Exception:
+            pass
+
+
+def pty_reaper(name, pid):
+    code = -1
+    try:
+        _, status = os.waitpid(pid, 0)
+        if os.WIFEXITED(status):
+            code = os.WEXITSTATUS(status)
+        elif os.WIFSIGNALED(status):
+            code = -os.WTERMSIG(status)
+    except Exception:
+        code = -1
+    rec = pty_record(name)
+    if rec is not None:
+        rec["exit"] = code
+    evt("ptyexit", name, str(code))
+    # The pump drains any tail bytes still buffered in the master before
+    # closing it — never close here or the last prompt/exit line is lost.
+
+
+def op_pty_spawn(rid, args):
+    name = unb64(args[0]).decode("utf-8", "replace")
+    argc = int(args[1])
+    index = 2
+    argv = []
+    for _ in range(argc):
+        argv.append(unb64(args[index]).decode("utf-8", "replace"))
+        index += 1
+    env, index = parse_env(args, index)
+    cwd = unb64(args[index]).decode("utf-8", "replace")
+    rows = int(args[index + 1])
+    cols = int(args[index + 2])
+    with PTYLOCK:
+        existing = PTY.get(name)
+        if existing is not None and existing.get("exit") is None:
+            reply(rid, -1, "pty already running: " + name)
+            return
+    pid, master = pty.fork()
+    if pid == 0:
+        # Child: tty already at 0/1/2. Close everything else — the daemon
+        # protocol streams and engine-store fds must never leak into the
+        # guest shell (a shell reading stdin would steal request lines).
+        try:
+            os.closerange(3, 4096)
+        except Exception:
+            pass
+        try:
+            os.chdir(cwd if cwd else CWD)
+        except Exception:
+            pass
+        try:
+            os.execvpe(argv[0], argv, env)
+        except Exception:
+            pass
+        os._exit(127)
+    pty_set_winsize(master, rows, cols)
+    try:
+        os.set_blocking(master, False)
+    except Exception:
+        pass
+    with PTYLOCK:
+        PTY[name] = {"pid": pid, "master": master, "exit": None}
+    reply(rid, 0, str(pid))
+    threading.Thread(target=pty_pump, args=(name,), daemon=True).start()
+    threading.Thread(target=pty_reaper, args=(name, pid), daemon=True).start()
+
+
+def op_pty_write(rid, args):
+    name = unb64(args[0]).decode("utf-8", "replace")
+    data = unb64(args[1])
+    rec = pty_record(name)
+    if rec is None or rec.get("master", -1) < 0:
+        reply(rid, 1, "no such pty: " + name)
+        return
+    master = rec["master"]
+    total = 0
+    deadline = time.time() + 5.0
+    while total < len(data) and time.time() < deadline:
+        try:
+            n = os.write(master, data[total:])
+        except (OSError, IOError):
+            time.sleep(0.01)
+            continue
+        if n <= 0:
+            break
+        total += n
+    reply(rid, 0, str(total))
+
+
+def op_pty_resize(rid, args):
+    name = unb64(args[0]).decode("utf-8", "replace")
+    rows = int(args[1])
+    cols = int(args[2])
+    rec = pty_record(name)
+    if rec is None or rec.get("master", -1) < 0:
+        reply(rid, 1, "no such pty: " + name)
+        return
+    pty_set_winsize(rec["master"], rows, cols)
+    reply(rid, 0, "")
+
+
+def op_pty_signal(rid, args):
+    name = unb64(args[0]).decode("utf-8", "replace")
+    sig = int(args[1])
+    rec = pty_record(name)
+    if rec is None or rec.get("exit") is not None:
+        reply(rid, 0, "not running")
+        return
+    try:
+        os.kill(rec["pid"], sig)
+    except Exception:
+        pass
+    reply(rid, 0, "")
+
+
+def op_pty_close(rid, args):
+    # Closing the master raises SIGHUP on the foreground group (hangup)
+    # and EOF for the child; the reaper still reports the exit code.
+    name = unb64(args[0]).decode("utf-8", "replace")
+    rec = pty_record(name)
+    if rec is not None and rec.get("master", -1) >= 0:
+        master = rec["master"]
+        rec["master"] = -1
+        try:
+            os.close(master)
+        except Exception:
+            pass
+    reply(rid, 0, "")
+
+
 def kill_all():
     with ECLOCK:
         execs = list(EXEC_PROCS)
@@ -264,6 +449,14 @@ def kill_all():
             proc.kill()
         except Exception:
             pass
+    with PTYLOCK:
+        ptys = list(PTY.values())
+    for rec in ptys:
+        if rec.get("exit") is None:
+            try:
+                os.kill(rec["pid"], signal.SIGKILL)
+            except Exception:
+                pass
     with CLOCK:
         records = list(CHILDREN.items())
     for _, rec in records:
@@ -297,6 +490,11 @@ HANDLERS = {
     "write": op_write,
     "close_stdin": op_close_stdin,
     "shutdown": op_shutdown,
+    "pty_spawn": op_pty_spawn,
+    "pty_write": op_pty_write,
+    "pty_resize": op_pty_resize,
+    "pty_signal": op_pty_signal,
+    "pty_close": op_pty_close,
 }
 
 

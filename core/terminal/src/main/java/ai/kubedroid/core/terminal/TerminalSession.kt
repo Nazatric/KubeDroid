@@ -1,9 +1,14 @@
 package ai.kubedroid.core.terminal
 
 import com.johnan.terminal.core.TerminalEmulator
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /**
  * One live PTY attached to a VT emulator.
@@ -36,14 +41,14 @@ class TerminalSession(
     @Volatile
     private var closed: Boolean = false
 
-    private var readerThread: Thread? = null
+    private var readerScope: CoroutineScope? = null
 
     /**
      * Spawns [argv] on a fresh PTY sized [rows] x [cols] and starts the
      * reader pump. The emulator is resized to match before any output
      * arrives so the guest never sees a stale grid.
      */
-    fun start(
+    suspend fun start(
         argv: List<String>,
         cwd: String?,
         env: Map<String, String>,
@@ -64,16 +69,17 @@ class TerminalSession(
         pid = process.pid
         emulator.resizeSync(rows, cols)
         _isRunning.value = true
-        readerThread = Thread(::readLoop, "pty-reader-$id").apply {
-            isDaemon = true
-            start()
-        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        readerScope = scope
+        scope.launch { readLoop() }
     }
 
-    private fun readLoop() {
+    private suspend fun readLoop() {
         val buffer = ByteArray(PTY_CHUNK_BYTES)
-        while (!closed) {
-            val n = runCatching { backend.read(masterFd, buffer) }.getOrDefault(-1)
+        while (isActive && !closed) {
+            val fd = masterFd
+            if (fd < 0) break
+            val n = runCatching { backend.read(fd, buffer) }.getOrDefault(-1)
             when {
                 n > 0 -> runCatching { emulator.processOutputSync(buffer, n) }
                 n == 0 -> continue // poll timeout — keep pumping
@@ -86,10 +92,10 @@ class TerminalSession(
     }
 
     /** Sends UTF-8 [text] to the PTY master, looping on short writes. */
-    fun writeText(text: String) = write(text.toByteArray(Charsets.UTF_8))
+    suspend fun writeText(text: String) = write(text.toByteArray(Charsets.UTF_8))
 
     /** Sends raw [bytes] to the PTY master, looping on short writes. */
-    fun write(bytes: ByteArray) {
+    suspend fun write(bytes: ByteArray) {
         val fd = masterFd
         if (fd < 0) return
         var offset = 0
@@ -106,7 +112,7 @@ class TerminalSession(
      * the guest) and the emulator (cell reflow); returns whether both
      * accepted the size.
      */
-    fun resize(rows: Int, cols: Int): Boolean {
+    suspend fun resize(rows: Int, cols: Int): Boolean {
         if (masterFd < 0) return false
         val kernelOk = runCatching { backend.resize(masterFd, rows, cols) }.getOrDefault(false)
         val emulatorOk = runCatching { emulator.resizeSync(rows, cols) }.getOrDefault(false)
@@ -114,17 +120,17 @@ class TerminalSession(
     }
 
     /** SIGHUP to the child; the reader loop reaps the exit code. */
-    fun hangup() {
+    suspend fun hangup() {
         if (pid > 0) runCatching { backend.signal(pid, SIGHUP) }
     }
 
     /** Hard kill (SIGKILL) — last resort for a wedged guest. */
-    fun kill() {
+    suspend fun kill() {
         if (pid > 0) runCatching { backend.signal(pid, SIGKILL) }
     }
 
     /** Closes the master fd (child sees EOF on its tty) and stops pumping. */
-    fun close() {
+    suspend fun close() {
         closed = true
         val fd = masterFd
         if (fd >= 0) {
