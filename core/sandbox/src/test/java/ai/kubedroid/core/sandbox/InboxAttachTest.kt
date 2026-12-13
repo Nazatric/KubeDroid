@@ -56,7 +56,9 @@ class InboxAttachTest {
     @Test
     fun `unique path script quotes a sanitized name only`() {
         val script = InboxAttach.uniquePathScript("evil'.apk")
-        assertFalse(script, script.contains("'evil"))
+        // The raw name's quote must be gone; only the sanitized form is
+        // embedded between the script's own single quotes.
+        assertFalse(script, script.contains("evil'"))
         assertTrue(script, script.contains("n='evil_.apk'"))
     }
 
