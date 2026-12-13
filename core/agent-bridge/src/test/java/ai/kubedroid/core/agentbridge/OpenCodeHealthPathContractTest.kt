@@ -1,7 +1,9 @@
 package ai.kubedroid.core.agentbridge
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -38,8 +40,12 @@ class OpenCodeHealthPathContractTest {
         val get = item["get"] as? JsonObject ?: return false
         val responses = get["responses"] as? JsonObject ?: return false
         val ok = responses["200"] as? JsonObject ?: return false
-        val content = ok["content"] as? JsonObject ?: return false
-        return content.keys.any { it.contains("json") }
+        // The trimmed fixture stores `content` as the openapi content
+        // map's key list: ["application/json", ...].
+        val content = ok["content"] as? JsonArray ?: return false
+        return content.any { element ->
+            (element as? JsonPrimitive)?.content?.contains("json") == true
+        }
     }
 
     @Test
