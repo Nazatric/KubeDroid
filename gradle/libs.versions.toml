@@ -44,13 +44,26 @@ ktor-server-cio = { module = "io.ktor:ktor-server-cio", version.ref = "ktor" }
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
-# Pinned to the AGP-embedded Kotlin line (same rule as serialization):
-# plugin version == compiler version, so EVERY module compiles with 2.2.0
-# and emits 2.2.0 metadata. At version.ref kotlin (2.4.21) the compose
-# modules emitted metadata 2.4.0 which :core:sandbox's embedded 2.2.0
-# compiler cannot read (kmp terminal-core failure chain).
-compose = { id = "org.jetbrains.kotlin.plugin.compose", version = "2.2.0" }
-# AGP 9 built-in Kotlin compiler is 2.2.0 (see the metadata-version errors when
-# this drifts) — keep the serialization plugin pinned to it, not to `kotlin`.
-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version = "2.2.0" }
+# Stage 2.3 final Kotlin matrix (hard-won — do NOT relitigate):
+#  * androidx compose-bom 2026.11 pulls kotlin-stdlib 2.4.21 (metadata
+#    2.4.0) — AGP's embedded 2.2.10 compiler CANNOT read it, so forcing
+#    stdlib down (2.2.20/2.3.0) was tried and is WRONG: a global force
+#    hung :core:mcp-server server tests at runtime (ktor/curl never
+#    answered) and 2.3.0 produced NoClassDefFoundError in the stdlib.
+#  * The compose plugin at `version.ref kotlin` (2.4.21) puts the Kotlin
+#    2.4.21 line on the build classpath: every module that applies it
+#    compiles with kotlinc 2.4.21, READS stdlib 2.4, and emits metadata
+#    2.4.0 that all other 2.4.21 modules read (proven Stage 1/2.1/2.2
+#    greens; the 2.2.0 pin instead made compose modules read stdlib 2.4
+#    with a 2.2 compiler — InspectorViewModel metadata errors).
+#  * Therefore: EVERY android module applies compose (even without
+#    composables) so the whole graph sits on one compiler line, and
+#    there is NO resolutionStrategy force anywhere.
+compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+# Serialization compiler plugin must match the compiler line (used by
+# :core:common, :core:data, :core:apk-sandbox — all compose-line now).
+serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+# Isolated JVM-only vendor module (kmp terminal-core): stays on the 2.2.0
+# line — its metadata 2.2.0 is readable by the 2.4.21 consumers, and it
+# never sees androidx/stdl 2.4 pulls (java-library + implementation deps).
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version = "2.2.0" }
