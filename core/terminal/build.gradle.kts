@@ -36,8 +36,8 @@ android {
         checkReleaseBuilds = false
         abortOnError = false
         warningsAsErrors = false
-        disable.addAll(["UnusedResources", "RestrictedApi"])
-        checkOnly.addAll(["NewApi", "InlinedApi"])
+        disable.addAll(listOf("UnusedResources", "RestrictedApi"))
+        checkOnly.addAll(listOf("NewApi", "InlinedApi"))
     }
 }
 
