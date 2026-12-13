@@ -188,17 +188,6 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
         }
     }
 
-    var oauthUrl by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(activeSession) {
-        val session = activeSession
-        oauthUrl = null
-        if (session == null) return@LaunchedEffect
-        session.emulator.screenState.collect {
-            val found = session.authUrlInScreen()
-            if (found != null) oauthUrl = found
-        }
-    }
-
     LaunchedEffect(chromeError) {
         if (chromeError != null) {
             delay(4_000)
@@ -220,6 +209,16 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
     }
 
     val activeSession = active?.session
+
+    var oauthUrl by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(activeSession) {
+        val session = activeSession
+        oauthUrl = null
+        if (session == null) return@LaunchedEffect
+        session.authUrlUpdates().collect { found ->
+            if (found != null) oauthUrl = found
+        }
+    }
     val attachLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri -> if (uri != null) attachUri(uri) }
@@ -331,8 +330,8 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
                                 val code = clipboard.getText()?.text
                                 if (!code.isNullOrEmpty()) {
                                     activeSession?.let { session ->
-                                        session.writeText(session.formatPaste(code))
-                                        session.scrollOffset = 0
+                                        val payload = session.formatPaste(code)
+                                        scope.launch { session.writeText(payload) }
                                     }
                                     oauthUrl = null
                                 }

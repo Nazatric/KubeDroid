@@ -6,6 +6,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -109,6 +111,13 @@ class TerminalSession(
 
     /** Newest auth-looking URL on the visible screen, or null. */
     fun authUrlInScreen(): String? = emulator.authUrlInScreen()
+
+    /**
+     * Emits the newest on-screen auth URL on every screen change — the
+     * workspace collects plain `String?`s (never kmp types).
+     */
+    fun authUrlUpdates(): Flow<String?> =
+        emulator.screenState.map { authUrlInScreen() }.distinctUntilChanged()
 
     /** Current DECCKM state — the keys-row arrow encoding. */
     fun applicationCursorKeys(): Boolean = emulator.applicationCursorKeysEnabled
