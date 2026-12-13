@@ -66,7 +66,7 @@ class GuestSessionPtyRoutingTest {
                 SessionCodec.OP_PTY_SIGNAL -> {
                     val name = SessionCodec.unb64(args[0])
                     reply(0, "")
-                    event("ptyexit", name, "-9")
+                    event("ptyexit", name, "-9".toByteArray())
                 }
                 SessionCodec.OP_PTY_CLOSE -> reply(0, "")
                 else -> reply(127, "unknown op: $op")
