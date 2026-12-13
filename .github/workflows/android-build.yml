@@ -106,23 +106,29 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           exit 1
 
-      - name: TEMP mcp-server per-class probe v2 (fail text + timeout split)
+      - name: TEMP mcp probe v3 (coroutines insight + set-e-safe class runs)
         run: |
-          for c in ApkToolsTest KubedroidMcpHostBindTest McpProbeTest McpSessionIntegrationTest SandboxToolsTest; do
-            log="$RUNNER_TEMP/mcp2-$c.log"
+          set +e
+          ./gradlew :core:mcp-server:dependencyInsight --configuration debugTestRuntimeClasspath --dependency org.jetbrains.kotlinx:kotlinx-coroutines-core > "$RUNNER_TEMP/insight.log" 2>&1
+          grep -E "kotlinx-coroutines-core|selected for|version" "$RUNNER_TEMP/insight.log" | head -20 | while read -r line; do
+            echo "::error::COROUTINESINSIGHT::$line"
+          done
+          for c in ApkToolsTest KubedroidMcpHostBindTest McpSessionIntegrationTest; do
+            log="$RUNNER_TEMP/mcp3-$c.log"
             timeout 300 ./gradlew :core:mcp-server:testDebugUnitTest --tests "ai.kubedroid.core.mcpserver.$c" > "$log" 2>&1
             rc=$?
             if [ $rc -eq 0 ]; then
-              echo "::error::MCPPROBE2::$c::PASS"
+              echo "::error::MCPPROBE3::$c::PASS"
             elif [ $rc -eq 124 ]; then
-              echo "::error::MCPPROBE2::$c::TIMEOUT_300S"
+              echo "::error::MCPPROBE3::$c::TIMEOUT_300S"
             else
-              echo "::error::MCPPROBE2::$c::FAIL"
-              grep -E "FAILED|AssertionError|Exception|expected:|Caused by:" "$log" | head -6 | while read -r line; do
-                echo "::error::MCPPROBE2::$c::$line"
+              echo "::error::MCPPROBE3::$c::FAIL"
+              grep -E "FAILED|AssertionError|Exception|expected:|Caused by:|rejected" "$log" | head -8 | while read -r line; do
+                echo "::error::MCPPROBE3::$c::$line"
               done
             fi
           done
+          exit 0
 
       - name: Unit tests + assemble debug and release
         env:
