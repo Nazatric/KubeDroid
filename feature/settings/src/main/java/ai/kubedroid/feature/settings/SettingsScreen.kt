@@ -47,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -494,9 +495,9 @@ private fun ProvidersContent(
     // terminal. Keys below feed ProviderConfigSync's opencode.json merge.
     SectionHeader(stringResource(R.string.section_api_keys))
     (providerOptions + customProviderOption).forEach { option ->
-        val isConfigured = runCatching {
-            vault.get(option.key)
-        }.getOrNull() != null
+        val isConfigured by produceState(initialValue = false, option.key) {
+            value = runCatching { vault.get(option.key) }.getOrNull() != null
+        }
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -559,6 +560,8 @@ private fun ProvidersContent(
     }
 }
 
+/** One-provider dialog: paste key / set base URL / save / clear. */
+@Composable
 private fun ProviderKeyDialog(
     option: ProviderOption,
     vault: ai.kubedroid.core.data.SecretVault,
