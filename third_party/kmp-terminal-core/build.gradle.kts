@@ -5,6 +5,12 @@
 // Used by :core:terminal for the VT/ANSI engine (NOTICE credits upstream).
 plugins {
     alias(libs.plugins.kotlin.jvm)
+    // java-library (not plain java): real api/implementation separation —
+    // kotlinx-datetime's newer kotlin-stdlib must NOT leak onto consumer
+    // compile classpaths (AGP's embedded 2.2.0 compiler chokes on
+    // metadata 2.4.0). kotlin-jvm alone applies plain `java`, whose
+    // outgoing compile variant re-exports implementation deps.
+    id("java-library")
 }
 
 kotlin {
