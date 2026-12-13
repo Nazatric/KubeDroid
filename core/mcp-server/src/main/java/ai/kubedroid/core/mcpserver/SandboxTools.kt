@@ -158,8 +158,10 @@ class SandboxTools(
         // AI tap indicator (click-family actions only).
         val action = (args?.get("action") as? kotlinx.serialization.json.JsonPrimitive)?.content
         if (TapBus.tapAction(action)) {
-            val tx = args?.int("x")
-            val ty = args?.int("y")
+            val tx = (args?.get("x") as? kotlinx.serialization.json.JsonPrimitive)
+                ?.contentOrNull?.toIntOrNull()
+            val ty = (args?.get("y") as? kotlinx.serialization.json.JsonPrimitive)
+                ?.contentOrNull?.toIntOrNull()
             if (tx != null && ty != null) TapBus.broadcast(tx, ty, "linux_gui_input")
         }
         val ok = ToolOutcome.Text("ok: " + steps.joinToString(" + ") { it.drop(1).joinToString(" ") })
