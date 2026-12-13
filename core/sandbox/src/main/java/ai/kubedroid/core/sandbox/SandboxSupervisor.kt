@@ -267,6 +267,15 @@ class SandboxSupervisor(private val paths: SandboxPaths) {
             stopDesktop()
             throw IOException("openbox failed to come up on DISPLAY=:1")
         }
+        // P2 polish: a distinct dark root color so the idle desktop
+        // never reads as the black "disconnected" screen. Best-effort —
+        // xsetroot may not exist in a minimal rootfs.
+        runner.sh(
+            engine,
+            "command -v xsetroot >/dev/null 2>&1 && " +
+                "DISPLAY=:1 xsetroot -solid '#14161B'",
+            5_000,
+        )
         desktopDetail = "Xvfb :1 $DESKTOP_GEOMETRY + openbox (pid ${xvfb?.pid() ?: "?"} / ${openbox?.pid() ?: "?"})"
     }
 

@@ -36,6 +36,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.res.painterResource
@@ -76,6 +78,9 @@ fun LivePreviewSheet(
     // replaces the old unconditional "not running" guess.
     var frameError by remember { mutableStateOf<String?>(null) }
     val frameTimes = remember { ArrayDeque<Long>() }
+    // P2 B4: one tap to fullscreen — Exit pill + Emergency Stop over a
+    // stretched portrait frame; TapBus indicator stays attached.
+    var fullscreen by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.surface) {
         frame = null
@@ -188,6 +193,16 @@ fun LivePreviewSheet(
                         tint = MaterialTheme.colorScheme.error,
                     )
                 }
+                IconButton(
+                    onClick = { fullscreen = true },
+                    enabled = frame != null,
+                ) {
+                    Icon(
+                        painter = painterResource(DesignR.drawable.maximize),
+                        contentDescription = stringResource(R.string.preview_exit),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             Row(
                 modifier = Modifier
@@ -221,52 +236,17 @@ fun LivePreviewSheet(
                         bitmap = current,
                         contentDescription = null,
                         modifier = Modifier.fillMaxSize(),
+                        // P2 B4: PORTRAIT windows stretch to fill (no
+                        // crop, no letterbox); landscape keeps Fit.
+                        contentScale = if (current.height > current.width) {
+                            ContentScale.FillBounds
+                        } else {
+                            ContentScale.Fit
+                        },
                     )
                     // P2: animated AI tap indicator at the coordinates
                     // broadcast by linux_gui_input / apk_tap (TapBus).
-                    var tap by remember { mutableStateOf<TapBus.TapEvent?>(null) }
-                    var tapTick by remember { mutableStateOf(0) }
-                    LaunchedEffect(Unit) {
-                        TapBus.events.collect { event ->
-                            tap = event
-                            tapTick++
-                        }
-                    }
-                    LaunchedEffect(tapTick) {
-                        val shown = tap ?: return@LaunchedEffect
-                        delay(700)
-                        if (tap == shown) tap = null
-                    }
-                    val tapEvent = tap
-                    if (tapEvent != null) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val fx = if (state.surface == SpectatorState.Surface.LINUX) {
-                                (tapEvent.x / 1280f).coerceIn(0f, 1f)
-                            } else {
-                                (tapEvent.x / current.width.toFloat()).coerceIn(0f, 1f)
-                            }
-                            val fy = if (state.surface == SpectatorState.Surface.LINUX) {
-                                (tapEvent.y / 720f).coerceIn(0f, 1f)
-                            } else {
-                                (tapEvent.y / current.height.toFloat()).coerceIn(0f, 1f)
-                            }
-                            val center = androidx.compose.ui.geometry.Offset(
-                                size.width * fx,
-                                size.height * fy,
-                            )
-                            val radius = 16.dp.toPx()
-                            drawCircle(
-                                color = Color.White.copy(alpha = 0.9f),
-                                radius = radius,
-                                center = center,
-                            )
-                            drawCircle(
-                                color = Color.Black.copy(alpha = 0.75f),
-                                radius = radius * 0.45f,
-                                center = center,
-                            )
-                        }
-                    }
+                    TapBusOverlay(surface = state.surface, bitmap = current)
                 } else {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -389,6 +369,104 @@ fun LivePreviewSheet(
                 }
             }
         }
+    }
+
+    // P2 B4: 1-tap fullscreen — the frame stretches edge-to-edge with a
+    // floating Exit pill + Emergency Stop; TapBus indicator attached.
+    val fullFrame = frame
+    if (fullscreen && fullFrame != null) {
+        Dialog(
+            onDismissRequest = { fullscreen = false },
+            usePlatformDefaultWidth = false,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black),
+                contentAlignment = Alignment.TopStart,
+            ) {
+                Image(
+                    bitmap = fullFrame,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.FillBounds,
+                )
+                TapBusOverlay(surface = state.surface, bitmap = fullFrame)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FilterChip(
+                        selected = true,
+                        onClick = { fullscreen = false },
+                        label = { Text(stringResource(R.string.preview_exit)) },
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = onEmergencyStop,
+                        label = { Text(stringResource(R.string.preview_emergency)) },
+                        colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                            labelColor = MaterialTheme.colorScheme.error,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * P2 B4: the TapBus tap indicator — shared by the sheet frame and the
+ * fullscreen overlay so the AI-tap feedback never disappears.
+ */
+@Composable
+private fun TapBusOverlay(
+    surface: SpectatorState.Surface,
+    bitmap: Bitmap,
+) {
+    var tap by remember { mutableStateOf<TapBus.TapEvent?>(null) }
+    var tapTick by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        TapBus.events.collect { event ->
+            tap = event
+            tapTick++
+        }
+    }
+    LaunchedEffect(tapTick) {
+        val shown = tap ?: return@LaunchedEffect
+        delay(700)
+        if (tap == shown) tap = null
+    }
+    val tapEvent = tap ?: return
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val fx = if (surface == SpectatorState.Surface.LINUX) {
+            (tapEvent.x / 1280f).coerceIn(0f, 1f)
+        } else {
+            (tapEvent.x / bitmap.width.toFloat()).coerceIn(0f, 1f)
+        }
+        val fy = if (surface == SpectatorState.Surface.LINUX) {
+            (tapEvent.y / 720f).coerceIn(0f, 1f)
+        } else {
+            (tapEvent.y / bitmap.height.toFloat()).coerceIn(0f, 1f)
+        }
+        val center = androidx.compose.ui.geometry.Offset(
+            size.width * fx,
+            size.height * fy,
+        )
+        val radius = 16.dp.toPx()
+        drawCircle(
+            color = Color.White.copy(alpha = 0.9f),
+            radius = radius,
+            center = center,
+        )
+        drawCircle(
+            color = Color.Black.copy(alpha = 0.75f),
+            radius = radius * 0.45f,
+            center = center,
+        )
     }
 }
 
