@@ -44,7 +44,12 @@ ktor-server-cio = { module = "io.ktor:ktor-server-cio", version.ref = "ktor" }
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+# Pinned to the AGP-embedded Kotlin line (same rule as serialization):
+# plugin version == compiler version, so EVERY module compiles with 2.2.0
+# and emits 2.2.0 metadata. At version.ref kotlin (2.4.21) the compose
+# modules emitted metadata 2.4.0 which :core:sandbox's embedded 2.2.0
+# compiler cannot read (kmp terminal-core failure chain).
+compose = { id = "org.jetbrains.kotlin.plugin.compose", version = "2.2.0" }
 # AGP 9 built-in Kotlin compiler is 2.2.0 (see the metadata-version errors when
 # this drifts) — keep the serialization plugin pinned to it, not to `kotlin`.
 serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version = "2.2.0" }
