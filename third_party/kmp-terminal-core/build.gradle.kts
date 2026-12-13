@@ -17,6 +17,10 @@ kotlin {
 }
 
 dependencies {
-    api(libs.kotlinx.coroutines.core)
-    api(libs.kotlinx.datetime)
+    // implementation, not api: kotlinx-datetime 0.8 pulls a kotlin-stdlib
+    // newer than AGP's embedded 2.2.0 compiler can read (metadata 2.4.0
+    // broke :core:sandbox). Consumers only need kmp's own classes — both
+    // consumers already declare coroutines themselves.
+    implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.kotlinx.datetime)
 }
