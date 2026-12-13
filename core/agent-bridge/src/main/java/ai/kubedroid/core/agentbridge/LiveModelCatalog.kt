@@ -270,7 +270,9 @@ object LiveModelCatalog {
                 displayName = id,
                 groupLabel = groupLabel,
                 contextWindow = null,
-                reasoning = id.contains("reasoner") || id.contains("thinking"),
+                reasoning = id.contains("reasoner") ||
+                    id.contains("reasoning") ||
+                    id.contains("thinking"),
             )
         }
         return out
