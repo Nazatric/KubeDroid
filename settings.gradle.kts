@@ -45,6 +45,7 @@ include(
     ":core:sandbox",
     ":core:mcp-server",
     ":core:apk-sandbox",
+    ":core:terminal",
     ":third_party:bcore",
     ":third_party:black-reflection",
     ":third_party:compiler",

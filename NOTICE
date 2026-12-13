@@ -26,6 +26,20 @@ Roboto Flex
   Source: https://github.com/google/fonts/tree/main/ofl/robotoflex
   Used for: UI typeface under core/design/src/main/font.
 
+Horus terminal_pty.c
+  Copyright (c) The Horus Authors
+  License: MIT
+  Source: https://github.com/scariflabs/horus
+  Used for: the JNI PTY helper (core/terminal/src/main/cpp/terminal_pty.c),
+  adapted with renamed JNI symbols.
+
+kmp-terminal-emulator (terminal-core)
+  Copyright (c) JohNan and contributors
+  License: Apache License 2.0
+  Source: https://github.com/JohNan/kmp-terminal-emulator
+  Used for: the ANSI/VT parser, screen buffers and SGR mouse encoder
+  (Maven Central dependency io.github.johnan:terminal-core).
+
 --------------------------------------------------------------------------------
 Components planned for later milestones (not bundled in this APK yet)
 --------------------------------------------------------------------------------
