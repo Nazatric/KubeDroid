@@ -300,6 +300,7 @@ fun WorkspaceMenuSheet(
     onSwitchEngine: (EngineId) -> Unit,
     onPickFolder: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenTerminal: () -> Unit,
     onClose: () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
@@ -351,6 +352,11 @@ fun WorkspaceMenuSheet(
             icon = DesignR.drawable.settings,
             title = stringResource(R.string.workspace_settings),
             onClick = onOpenSettings,
+        )
+        MenuRow(
+            icon = DesignR.drawable.terminal,
+            title = stringResource(R.string.b1_terminal_title),
+            onClick = onOpenTerminal,
         )
     }
 }

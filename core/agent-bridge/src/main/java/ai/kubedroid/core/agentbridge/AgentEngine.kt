@@ -123,6 +123,13 @@ interface AgentEngine {
         model: ModelRef?,
         effort: ReasoningEffort?,
         mode: AgentMode,
+        /**
+         * P2 B2: real multimodal attachments (local paths staged from
+         * the picker). Engines that speak file parts (OpenCode v2.5.1
+         * `PromptInput.FileAttachment`) forward them so vision models
+         * SEE the image; engines without file support ignore them.
+         */
+        files: List<String> = emptyList(),
     ): kotlinx.coroutines.flow.Flow<AgentEvent>
 
     suspend fun abort(sessionId: String)

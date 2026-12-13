@@ -369,6 +369,7 @@ class OpenCodeAdapter(
         model: ModelRef?,
         effort: ReasoningEffort?,
         mode: AgentMode,
+        files: List<String>,
     ): Flow<AgentEvent> = channelFlow {
         // P0-4: a prompt auto-boots the serve instead of failing with
         // "no cached path prefix" — boot errors surface with the REAL
@@ -500,7 +501,7 @@ class OpenCodeAdapter(
         // falls through — the prompt below still surfaces its own errors.
         withTimeoutOrNull(SSE_HANDSHAKE_TIMEOUT_MS) { handshake.await() }
 
-        val body = OpenCodeProtocol.promptBody(text)
+        val body = OpenCodeProtocol.promptBody(text, files)
         val post = runCatching {
             transport.post("$baseUrl/session/$sessionId/prompt", headers, body)
         }.getOrElse { error ->

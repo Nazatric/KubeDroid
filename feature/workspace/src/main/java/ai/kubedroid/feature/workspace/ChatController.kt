@@ -175,7 +175,7 @@ class ChatController(
                 quotaHit = null,
             )
         }
-        startTurn(activeEngine, sid, text)
+        startTurn(activeEngine, sid, text, turn.attachments)
         return true
     }
 
@@ -254,7 +254,12 @@ class ChatController(
         _state.update { it.copy(items = emptyList(), streaming = false) }
     }
 
-    private fun startTurn(activeEngine: AgentEngine, sid: String, text: String) {
+    private fun startTurn(
+        activeEngine: AgentEngine,
+        sid: String,
+        text: String,
+        files: List<String> = emptyList(),
+    ) {
         val s = _state.value
         turnJob?.cancel()
         turnJob = scope.launch {
@@ -269,6 +274,10 @@ class ChatController(
                     } else {
                         ai.kubedroid.core.agentbridge.AgentMode.BUILD
                     },
+                    // P2 B2: REAL image parts — the OpenCode engine maps
+                    // these to PromptInput.FileAttachment so vision models
+                    // see turn-1 attachments (never a text placeholder).
+                    files = files,
                 ).collect { event -> onEvent(event) }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled

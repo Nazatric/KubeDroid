@@ -105,6 +105,15 @@ data class WorkspaceUiState(
     enum class Sheet { MODELS, SLASH }
 
     val canSend: Boolean get() = !streaming
+
+    /**
+     * P2 B2 context ring: the LATEST usage token count the engine
+     * reported (last assistant message). null until the first Usage
+     * event — the ring hides rather than guessing.
+     */
+    val contextUsedTokens: Long?
+        get() = items.lastOrNull { it is AssistantMessage }
+            ?.let { (it as AssistantMessage).inputTokens }
 }
 
 /**

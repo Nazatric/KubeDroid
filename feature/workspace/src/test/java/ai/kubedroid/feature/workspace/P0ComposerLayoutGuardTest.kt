@@ -6,12 +6,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * P0-2 device-report guards: the composer card must WRAP its content
- * height (never fill the screen), the accent stripe must be drawn (never
- * measured — a fillMaxHeight child inflated the card to full height and
- * starved the feed), the Model pill lives only in the top bar, the slash
- * control is a real `/` chip (never the `>_` terminal icon), and the feed
- * is a full-bleed #000000 stage with no side border lines.
+ * P0-2 device-report guards + P2 B2 contract: the composer card must
+ * WRAP its content height (never fill the screen), the accent stripe
+ * must be drawn (never measured), the composer OWNS the Model chip and
+ * the queue/context controls (B2), the slash control is a real `/`
+ * chip, and the feed is a full-bleed #000000 stage.
  *
  * Source-level assertions on purpose: these regressions are pure layout
  * mistakes that unit tests of pure functions cannot see.
@@ -36,19 +35,32 @@ class P0ComposerLayoutGuardTest {
             .substringBefore("internal fun shortModelName")
     }
 
+    /** The root Surface's OWN modifier args only (inner rows use weight). */
+    private val rootSurface: String by lazy {
+        composerBody.substringAfter("Surface(").substringBefore("Row(")
+    }
+
     @Test
     fun `composer root wraps height - never fillMaxSize fillMaxHeight or weight`() {
         assertFalse(
             "composer root must not use fillMaxSize()",
-            composerBody.contains("fillMaxSize("),
+            rootSurface.contains("fillMaxSize("),
         )
         assertFalse(
             "the card must not use fillMaxHeight() — that is the giant-composer bug",
-            composerBody.contains("fillMaxHeight("),
+            rootSurface.contains("fillMaxHeight("),
+        )
+        assertFalse(
+            "the root Surface must not claim a weight of the screen",
+            rootSurface.contains(".weight("),
         )
         assertTrue(
             "root Surface must fill width and wrap content height",
-            composerBody.contains(".fillMaxWidth()"),
+            rootSurface.contains(".fillMaxWidth()"),
+        )
+        assertTrue(
+            "the field keeps the 1–5 auto-line contract",
+            composerBody.contains("maxLines = 5") && composerBody.contains("minLines = 1"),
         )
     }
 
@@ -73,18 +85,35 @@ class P0ComposerLayoutGuardTest {
     }
 
     @Test
-    fun `model pill lives only in the top bar and slash is a real slash chip`() {
-        assertFalse(
-            "composer must not duplicate the Model chip (top bar owns it)",
-            composerBody.contains("onModelsClick"),
+    fun `composer owns the model chip queue and context ring - header does not`() {
+        // P2 B2: the Model pill MOVED from the header into the composer.
+        assertTrue(
+            "composer must render the unified-picker ModelChip",
+            composerBody.contains("ModelChip("),
+        )
+        assertTrue(
+            "mid-reply queue chip with Send now",
+            composerBody.contains("onSendQueued") && composerBody.contains("b2_send_now"),
+        )
+        assertTrue(
+            "context window ring with compact action",
+            composerBody.contains("ContextRing(") && composerBody.contains("onCompact"),
+        )
+        val topBar = source(
+            "src/main/java/ai/kubedroid/feature/workspace/WorkspaceTopBar.kt",
+            "feature/workspace/src/main/java/ai/kubedroid/feature/workspace/WorkspaceTopBar.kt",
         )
         assertFalse(
-            "slash control must never use the terminal >_ icon",
-            composerBody.contains("DesignR.drawable.terminal"),
+            "the header no longer hosts the model pill (B1 chat/runtime pill does)",
+            topBar.contains("fun ModelPill("),
         )
         assertTrue(
             "slash control is a real `/` text chip",
             composerBody.contains("text = \"/\""),
+        )
+        assertFalse(
+            "slash control must never use the terminal >_ icon",
+            composerBody.contains("DesignR.drawable.terminal"),
         )
     }
 
@@ -102,7 +131,8 @@ class P0ComposerLayoutGuardTest {
             "src/main/java/ai/kubedroid/feature/workspace/WorkspaceScreen.kt",
             "feature/workspace/src/main/java/ai/kubedroid/feature/workspace/WorkspaceScreen.kt",
         )
-        val slot = workspace.substringAfter("Composer(").substringBefore("RawShellDrawer(")
+        val slot = workspace.substringAfter("Composer(")
+            .substringBefore("if (state.shellOpen)")
         assertFalse(
             "the composer slot must not claim screen space via weight",
             slot.contains("weight("),
@@ -110,6 +140,10 @@ class P0ComposerLayoutGuardTest {
         assertFalse(
             "the composer slot must not fillMaxSize",
             slot.contains("fillMaxSize"),
+        )
+        assertTrue(
+            "the permanent Raw shell bar is gone — Terminal is a bottom sheet",
+            workspace.contains("TerminalSheet(") && !workspace.contains("RawShellDrawer("),
         )
     }
 

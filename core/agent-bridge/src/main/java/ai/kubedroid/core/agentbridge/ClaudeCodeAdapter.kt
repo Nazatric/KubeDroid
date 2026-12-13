@@ -125,6 +125,9 @@ class ClaudeCodeAdapter(
         model: ModelRef?,
         effort: ReasoningEffort?,
         mode: AgentMode,
+        // The claude CLI stream-json input takes text only — attachments
+        // are not forwarded here (never fake an image the model can't see).
+        files: List<String>,
     ): Flow<AgentEvent> = flow {
         val running = activeProcess
         if (running != null && running.isAlive) {

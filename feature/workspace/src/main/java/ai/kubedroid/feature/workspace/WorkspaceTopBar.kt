@@ -1,6 +1,8 @@
 package ai.kubedroid.feature.workspace
 
+import androidx.compose.foundation.Brush
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,7 +16,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -28,7 +29,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -36,15 +39,13 @@ import androidx.compose.ui.unit.dp
 import ai.kubedroid.core.design.R as DesignR
 
 /**
- * Single-row workspace header (device report, PART 2): ONE crisp 56dp
- * row — a compact engine selector pill with a session status dot on the
- * left, three 48dp Lucide icon buttons (Live Preview / Raw Shell /
- * Settings) on the right. Zero second row, zero truncated text, the
- * gear always visible from 360dp. Startup/engine failures render as a
- * compact banner under the row with Details + Retry instead of crashing.
- *
- * Every prompt control (Model / Effort / Build·Plan) lives in the bottom
- * composer card, thumb-first — never in this bar.
+ * P2 B1 floating translucent header: ONE overlay row — circular
+ * Chats & Subagents drawer button (left), the Chat/Runtime pill
+ * (title + live dot + `This phone · /workspace`, center), circular
+ * Live Preview (tinted when active) + New Chat (right). A soft fade
+ * scrim replaces the hard divider: the feed scrolls beneath and fades
+ * out. The permanent `Raw shell` bar is GONE — the Terminal lives in
+ * its own bottom sheet (menu → Terminal).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -52,101 +53,155 @@ fun WorkspaceTopBar(
     state: WorkspaceUiState,
     error: WorkspaceError?,
     onMenuClick: () -> Unit,
-    onModelPillClick: () -> Unit,
-    onSettingsClick: () -> Unit,
     onRetry: () -> Unit,
     onDismissError: () -> Unit,
     previewOpen: Boolean = false,
     onPreviewClick: () -> Unit = {},
-    onShellClick: () -> Unit = {},
+    onNewChatClick: () -> Unit = {},
 ) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surface,
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            // Soft fade scrim — never a hard 1dp divider.
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color(0xF2000000),
+                        Color(0xCC000000),
+                        Color(0x00000000),
+                    ),
+                ),
+            ),
     ) {
-        Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(
-                    onClick = onMenuClick,
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Icon(
-                        painter = painterResource(DesignR.drawable.menu),
-                        contentDescription = stringResource(R.string.workspace_menu),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                ModelPill(
-                    state = state,
-                    healthy = error == null,
-                    onClick = onModelPillClick,
-                )
-                Spacer(modifier = Modifier.size(4.dp))
-                Row(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(
-                        onClick = onPreviewClick,
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Icon(
-                            painter = painterResource(DesignR.drawable.monitor),
-                            contentDescription = stringResource(R.string.workspace_preview),
-                            tint = if (previewOpen) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        )
-                    }
-                    IconButton(
-                        onClick = onShellClick,
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Icon(
-                            painter = painterResource(DesignR.drawable.terminal),
-                            contentDescription = stringResource(R.string.raw_shell_title),
-                            tint = if (state.shellOpen) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        )
-                    }
-                    IconButton(
-                        onClick = onSettingsClick,
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Icon(
-                            painter = painterResource(DesignR.drawable.settings),
-                            contentDescription = stringResource(R.string.workspace_settings),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-            // P1.6-b2: calm cold-boot pill — a subtle line, never a red
-            // banner for the expected 10-15s container warm-up.
-            state.bootNote?.let { note -> BootPill(note = note) }
-            error?.let { failure ->
-                ErrorBanner(
-                    error = failure,
-                    onRetry = onRetry,
-                    onDismiss = onDismissError,
-                )
-            }
-            HorizontalDivider(
-                modifier = Modifier.fillMaxWidth(),
-                thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant,
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CircularHeaderButton(
+                onClick = onMenuClick,
+                icon = DesignR.drawable.menu,
+                description = stringResource(R.string.workspace_menu),
+            )
+            Spacer(modifier = Modifier.size(6.dp))
+            ChatRuntimePill(
+                state = state,
+                error = error,
+                onClick = onMenuClick,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(modifier = Modifier.size(6.dp))
+            CircularHeaderButton(
+                onClick = onPreviewClick,
+                icon = DesignR.drawable.monitor,
+                description = stringResource(R.string.workspace_preview),
+                active = previewOpen,
+            )
+            Spacer(modifier = Modifier.size(4.dp))
+            CircularHeaderButton(
+                onClick = onNewChatClick,
+                icon = DesignR.drawable.plus,
+                description = stringResource(R.string.b1_new_chat),
+            )
+        }
+        // P1.6-b2: calm cold-boot pill — a subtle line, never a red
+        // banner for the expected 10-15s container warm-up.
+        state.bootNote?.let { note -> BootPill(note = note) }
+        error?.let { failure ->
+            ErrorBanner(
+                error = failure,
+                onRetry = onRetry,
+                onDismiss = onDismissError,
+            )
+        }
+    }
+}
+
+/** 40dp circular header button with a tinted active state. */
+@Composable
+private fun CircularHeaderButton(
+    onClick: () -> Unit,
+    @androidx.annotation.DrawableRes icon: Int,
+    description: String,
+    active: Boolean = false,
+) {
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(
+                if (active) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                },
+            )
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(icon),
+            contentDescription = description,
+            modifier = Modifier.size(20.dp),
+            tint = if (active) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        )
+    }
+}
+
+/**
+ * Center Chat/Runtime pill: title + green/amber/red dot + the runtime
+ * path. Tap opens the Chats & Subagents drawer (same as the menu
+ * button — one drawer, two entry points).
+ */
+@Composable
+private fun ChatRuntimePill(
+    state: WorkspaceUiState,
+    error: WorkspaceError?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val dotColor = when {
+        error != null -> MaterialTheme.colorScheme.error
+        state.streaming || state.bootNote != null -> Color(0xFFF59E0B)
+        else -> Color(0xFF22C55E)
+    }
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .background(dotColor, CircleShape),
+        )
+        Spacer(modifier = Modifier.size(7.dp))
+        Column {
+            Text(
+                text = state.engineLabel.ifBlank { stringResource(R.string.engine_opencode) },
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = stringResource(R.string.b1_runtime_path),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -190,86 +245,6 @@ private fun BootPill(note: String) {
                 )
             }
         }
-    }
-}
-
-/**
- * Active model & engine pill (Phase B): short model name + chevron,
- * a live status dot, and the FREE/API source tag — one tap opens the
- * unified model & account picker.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ModelPill(
-    state: WorkspaceUiState,
-    healthy: Boolean,
-    onClick: () -> Unit,
-) {
-    val model = state.selectedModel
-    val label = model?.let { shortModelName(it.displayName) }
-        ?: state.engineLabel.ifBlank { stringResource(R.string.engine_opencode) }
-    val isFree = model?.isFree == true
-    val sourceTag = when {
-        model == null -> null
-        isFree -> stringResource(R.string.model_source_free)
-        else -> stringResource(R.string.model_source_api)
-    }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        FilterChip(
-            selected = true,
-            onClick = onClick,
-            // P2 A3: the REAL provider brand mark on the model pill.
-            leadingIcon = model?.let { providerIconFor(it.provider) }?.let { icon ->
-                {
-                    Icon(
-                        painter = painterResource(icon),
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            },
-            label = {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            },
-            trailingIcon = {
-                Icon(
-                    painter = painterResource(DesignR.drawable.chevron_down),
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp),
-                )
-            },
-        )
-        if (sourceTag != null) {
-            Text(
-                text = sourceTag,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (isFree) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                modifier = Modifier.padding(start = 6.dp),
-            )
-        }
-        Box(
-            modifier = Modifier
-                .padding(start = 8.dp)
-                .size(8.dp)
-                .background(
-                    color = when {
-                        !healthy -> MaterialTheme.colorScheme.error
-                        label.isBlank() -> MaterialTheme.colorScheme.outlineVariant
-                        else -> MaterialTheme.colorScheme.primary
-                    },
-                    shape = CircleShape,
-                ),
-        )
     }
 }
 

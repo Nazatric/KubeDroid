@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -66,8 +67,10 @@ fun ChatFeed(
     onRetry: () -> Unit,
     onToggleThinking: (String) -> Unit,
     modifier: Modifier = Modifier,
+    // P2 B2: hoisted so the composer's floating scroll-to-bottom can
+    // drive the SAME list state.
+    listState: LazyListState = rememberLazyListState(),
 ) {
-    val listState = rememberLazyListState()
     val atBottom by remember {
         derivedStateOf {
             val info = listState.layoutInfo

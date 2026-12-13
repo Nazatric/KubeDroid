@@ -57,4 +57,14 @@
     <string name="action_details">Details</string>
     <string name="action_hide_details">Hide</string>
     <string name="raw_shell_run">Run</string>
+    <string name="b1_runtime_path">This phone · /workspace</string>
+    <string name="b1_new_chat">New chat</string>
+    <string name="b1_terminal_title">Terminal</string>
+    <string name="b2_send_now">Send now</string>
+    <string name="b2_queued_prefix">Queued</string>
+    <string name="b2_access_full">Full Access</string>
+    <string name="b2_access_folder">Specific Folder</string>
+    <string name="b2_context_ring">Context window</string>
+    <string name="b2_compact">Compact</string>
+    <string name="b2_queue_hint">Send during reply</string>
 </resources>

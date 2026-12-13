@@ -104,14 +104,25 @@ fun WorkspaceScreen(
     }
 
     val opencodeLabel = stringResource(R.string.engine_opencode)
+    // P2 B2: hoisted feed state for the composer's scroll-to-bottom.
+    val feedListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    // P2 B2: mid-reply message queue — flushed the moment the reply
+    // ends, or immediately by `Send now` (which aborts the reply).
+    var queuedTurn by remember { mutableStateOf<OutgoingTurn?>(null) }
+    fun flushQueued() {
+        val queued = queuedTurn ?: return
+        queuedTurn = null
+        viewModel.submit(queued)
+    }
+    LaunchedEffect(state.streaming, queuedTurn) {
+        if (!state.streaming && queuedTurn != null) flushQueued()
+    }
     Scaffold(
         topBar = {
             WorkspaceTopBar(
                 state = state,
                 error = error,
                 onMenuClick = { menuOpen = true },
-                onModelPillClick = { viewModel.chat.openSheet(WorkspaceUiState.Sheet.MODELS) },
-                onSettingsClick = onOpenSettings,
                 onRetry = viewModel::retry,
                 onDismissError = viewModel::dismissError,
                 previewOpen = spectator.surface != SpectatorState.Surface.CLOSED,
@@ -125,7 +136,7 @@ fun WorkspaceScreen(
                         spectator.close()
                     }
                 },
-                onShellClick = { viewModel.chat.setShellOpen(!state.shellOpen) },
+                onNewChatClick = { viewModel.slashClear() },
             )
         },
     ) { padding ->
@@ -154,6 +165,7 @@ fun WorkspaceScreen(
                     onRetry = { viewModel.chat.retry() },
                     onToggleThinking = viewModel.chat::toggleThinking,
                     modifier = Modifier.weight(1f),
+                    listState = feedListState,
                 )
             }
             state.quotaHit?.let { hit ->
@@ -170,15 +182,11 @@ fun WorkspaceScreen(
                 onClearAttachments = { stagedAttachments = emptyList() },
                 onAttachClick = { attachLauncher.launch(arrayOf("*/*")) },
                 onSend = { text ->
+                    // P2 B2: attachments travel as REAL file parts
+                    // (AgentEngine.send files -> PromptInput.
+                    // FileAttachment) — never a text placeholder.
                     val turn = OutgoingTurn(
-                        text = buildString {
-                            append(text)
-                            for (path in stagedAttachments) {
-                                append("\n[attachment: ")
-                                append(path)
-                                append(']')
-                            }
-                        },
+                        text = text,
                         attachments = stagedAttachments,
                     )
                     val accepted = viewModel.submit(turn)
@@ -189,15 +197,64 @@ fun WorkspaceScreen(
                 onSlash = { viewModel.chat.openSheet(WorkspaceUiState.Sheet.SLASH) },
                 planMode = state.planMode,
                 onPlanModeChanged = viewModel.chat::setPlanMode,
+                accessLabel = SandboxRuntime.workspaceBind?.second?.let { path ->
+                    stringResource(R.string.b2_access_folder) + " · " + path
+                } ?: stringResource(R.string.b2_access_full),
                 selectedModel = state.selectedModel,
                 effort = state.effort,
                 onEffortSelected = viewModel.chat::setEffort,
+                onModelPillClick = {
+                    viewModel.chat.openSheet(WorkspaceUiState.Sheet.MODELS)
+                },
+                contextPercent = state.contextUsedTokens?.let { used ->
+                    state.selectedModel?.contextWindow?.let { window ->
+                        if (window > 0) {
+                            ((used * 100) / window).toInt().coerceIn(0, 100)
+                        } else {
+                            null
+                        }
+                    }
+                },
+                contextDetail = state.contextUsedTokens?.let { used ->
+                    val window = state.selectedModel?.contextWindow
+                    if (window != null && window > 0) {
+                        "$used / $window tokens"
+                    } else {
+                        "$used tokens"
+                    }
+                },
+                onCompact = { viewModel.slashCompact() },
+                queuedText = queuedTurn?.text,
+                onQueue = { text ->
+                    queuedTurn = OutgoingTurn(text = text, attachments = stagedAttachments)
+                    stagedAttachments = emptyList()
+                },
+                onSendQueued = {
+                    // Send now: interrupt the reply, then the flush
+                    // effect dispatches the queued turn.
+                    if (state.streaming) viewModel.chat.abort() else flushQueued()
+                },
+                onScrollToEnd = {
+                    val last = state.items.size - 1
+                    if (last >= 0) {
+                        scope.launch { feedListState.animateScrollToItem(last) }
+                    }
+                },
             )
-            RawShellDrawer(
-                open = state.shellOpen,
+        }
+    }
+
+    // P2 B1: the Terminal is a dedicated bottom sheet — the permanent
+    // `Raw shell` bar above the composer is gone.
+    if (state.shellOpen) {
+        ModalBottomSheet(
+            onDismissRequest = { viewModel.chat.setShellOpen(false) },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            TerminalSheet(
                 lines = shellLines,
-                onToggle = viewModel.chat::setShellOpen,
                 onRun = SandboxRuntime::runShell,
+                onClose = { viewModel.chat.setShellOpen(false) },
             )
         }
     }
@@ -226,6 +283,10 @@ fun WorkspaceScreen(
                 onOpenSettings = {
                     menuOpen = false
                     onOpenSettings()
+                },
+                onOpenTerminal = {
+                    menuOpen = false
+                    viewModel.chat.setShellOpen(true)
                 },
                 onClose = { menuOpen = false },
             )

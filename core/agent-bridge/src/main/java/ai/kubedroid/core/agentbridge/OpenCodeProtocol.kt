@@ -118,8 +118,23 @@ object OpenCodeProtocol {
      *  - agent/model/effort selection happen through their own endpoints
      *    (see [agentBody] / [modelBody]).
      */
-    fun promptBody(text: String): String = buildString {
-        append("{\"text\":").append(jsonString(text)).append('}')
+    fun promptBody(text: String, files: List<String> = emptyList()): String = buildString {
+        append("{\"text\":").append(jsonString(text))
+        if (files.isNotEmpty()) {
+            // openapi@v2.5.1 `POST /session/:id/prompt` -> files[] of
+            // `PromptInput.FileAttachment {uri, name?}` (required: uri).
+            // A staged local path becomes a server-side file: URL so the
+            // model receives a REAL image part, not a text placeholder.
+            append(",\"files\":[")
+            files.forEachIndexed { index, path ->
+                if (index > 0) append(',')
+                val name = path.substringAfterLast('/')
+                append("{\"uri\":").append(jsonString("file://$path"))
+                append(",\"name\":").append(jsonString(name)).append('}')
+            }
+            append(']')
+        }
+        append('}')
     }
 
     /** `POST /session/:id/agent` — `{"agent":"build"|"plan"}` (Agent.ID). */

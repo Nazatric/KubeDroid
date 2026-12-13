@@ -158,4 +158,24 @@ class OpenCodeProtocolTest {
         val nulChar = String(charArrayOf(0.toChar()))
         assertEquals("\"$nul\"", OpenCodeProtocol.jsonString(nulChar))
     }
+
+    @Test
+    fun `promptBody carries real FileAttachment parts for vision models`() {
+        // P2 B2: openapi@v2.5.1 PromptInput.FileAttachment {uri, name}
+        // — staged local paths become server-side file: URLs.
+        val body = OpenCodeProtocol.promptBody(
+            "what is in this image?",
+            listOf("/data/user/0/ai.kubedroid/files/photo.png"),
+        )
+        assertTrue(body.contains("\"text\":\"what is in this image?\""))
+        assertTrue(
+            body.contains(
+                "\"uri\":\"file:///data/user/0/ai.kubedroid/files/photo.png\"",
+            ),
+        )
+        assertTrue(body.contains("\"name\":\"photo.png\""))
+        assertTrue(body.startsWith("{") && body.endsWith("}"))
+        // Text-only prompts stay exactly the slim v2.5.1 shape.
+        assertEquals("{\"text\":\"hi\"}", OpenCodeProtocol.promptBody("hi"))
+    }
 }
