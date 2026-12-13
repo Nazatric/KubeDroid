@@ -1,6 +1,9 @@
 package ai.kubedroid.feature.workspace
 
 import android.content.ContentResolver
+import android.content.Context
+import android.content.Intent
+import androidx.browser.customtabs.CustomTabsIntent
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
@@ -79,7 +82,7 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
     var pickerOpen by remember { mutableStateOf(false) }
     var keysVisible by remember { mutableStateOf(false) }
     var copyOpen by remember { mutableStateOf(false) }
-    var attachError by remember { mutableStateOf<String?>(null) }
+    var chromeError by remember { mutableStateOf<String?>(null) }
     val keysState = remember { KeysRowState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -185,10 +188,21 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
         }
     }
 
-    LaunchedEffect(attachError) {
-        if (attachError != null) {
+    var oauthUrl by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(activeSession) {
+        val session = activeSession
+        oauthUrl = null
+        if (session == null) return@LaunchedEffect
+        session.emulator.screenState.collect {
+            val found = session.authUrlInScreen()
+            if (found != null) oauthUrl = found
+        }
+    }
+
+    LaunchedEffect(chromeError) {
+        if (chromeError != null) {
             delay(4_000)
-            attachError = null
+            chromeError = null
         }
     }
 
@@ -200,7 +214,7 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
                 val payload = target.formatPaste("@$path ")
                 target.writeText(payload)
             }.onFailure { failure ->
-                attachError = failure.message ?: "attach failed"
+                chromeError = failure.message ?: "attach failed"
             }
         }
     }
@@ -281,13 +295,62 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
                 else -> TerminalCanvas(
                     session = active.session,
                     modifier = Modifier.fillMaxSize(),
+                    onOpenUrl = { url ->
+                        if (!openUrl(context, url)) {
+                            chromeError =
+                                context.getString(R.string.terminal_url_failed)
+                        }
+                    },
                 )
+            }
+            // Floating OAuth chip — a device-flow URL on screen gets
+            // one-tap open + paste-the-code, dismissible once handled.
+            oauthUrl?.let { url ->
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(12.dp),
+                    shadowElevation = 4.dp,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            onClick = {
+                                if (!openUrl(context, url)) {
+                                    chromeError = context.getString(
+                                        R.string.terminal_url_failed,
+                                    )
+                                }
+                            },
+                        ) {
+                            Text(stringResource(R.string.terminal_oauth_open))
+                        }
+                        TextButton(
+                            onClick = {
+                                val code = clipboard.getText()?.text
+                                if (!code.isNullOrEmpty()) {
+                                    activeSession?.let { session ->
+                                        session.writeText(session.formatPaste(code))
+                                        session.scrollOffset = 0
+                                    }
+                                    oauthUrl = null
+                                }
+                            },
+                        ) {
+                            Text(stringResource(R.string.terminal_oauth_paste))
+                        }
+                        TextButton(onClick = { oauthUrl = null }) {
+                            Text(stringResource(R.string.terminal_oauth_dismiss))
+                        }
+                    }
+                }
             }
         }
 
-        attachError?.let { message ->
+        chromeError?.let { message ->
             Text(
-                text = stringResource(R.string.terminal_attach_failed, message),
+                text = stringResource(R.string.terminal_chrome_error, message),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.padding(horizontal = 12.dp),
@@ -458,3 +521,18 @@ private fun labelFor(kind: TerminalTabKind): String = stringResource(
         TerminalTabKind.UBUNTU_SHELL -> R.string.terminal_tab_shell
     },
 )
+
+/**
+ * Chrome Custom Tabs for tappable URLs (fallback: plain ACTION_VIEW).
+ * Returns false only when the device has no browser at all — the caller
+ * surfaces that on the chrome error line.
+ */
+private fun openUrl(context: Context, url: String): Boolean {
+    val customTabs = runCatching {
+        CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(url))
+    }.isSuccess
+    if (customTabs) return true
+    return runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    }.isSuccess
+}

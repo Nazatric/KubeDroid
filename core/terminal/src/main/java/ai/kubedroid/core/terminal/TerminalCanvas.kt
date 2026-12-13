@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -55,9 +56,11 @@ import kotlinx.coroutines.launch
 fun TerminalCanvas(
     session: TerminalSession,
     modifier: Modifier = Modifier,
+    onOpenUrl: ((String) -> Unit)? = null,
 ) {
     val state by session.emulator.screenState.collectAsState()
     val context = LocalContext.current
+    val openUrl by rememberUpdatedState(onOpenUrl)
     val prefs = remember { TerminalFontPrefs(context) }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -143,7 +146,7 @@ fun TerminalCanvas(
             .onSizeChanged { viewport = it }
             // Tap: SGR 1006 press+release when the TUI asked for mouse
             // reporting; otherwise pin the scrollback to the live screen.
-            .pointerInput(grid, state.sgrMouseModeEnabled, state.mouseTrackingMode) {
+            .pointerInput(session, grid, state.sgrMouseModeEnabled, state.mouseTrackingMode) {
                 detectTapGestures { position ->
                     val cell = TerminalLayout.cellAt(
                         x = position.x,
@@ -153,6 +156,14 @@ fun TerminalCanvas(
                         cols = grid.cols,
                         rows = grid.rows,
                     ) ?: return@detectTapGestures
+                    // Tap-to-open: an OSC 8 hyperlink or a printed URL
+                    // under the finger wins over SGR reporting (OAuth
+                    // device URLs must be tappable inside the TUI).
+                    val url = session.urlAt(cell.row, cell.col)
+                    if (url != null) {
+                        openUrl.value?.invoke(url)
+                        return@detectTapGestures
+                    }
                     val mouseOn = state.sgrMouseModeEnabled &&
                         state.mouseTrackingMode != MouseTrackingMode.None
                     if (mouseOn) {
@@ -166,7 +177,7 @@ fun TerminalCanvas(
                 }
             }
             // Swipe: wheel notches in mouse mode, scrollback otherwise.
-            .pointerInput(grid) {
+            .pointerInput(session, grid) {
                 var encoder: SwipeWheelEncoder? = null
                 detectDragGestures(
                     onDragStart = { offset ->

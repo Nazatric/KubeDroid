@@ -23,6 +23,13 @@ object UrlDetector {
         return normalize(last.value)
     }
 
+    /**
+     * Match ranges with their normalized URLs — the char-offset pairs a
+     * tapped column is mapped through (see `TerminalEmulator.urlAt`).
+     */
+    fun findRanges(text: String): List<Pair<IntRange, String>> =
+        URL_REGEX.findAll(text).map { it.range to normalize(it.value) }.toList()
+
     /** All distinct URLs in [text], in order of appearance. */
     fun findAll(text: String): List<String> =
         URL_REGEX.findAll(text).map { normalize(it.value) }.distinct().toList()

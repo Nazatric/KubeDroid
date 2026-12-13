@@ -104,6 +104,12 @@ class TerminalSession(
         _isRunning.value = false
     }
 
+    /** URL under a tapped cell — OSC 8 hyperlink or printed text. */
+    fun urlAt(row: Int, col: Int): String? = emulator.urlAt(row, col)
+
+    /** Newest auth-looking URL on the visible screen, or null. */
+    fun authUrlInScreen(): String? = emulator.authUrlInScreen()
+
     /** Current DECCKM state — the keys-row arrow encoding. */
     fun applicationCursorKeys(): Boolean = emulator.applicationCursorKeysEnabled
 

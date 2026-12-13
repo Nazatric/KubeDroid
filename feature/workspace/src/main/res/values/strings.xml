@@ -90,5 +90,9 @@
     <string name="terminal_pill_keys">\u2328 Keys</string>
     <string name="terminal_copy_title">Scrollback</string>
     <string name="terminal_copy_all">Copy all</string>
-    <string name="terminal_attach_failed">Attach failed: %1$s</string>
+    <string name="terminal_chrome_error">%1$s</string>
+    <string name="terminal_oauth_open">Open Login URL</string>
+    <string name="terminal_oauth_paste">Paste Code</string>
+    <string name="terminal_url_failed">Could not open link</string>
+    <string name="terminal_oauth_dismiss">Close</string>
 </resources>
