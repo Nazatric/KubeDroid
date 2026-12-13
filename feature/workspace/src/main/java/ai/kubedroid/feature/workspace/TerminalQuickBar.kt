@@ -41,6 +41,8 @@ enum class QuickPill { MODELS, CONNECT, BUILD_PLAN, THINKING, COMMANDS, SESSIONS
 internal fun TerminalQuickBar(
     onPill: (QuickPill) -> Unit,
     keysVisible: Boolean,
+    onToggleKeyboard: () -> Unit,
+    keyboardVisible: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -51,6 +53,13 @@ internal fun TerminalQuickBar(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // Pinned far left: soft-keyboard toggle so typing is always one
+        // tap away (device bug 01:17 — the IME never opened on tap).
+        PillChip(
+            label = "\u2328",
+            selected = keyboardVisible,
+            onClick = onToggleKeyboard,
+        )
         QuickPill.entries.forEach { pill ->
             PillChip(
                 label = stringResource(pill.labelRes()),

@@ -74,9 +74,26 @@ class BootstrapPipeline(
             resuming -> BootstrapPhase.RUNNING
             else -> BootstrapPhase.IDLE
         }
+        // Device (00:00): a COMPLETE snapshot without a persisted engine
+        // (prefs cleared / pre-persistence installs) must still recover a
+        // usable engine — otherwise the workspace opens with nothing to
+        // spawn tabs against. Re-decides exactly like the kernel-probe
+        // stage would, then persists the choice.
+        var engine = snap.engine
+        if (phase == BootstrapPhase.COMPLETE && engine == null) {
+            val decision = decideEngine(EngineProbe.collect(paths))
+            if (decision != EngineDecision.NONE) {
+                engine = if (decision == EngineDecision.SHROOT) {
+                    EngineChoice.SHROOT
+                } else {
+                    EngineChoice.PROOT
+                }
+                store.recordEngine(engine)
+            }
+        }
         _state.value = SandboxUiState(
             phase = phase,
-            engine = snap.engine,
+            engine = engine,
             stages = stages,
             activeStage = if (resuming) firstIncomplete else null,
             error = snap.errorMessage,

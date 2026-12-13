@@ -2,6 +2,11 @@ package ai.kubedroid.core.agentbridge
 
 import ai.kubedroid.core.sandbox.ContainerRunner
 import ai.kubedroid.core.sandbox.EngineChoice
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -14,8 +19,13 @@ import kotlinx.serialization.json.put
  * overwriting an existing entry, never deleting anything).
  *
  * Every step is non-destructive: corrupt files are reported untouched,
- * our subtree (`mcp.kubedroid` / `mcpServers.kubedroid`) is the only thing
- * we own, and the AI keeps full freedom to edit, add or delete anything.
+ * our subtree (`mcp.servers.kubedroid` / `mcpServers.kubedroid`) is the
+ * only thing we own, and the AI keeps full freedom to edit, add or delete
+ * anything.
+ *
+ * OpenCode v2.5.1 reads servers from `mcp.servers.<name>` (pinned source:
+ * `packages/cli/.../mcp/add.ts` writes `["mcp","servers",name]` and the
+ * v2.5.1 docs show the same shape); Claude reads flat `mcpServers.<name>`.
  */
 object SharedBrainSync {
 
@@ -29,6 +39,26 @@ object SharedBrainSync {
         val ok: Boolean
             get() = skills == SKILLS_MARKER && brain == BRAIN_MARKER
     }
+
+    private val _syncedKey = MutableStateFlow<String?>(null)
+
+    /** Last `url|token` endpoint key whose sync committed into both configs. */
+    val syncedKey: StateFlow<String?> = _syncedKey.asStateFlow()
+
+    /** Called by the app watcher after [sync] reports [Report.ok]. */
+    fun markSynced(key: String) {
+        _syncedKey.value = key
+    }
+
+    /**
+     * Spawn gate: the opencode/claude PTY must start only after the LIVE
+     * port + token are on disk — OpenCode reads `opencode.json` once at
+     * startup, and a stale entry from a previous boot renders the red
+     * `MCP server failed: kubedroid` toast (device 00:34–00:37).
+     * Returns false on timeout so a broken sync can never hang the tab.
+     */
+    suspend fun awaitSynced(key: String, timeoutMs: Long): Boolean =
+        withTimeoutOrNull(timeoutMs) { _syncedKey.first { it == key } } != null
 
     /**
      * Canonical skills dir + symlinks from `~/.agents/skills`,
@@ -61,7 +91,8 @@ object SharedBrainSync {
     /**
      * One container run: merge our MCP entry into both configs and mirror
      * every other server across, both directions, jq deep-merge semantics
-     * (only absent target keys are added; existing entries always win).
+     * (only absent target keys are added; existing entries always win —
+     * except OUR subtree, which always takes the fresh endpoint).
      * `KUBE_MCP_OC` / `KUBE_MCP_CL` carry our entry subtrees as JSON.
      */
     fun brainScript(): String = """
@@ -75,9 +106,13 @@ object SharedBrainSync {
         if ! jq -e . "${'$'}cl" >/dev/null 2>&1; then echo $CORRUPT_CLAUDE; exit 0; fi
         jq -s --argjson mine "${'$'}KUBE_MCP_OC" '
           .[0] as ${'$'}oc | .[1] as ${'$'}cl |
+          (${'$'}oc.mcp // {}) as ${'$'}om |
+          (${'$'}om.servers // {}) as ${'$'}osrv |
           (${'$'}cl.mcpServers // {}) as ${'$'}cm |
           (${'$'}cm | to_entries
-            | map(select(${'$'}oc.mcp[.key] == null)
+            | map(select(.key != "kubedroid"
+                         and ${'$'}osrv[.key] == null
+                         and ${'$'}om[.key] == null)
             | {key: .key,
                value: (if (.value.type == "http" and (.value.url // "") != "")
                        then {type: "remote", url: .value.url}
@@ -88,13 +123,18 @@ object SharedBrainSync {
                          + (if .value.env then {env: .value.env} else {} end)
                        else empty end)})
             | from_entries) as ${'$'}mirrored |
-          ${'$'}oc | .mcp = ((.mcp // {}) + ${'$'}mine + ${'$'}mirrored)
+          (${'$'}om | del(.servers, .kubedroid)) as ${'$'}rest |
+          ${'$'}oc | .mcp = (${'$'}rest +
+            {servers: (${'$'}osrv + ${'$'}mirrored + ${'$'}mine)})
         ' "${'$'}oc" "${'$'}cl" > "${'$'}oc.tmp" && mv "${'$'}oc.tmp" "${'$'}oc"
         jq -s --argjson mine "${'$'}KUBE_MCP_CL" '
           .[0] as ${'$'}oc | .[1] as ${'$'}cl |
           (${'$'}oc.mcp // {}) as ${'$'}om |
-          (${'$'}om | to_entries
-            | map(select(${'$'}cl.mcpServers[.key] == null)
+          (${'$'}om.servers // {}) as ${'$'}osrv |
+          (${'$'}osrv + (${'$'}om | del(.servers, .kubedroid))) as ${'$'}ocAll |
+          (${'$'}ocAll | to_entries
+            | map(select(.key != "kubedroid"
+                         and (${'$'}cl.mcpServers // {})[.key] == null)
             | {key: .key,
                value: (if (.value.type == "remote" and (.value.url // "") != "")
                        then {type: "http", url: .value.url}
@@ -105,7 +145,7 @@ object SharedBrainSync {
                          + (if .value.env then {env: .value.env} else {} end)
                        else empty end)})
             | from_entries) as ${'$'}mirrored |
-          ${'$'}cl | .mcpServers = ((${'$'}cl.mcpServers // {}) + ${'$'}mine + ${'$'}mirrored)
+          ${'$'}cl | .mcpServers = ((${'$'}cl.mcpServers // {}) + ${'$'}mirrored + ${'$'}mine)
         ' "${'$'}oc" "${'$'}cl" > "${'$'}cl.tmp" && mv "${'$'}cl.tmp" "${'$'}cl"
         echo $BRAIN_MARKER
     """.trimIndent()

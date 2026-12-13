@@ -28,7 +28,15 @@ object ConfigMirror {
         return JsonObject(root.toMutableMap().apply { put(key, child) })
     }
 
-    /** Remote MCP server entry in OpenCode's `mcp.<name>` shape. */
+    /**
+     * Remote MCP server entry in OpenCode v2.5.1's `mcp.servers.<name>`
+     * shape — validated against the pinned schema
+     * (`packages/schema/src/mcp.ts` RemoteConfig + the v2.5.1 docs field
+     * table): `type`/`url` required, `headers` string map, `oauth: false`
+     * because our endpoint authenticates with a Bearer header only (an
+     * OAuth probe against it fails → "MCP server failed: kubedroid").
+     * No unknown fields.
+     */
     fun opencodeMcpEntry(url: String, token: String): JsonObject = buildJsonObject {
         put("type", "remote")
         put("url", url)
@@ -36,6 +44,7 @@ object ConfigMirror {
             "headers",
             buildJsonObject { put("Authorization", "Bearer $token") },
         )
+        put("oauth", false)
     }
 
     /** MCP server entry in Claude's `.mcp.json` `mcpServers.<name>` shape. */

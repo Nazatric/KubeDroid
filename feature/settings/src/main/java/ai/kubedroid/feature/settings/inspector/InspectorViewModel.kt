@@ -314,8 +314,11 @@ class InspectorViewModel(
     }
 
     private suspend fun scanConfigs(engine: EngineChoice): List<McpServerEntry> {
+        // OpenCode v2.5.1 stores servers under mcp.servers; older syncs
+        // wrote flat mcp.<name> — count both (nested wins on collision).
         val ocScript = "f=/root/.config/opencode/opencode.json; " +
-            "jq -c '(.mcp // {}) | with_entries(select(.value | type == \"object\"))' " +
+            "jq -c '(((.mcp // {}) | del(.servers)) + (.mcp.servers // {})) " +
+            "| with_entries(select(.value | type == \"object\"))' " +
             "\"\$f\" 2>/dev/null || echo '{}'"
         val clScript = "f=/root/.claude/.mcp.json; " +
             "jq -c '(.mcpServers // {}) | with_entries(select(.value | type == \"object\"))' " +

@@ -33,7 +33,11 @@ class SharedBrainSyncTest {
         assertTrue(script.contains("KUBE_MCP_OC"))
         assertTrue(script.contains("KUBE_MCP_CL"))
         assertTrue(script.contains("--argjson mine"))
-        assertTrue(script.contains(".mcp = ((.mcp // {}) +"))
+        // v2.5.1 shape: servers live under mcp.servers (opencode mcp add
+        // writes ["mcp","servers",name]); our stale flat key is retired.
+        assertTrue(script.contains(".mcp = ($rest +"))
+        assertTrue(script.contains("{servers: ($osrv + $mirrored + $mine)}"))
+        assertTrue(script.contains("del(.servers, .kubedroid)"))
         assertTrue(script.contains(".mcpServers = (("))
         assertTrue(script.contains(SharedBrainSync.CORRUPT_OPENCODE))
         assertTrue(script.contains(SharedBrainSync.CORRUPT_CLAUDE))
@@ -59,4 +63,34 @@ class SharedBrainSyncTest {
         val empty = SharedBrainSync.opencodeMcpPayload(null, null)
         assertEquals("{\"kubedroid\":{}}", empty)
     }
+
+    @Test
+    fun `opencode entry matches the pinned v2.5.1 remote schema exactly`() {
+        val entry = ConfigMirror.opencodeMcpEntry("http://127.0.0.1:8787/mcp", "tok")
+        // RemoteConfig contract: type + url required, headers a string
+        // map, oauth false (header-only auth) — nothing unknown, nothing
+        // missing (pinned: packages/schema/src/mcp.ts @ v2.5.1).
+        assertEquals(
+            setOf("type", "url", "headers", "oauth"),
+            entry.keys,
+        )
+        assertEquals("remote", entry["type"].toString().trim('"'))
+        assertEquals("http://127.0.0.1:8787/mcp", entry["url"].toString().trim('"'))
+        assertEquals("false", entry["oauth"].toString())
+        val headers = entry["headers"].toString()
+        assertTrue(headers.contains("Authorization"))
+        assertTrue(headers.contains("Bearer tok"))
+    }
+
+    @Test
+    fun `awaitSynced opens the spawn gate only for the matching live key`() =
+        kotlinx.coroutines.runBlocking {
+            val fresh = "http://127.0.0.1:9/mcp|tok-${System.nanoTime()}"
+            // Never marked → the bounded wait gives up (tab must not hang).
+            assertFalse(SharedBrainSync.awaitSynced(fresh, 50))
+            SharedBrainSync.markSynced(fresh)
+            assertTrue(SharedBrainSync.awaitSynced(fresh, 50))
+            // A stale key from another boot stays closed.
+            assertFalse(SharedBrainSync.awaitSynced("http://old|oldtok", 50))
+        }
 }

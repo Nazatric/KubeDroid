@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,8 +29,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,25 +42,22 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ai.kubedroid.core.design.R as DesignR
+import ai.kubedroid.core.agentbridge.SharedBrainSync
 import ai.kubedroid.core.sandbox.GuestSession
 import ai.kubedroid.core.sandbox.InboxAttach
+import ai.kubedroid.core.sandbox.McpEndpoint
 import ai.kubedroid.core.sandbox.SandboxRuntime
+import ai.kubedroid.core.sandbox.TerminalSessionStore
 import ai.kubedroid.core.sandbox.TerminalTabKind
 import ai.kubedroid.core.sandbox.TerminalTabs
 import ai.kubedroid.core.terminal.KeysRowState
 import ai.kubedroid.core.terminal.QuickBarKeys
 import ai.kubedroid.core.terminal.TerminalCanvas
+import ai.kubedroid.core.terminal.TerminalInputBridge
 import ai.kubedroid.core.terminal.TerminalSession
 import ai.kubedroid.core.terminal.TerminalSessionService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
-private data class TerminalTab(
-    val id: Long,
-    val kind: TerminalTabKind,
-    val session: TerminalSession? = null,
-    val error: String? = null,
-)
 
 /**
  * Multi-tab terminal workspace: OpenCode / Claude Code / Codex / Ubuntu
@@ -77,8 +74,12 @@ private data class TerminalTab(
 @Composable
 fun TerminalWorkspace(modifier: Modifier = Modifier) {
     val sandboxState by SandboxRuntime.state.collectAsStateWithLifecycle()
-    val tabs = remember { mutableStateListOf<TerminalTab>() }
-    var activeId by remember { mutableLongStateOf(-1L) }
+    // Process-scoped: navigation to Settings must re-attach to the live
+    // PTYs, never reset ids or re-spawn (`pty already running: term-1`).
+    val store = TerminalSessionStore.global
+    val tabs by store.tabs.collectAsStateWithLifecycle()
+    val activeId by store.activeId.collectAsStateWithLifecycle()
+    val inputBridge = remember { TerminalInputBridge() }
     var pickerOpen by remember { mutableStateOf(false) }
     var keysVisible by remember { mutableStateOf(false) }
     var copyOpen by remember { mutableStateOf(false) }
@@ -103,14 +104,19 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
     )
 
     fun openTab(kind: TerminalTabKind) {
-        val id = System.nanoTime()
-        tabs += TerminalTab(id = id, kind = kind)
-        activeId = id
+        val id = store.addTab(kind)
         scope.launch {
+            // MCP spawn gate (ONCE, bounded): opencode/claude read their
+            // config ONCE at startup — this boot's live port+token must be
+            // on disk first or the TUI toasts `MCP server failed:
+            // kubedroid`. Warm launches return instantly (already marked);
+            // a permanently broken sync costs one timeout, never one per
+            // retry.
+            awaitMcpSynced(kind)
             // Retry until the bootstrap brings the guest session up —
             // tabs opened straight after launch must not die on a race.
             var attempt = 0
-            while (attempt < 120) {
+            while (attempt < 120 && store.tab(id) != null) {
                 // Read the live flow: the captured `engine` from the
                 // click composition is stale while bootstrap finishes.
                 val current = SandboxRuntime.state.value.engine
@@ -119,26 +125,21 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
                     attempt++
                     continue
                 }
-                runCatching {
-                    TerminalTabs.open(kind, current, rows = 24, cols = 80)
-                }.onSuccess { session ->
-                    val index = tabs.indexOfFirst { it.id == id }
-                    if (index >= 0) {
-                        tabs[index] = tabs[index].copy(session = session, error = null)
-                    } else {
-                        session.close()
+                // Single-flight: re-entering the screen re-attaches to
+                // the session this tab already owns (store.ensureSession),
+                // and PtyNames keeps every spawn's daemon name unique.
+                val session = try {
+                    store.ensureSession(id) {
+                        TerminalTabs.open(kind, current, rows = 24, cols = 80)
                     }
-                    return@launch
-                }.onFailure { failure ->
+                } catch (failure: Exception) {
                     if (attempt >= 3) {
-                        val index = tabs.indexOfFirst { it.id == id }
-                        if (index >= 0) {
-                            tabs[index] = tabs[index].copy(
-                                error = failure.message ?: "spawn failed",
-                            )
-                        }
+                        store.setError(id, failure.message ?: "spawn failed")
                     }
+                    null
                 }
+                if (session != null) return@launch
+                if (store.tab(id) == null) return@launch
                 delay(500)
                 attempt++
             }
@@ -146,15 +147,9 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
     }
 
     fun closeTab(id: Long) {
-        val index = tabs.indexOfFirst { it.id == id }
-        if (index < 0) return
-        val tab = tabs[index]
-        tabs.removeAt(index)
+        val tab = store.closeTab(id) ?: return
         scope.launch { runCatching { tab.session?.close() } }
-        if (activeId == id) {
-            activeId = tabs.getOrNull(index.coerceAtMost(tabs.lastIndex))?.id ?: -1L
-        }
-        if (tabs.isEmpty()) TerminalSessionService.stop(context)
+        if (store.tabs.value.isEmpty()) TerminalSessionService.stop(context)
     }
 
     // Default landing tab: OpenCode, once the engine is attached.
@@ -245,7 +240,14 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
         }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
+    // imePadding keeps the ⌨ pill + quick bar above the soft keyboard;
+    // navigationBarsPadding lifts them off the gesture bar.
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .imePadding()
+            .navigationBarsPadding(),
+    ) {
         // Tab pills + add button
         Row(
             modifier = Modifier
@@ -259,7 +261,7 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
                 TabPill(
                     label = labels.getValue(tab.kind),
                     selected = tab.id == activeId,
-                    onClick = { activeId = tab.id },
+                    onClick = { store.setActive(tab.id) },
                     onClose = if (tabs.size > 1) ({ closeTab(tab.id) }) else null,
                 )
             }
@@ -294,6 +296,7 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
                 else -> TerminalCanvas(
                     session = active.session,
                     modifier = Modifier.fillMaxSize(),
+                    bridge = inputBridge,
                     onOpenUrl = { url ->
                         if (!openUrl(context, url)) {
                             chromeError =
@@ -356,7 +359,12 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
             )
         }
 
-        TerminalQuickBar(onPill = ::onPill, keysVisible = keysVisible)
+        TerminalQuickBar(
+            onPill = ::onPill,
+            keysVisible = keysVisible,
+            onToggleKeyboard = { inputBridge.toggle() },
+            keyboardVisible = inputBridge.keyboardVisible,
+        )
 
         if (keysVisible && activeSession != null) {
             val session = activeSession
@@ -526,6 +534,19 @@ private fun labelFor(kind: TerminalTabKind): String = stringResource(
  * Returns false only when the device has no browser at all — the caller
  * surfaces that on the chrome error line.
  */
+/**
+ * Blocks (bounded) until SharedBrainSync has written THIS boot's live
+ * MCP endpoint into both agent configs. Called before spawning the
+ * opencode/claude tabs; other kinds pass instantly. No endpoint yet →
+ * nothing to wait for.
+ */
+internal suspend fun awaitMcpSynced(kind: TerminalTabKind, timeoutMs: Long = 15_000) {
+    if (kind != TerminalTabKind.OPENCODE && kind != TerminalTabKind.CLAUDE) return
+    val url = McpEndpoint.url ?: return
+    val token = McpEndpoint.token ?: return
+    SharedBrainSync.awaitSynced("$url|$token", timeoutMs)
+}
+
 private fun openUrl(context: Context, url: String): Boolean {
     val customTabs = runCatching {
         CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(url))

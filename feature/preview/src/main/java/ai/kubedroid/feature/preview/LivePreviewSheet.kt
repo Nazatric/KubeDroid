@@ -53,6 +53,7 @@ import ai.kubedroid.core.sandbox.SandboxRuntime
 import java.util.UUID
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Read-only Live Spectator: header (surface chips, READ-ONLY pill,
@@ -93,9 +94,16 @@ fun LivePreviewSheet(
             var captureError: String? = null
             val bitmap = when (state.surface) {
                 SpectatorState.Surface.APK -> fetchApkFrame()
-                SpectatorState.Surface.LINUX -> fetchLinuxFrame(context)
-                    .also { captureError = it.error }
-                    .bitmap
+                SpectatorState.Surface.LINUX -> {
+                    // Device (02:40): a hung scrot kept the pane on
+                    // "waiting for the first frame" forever — bound each
+                    // poll so the REAL failure surfaces within 10s.
+                    val bounded = withTimeoutOrNull(10_000L) {
+                        fetchLinuxFrame(context)
+                    } ?: LinuxFrame(null, "frame capture timed out after 10s")
+                    captureError = bounded.error
+                    bounded.bitmap
+                }
                 SpectatorState.Surface.CLOSED -> null
             }
             if (state.surface == SpectatorState.Surface.LINUX) {
@@ -181,10 +189,14 @@ fun LivePreviewSheet(
                         modifier = Modifier.size(14.dp),
                         tint = MaterialTheme.colorScheme.onSecondaryContainer,
                     )
+                    // Device (01:11): the long label wrapped to two squished
+                    // lines on 360dp — one line, no wrap, compact text.
                     Text(
                         text = stringResource(R.string.preview_readonly),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
                 IconButton(onClick = onEmergencyStop) {

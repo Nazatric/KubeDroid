@@ -61,6 +61,23 @@ object TerminalLayout {
     }
 
     /**
+     * Row background top — identical to the text origin so glyphs and
+     * their plate share one coordinate system.
+     */
+    fun bgTop(screenRow: Int, cellHeightPx: Float): Float = screenRow * cellHeightPx
+
+    /**
+     * Row background height: +1px overlap into the next row's rect.
+     * Fractional cell heights (e.g. 8.4f) rasterize each drawRect edge
+     * independently on 120 Hz OLED, leaving grey scanlines between rows
+     * (device 00:05–00:11) — the overlap makes coverage continuous.
+     */
+    fun bgHeight(cellHeightPx: Float): Float = cellHeightPx + 1f
+
+    /** Run background width — same +1px seam kill, across columns. */
+    fun bgWidth(cells: Int, cellWidthPx: Float): Float = cells * cellWidthPx + 1f
+
+    /**
      * Scrollback offset (rows above the live screen) clamped into
      * `[0, scrollbackRows]`; NaN/absurd inputs collapse to the nearest
      * valid edge.

@@ -31,7 +31,8 @@ data class McpServerEntry(
 /**
  * Pure parser for the `.mcp` / `.mcpServers` subtrees of the two agent
  * configs. Input is the object text produced by
- * `jq -c '.mcp // {}' opencode.json` (or `.mcpServers` for Claude); parsing
+ * `jq -c '(((.mcp // {}) | del(.servers)) + (.mcp.servers // {}))'`
+ * (or `.mcpServers` for Claude); parsing
  * never touches disk so it is unit-testable.
  */
 object McpConfigScan {

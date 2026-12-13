@@ -267,14 +267,30 @@ class SandboxSupervisor(private val paths: SandboxPaths) {
             stopDesktop()
             throw IOException("openbox failed to come up on DISPLAY=:1")
         }
-        // P2 polish: a distinct dark root color so the idle desktop
-        // never reads as the black "disconnected" screen. Best-effort —
-        // xsetroot may not exist in a minimal rootfs.
+        // Device (01:14): the idle desktop rendered pure black because
+        // xsetroot was missing from the minimal rootfs. Guarantee a
+        // visible, subtly-textured backdrop: install x11-xserver-utils
+        // on demand (toolset already populated the apt lists), tile a
+        // tiny dot-grid XBM over #14161B so "Xvfb alive" is obvious at
+        // a glance, and fall back to the solid color if the install
+        // failed (offline) — never silently black.
         runner.sh(
             engine,
-            "command -v xsetroot >/dev/null 2>&1 && " +
-                "DISPLAY=:1 xsetroot -solid '#14161B'",
-            5_000,
+            "command -v xsetroot >/dev/null 2>&1 || " +
+                "apt-get install -y -qq x11-xserver-utils >/dev/null 2>&1 || true",
+            60_000,
+        )
+        runner.sh(
+            engine,
+            "command -v xsetroot >/dev/null 2>&1 || exit 0; " +
+                "printf '%s\\n' " +
+                "'#define kd_grid_width 8' '#define kd_grid_height 8' " +
+                "'static char kd_grid_bits[] = { 0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x00 };' " +
+                "> /root/.kd_grid.xbm; " +
+                "DISPLAY=:1 xsetroot -bitmap /root/.kd_grid.xbm " +
+                "-fg '#1E2430' -bg '#14161B' 2>/dev/null || " +
+                "DISPLAY=:1 xsetroot -solid '#14161B' 2>/dev/null || true",
+            10_000,
         )
         desktopDetail = "Xvfb :1 $DESKTOP_GEOMETRY + openbox (pid ${xvfb?.pid() ?: "?"} / ${openbox?.pid() ?: "?"})"
     }

@@ -109,6 +109,9 @@ class KubeDroidApp : Application() {
                 }.getOrNull() ?: continue
                 if (report.ok) {
                     syncedKey = key
+                    // Releases the opencode/claude spawn gate: the tab
+                    // must never start against a stale port/token file.
+                    SharedBrainSync.markSynced(key)
                 } else {
                     Log.w(TAG, "shared brain sync pending: ${report.skills} / ${report.brain}")
                 }

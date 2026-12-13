@@ -62,6 +62,16 @@ internal fun computeStartRoute(permissionsGranted: Boolean, bootstrapped: Boolea
 }
 
 /**
+ * A sandbox counts as ready when the engine is attached OR bootstrap
+ * finished — device (00:00–00:03): COMPLETE snapshots without a
+ * persisted engine evaluated false here, every cold launch fell through
+ * BOOTSTRAP → `onDone` → PREFLIGHT, and users had to tap Enter workspace
+ * despite permissions + bootstrap being long done.
+ */
+internal fun bootstrappedFrom(enginePresent: Boolean, phaseComplete: Boolean): Boolean =
+    enginePresent || phaseComplete
+
+/**
  * Navigation graph: onboarding -> Linux sandbox bootstrap -> pre-flight
  * home, with Settings as a modal layer above whichever screen is active.
  */
@@ -73,7 +83,11 @@ fun AppRoot(graph: AppGraph, settings: UserSettings) {
                 permissionsGranted = OnboardingGate
                     .missingRequired(graph.permissionChecker.checkAll())
                     .isEmpty(),
-                bootstrapped = SandboxRuntime.state.value.engine != null,
+                bootstrapped = bootstrappedFrom(
+                    enginePresent = SandboxRuntime.state.value.engine != null,
+                    phaseComplete = SandboxRuntime.state.value.phase ==
+                        ai.kubedroid.core.sandbox.BootstrapPhase.COMPLETE,
+                ),
             ),
         )
     }

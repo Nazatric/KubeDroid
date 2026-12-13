@@ -5,10 +5,15 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -17,21 +22,30 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TextRange
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -46,17 +60,26 @@ import kotlinx.coroutines.launch
 /**
  * Touch renderer for a [TerminalSession]: OLED-black canvas, JetBrains
  * Mono cells, pinch zoom (8–20sp, persisted → grid resize → TIOCSWINSZ),
- * tap → SGR 1006, swipe → wheel (mouse mode) or scrollback (else).
+ * tap → focus + IME + SGR 1006, swipe → wheel (mouse mode) or scrollback
+ * (else).
+ *
+ * Input bridge: a 1dp transparent [BasicTextField] overlays the canvas —
+ * every tap runs [TerminalInputBridge.show] so the soft keyboard opens
+ * (device bug: the prompt was untappable), IME/hardware commits are
+ * reduced to exact PTY bytes by [ImeInputReducer], and [TapGuard]
+ * suppresses reflex double-taps from reaching the TUI as double-clicks.
  *
  * Draw model: styled runs per row measured through the text measurer —
  * redraw is output-driven (screenState/scroll/zoom), not a free-running
- * frame loop.
+ * frame loop. Row/run backgrounds overlap by 1px ([TerminalLayout.bgHeight])
+ * so fractional cell metrics never rasterize into grey scanlines.
  */
 @Composable
 fun TerminalCanvas(
     session: TerminalSession,
     modifier: Modifier = Modifier,
     onOpenUrl: ((String) -> Unit)? = null,
+    bridge: TerminalInputBridge = remember { TerminalInputBridge() },
 ) {
     val state by session.emulator.screenState.collectAsState()
     val context = LocalContext.current
@@ -64,6 +87,11 @@ fun TerminalCanvas(
     val prefs = remember { TerminalFontPrefs(context) }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val reducer = remember { ImeInputReducer() }
+    val tapGuard = remember(session) { TapGuard() }
+    var imeField by remember { mutableStateOf(TextFieldValue("")) }
+    SideEffect { bridge.keyboard = keyboard }
 
     var fontSizeSp by remember { mutableFloatStateOf(TerminalLayout.DEFAULT_FONT_SP) }
     LaunchedEffect(Unit) {
@@ -139,85 +167,125 @@ fun TerminalCanvas(
         }
     }
 
-    Canvas(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color.Black)
-            .onSizeChanged { viewport = it }
-            // Tap: SGR 1006 press+release when the TUI asked for mouse
-            // reporting; otherwise pin the scrollback to the live screen.
-            .pointerInput(session, grid, state.sgrMouseModeEnabled, state.mouseTrackingMode) {
-                detectTapGestures { position ->
-                    val cell = TerminalLayout.cellAt(
-                        x = position.x,
-                        y = position.y,
-                        cellWidthPx = cellMetrics.width,
-                        cellHeightPx = cellMetrics.height,
-                        cols = grid.cols,
-                        rows = grid.rows,
-                    ) ?: return@detectTapGestures
-                    // Tap-to-open: an OSC 8 hyperlink or a printed URL
-                    // under the finger wins over SGR reporting (OAuth
-                    // device URLs must be tappable inside the TUI).
-                    val url = session.urlAt(cell.row, cell.col)
-                    if (url != null) {
-                        openUrl?.invoke(url)
-                        return@detectTapGestures
-                    }
-                    val mouseOn = state.sgrMouseModeEnabled &&
-                        state.mouseTrackingMode != MouseTrackingMode.None
-                    if (mouseOn) {
-                        TouchInput.encodeTap(cell.row.toFloat(), cell.col.toFloat(), grid.rows, grid.cols)
-                            ?.let(::sendInput)
-                        TouchInput.encodeRelease(cell.row.toFloat(), cell.col.toFloat(), grid.rows, grid.cols)
-                            ?.let(::sendInput)
-                    } else {
-                        scrollOffset = 0
+    Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .onSizeChanged { viewport = it }
+                // Tap: focus + soft keyboard ALWAYS; SGR 1006 press+release
+                // when the TUI asked for mouse reporting — minus the
+                // reflex double-tap (TapGuard) so no accidental copy.
+                .pointerInput(session, grid, state.sgrMouseModeEnabled, state.mouseTrackingMode) {
+                    detectTapGestures { position ->
+                        val cell = TerminalLayout.cellAt(
+                            x = position.x,
+                            y = position.y,
+                            cellWidthPx = cellMetrics.width,
+                            cellHeightPx = cellMetrics.height,
+                            cols = grid.cols,
+                            rows = grid.rows,
+                        ) ?: return@detectTapGestures
+                        // Device bug 01:17: taps only sent mouse clicks —
+                        // pop the IME so the user can actually type.
+                        bridge.show()
+                        // Tap-to-open: an OSC 8 hyperlink or a printed URL
+                        // under the finger wins over SGR reporting (OAuth
+                        // device URLs must be tappable inside the TUI).
+                        val url = session.urlAt(cell.row, cell.col)
+                        if (url != null) {
+                            openUrl?.invoke(url)
+                            return@detectTapGestures
+                        }
+                        if (!tapGuard.forward(System.currentTimeMillis(), cell.row, cell.col)) {
+                            return@detectTapGestures
+                        }
+                        val mouseOn = state.sgrMouseModeEnabled &&
+                            state.mouseTrackingMode != MouseTrackingMode.None
+                        if (mouseOn) {
+                            TouchInput.encodeTap(cell.row.toFloat(), cell.col.toFloat(), grid.rows, grid.cols)
+                                ?.let(::sendInput)
+                            TouchInput.encodeRelease(cell.row.toFloat(), cell.col.toFloat(), grid.rows, grid.cols)
+                                ?.let(::sendInput)
+                        } else {
+                            scrollOffset = 0
+                        }
                     }
                 }
-            }
-            // Swipe: wheel notches in mouse mode, scrollback otherwise.
-            .pointerInput(session, grid) {
-                var encoder: SwipeWheelEncoder? = null
-                detectDragGestures(
-                    onDragStart = { offset ->
-                        encoder = SwipeWheelEncoder(
-                            slopPx = with(density) { 16.dp.toPx() },
-                            cellHeightPx = cellMetrics.height,
-                        ).also { it.onTouchDown(offset.x, offset.y) }
-                    },
-                    onDrag = { change, _ ->
-                        change.consume()
-                        encoder?.onTouchMove(change.position.x, change.position.y)
-                            ?.forEach(::onWheelNotch)
-                    },
-                    onDragEnd = { encoder?.onTouchUp() },
-                    onDragCancel = { encoder = null },
+                // Swipe: wheel notches in mouse mode, scrollback otherwise.
+                .pointerInput(session, grid) {
+                    var encoder: SwipeWheelEncoder? = null
+                    detectDragGestures(
+                        onDragStart = { offset ->
+                            encoder = SwipeWheelEncoder(
+                                slopPx = with(density) { 16.dp.toPx() },
+                                cellHeightPx = cellMetrics.height,
+                            ).also { it.onTouchDown(offset.x, offset.y) }
+                        },
+                        onDrag = { change, _ ->
+                            change.consume()
+                            encoder?.onTouchMove(change.position.x, change.position.y)
+                                ?.forEach(::onWheelNotch)
+                        },
+                        onDragEnd = { encoder?.onTouchUp() },
+                        onDragCancel = { encoder = null },
+                    )
+                }
+                // Pinch zoom: 8–20sp persisted, feeding the resize effect.
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, _, zoom, _ ->
+                        if (zoom != 1f) {
+                            fontSizeSp = TerminalLayout.clampFontSp(fontSizeSp * zoom)
+                        }
+                    }
+                },
+        ) {
+            val visibleRows = windowRows(state, grid.rows, scrollOffset)
+            visibleRows.forEachIndexed { index, row ->
+                drawRow(
+                    row = row,
+                    screenRow = index,
+                    state = state,
+                    cellMetrics = cellMetrics,
+                    grid = grid,
+                    textMeasurer = textMeasurer,
+                    regularStyle = regularStyle,
+                    boldStyle = boldStyle,
+                    scrollAtBottom = scrollOffset == 0,
                 )
             }
-            // Pinch zoom: 8–20sp persisted, feeding the resize effect.
-            .pointerInput(Unit) {
-                detectTransformGestures { _, _, zoom, _ ->
-                    if (zoom != 1f) {
-                        fontSizeSp = TerminalLayout.clampFontSp(fontSizeSp * zoom)
-                    }
+        }
+
+        // Hidden IME bridge: focusable, transparent, 1dp — commits flow
+        // through ImeInputReducer straight to the PTY as UTF-8 bytes.
+        BasicTextField(
+            value = imeField,
+            onValueChange = { raw ->
+                val composing = raw.composing.start != raw.composing.end
+                val payload = reducer.onValueChange(raw.text, composing)
+                if (!payload.isNullOrEmpty()) sendInput(payload)
+                imeField = if (composing) {
+                    raw
+                } else {
+                    TextFieldValue(
+                        text = reducer.sent,
+                        selection = TextRange(reducer.sent.length),
+                    )
                 }
             },
-    ) {
-        val visibleRows = windowRows(state, grid.rows, scrollOffset)
-        visibleRows.forEachIndexed { index, row ->
-            drawRow(
-                row = row,
-                screenRow = index,
-                state = state,
-                cellMetrics = cellMetrics,
-                grid = grid,
-                textMeasurer = textMeasurer,
-                regularStyle = regularStyle,
-                boldStyle = boldStyle,
-                scrollAtBottom = scrollOffset == 0,
-            )
-        }
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .size(1.dp)
+                .focusRequester(bridge.focusRequester)
+                .onFocusChanged { focusState ->
+                    if (!focusState.isFocused) bridge.onFocusLost()
+                },
+            textStyle = TextStyle(color = Color.Transparent, fontSize = 1.sp),
+            cursorBrush = SolidColor(Color.Transparent),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Text,
+                imeAction = ImeAction.None,
+            ),
+        )
     }
 }
 
@@ -252,7 +320,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawRow(
     boldStyle: TextStyle,
     scrollAtBottom: Boolean,
 ) {
-    val top = screenRow * cellMetrics.height
+    val top = TerminalLayout.bgTop(screenRow, cellMetrics.height)
     var runStart = 0
     while (runStart < row.size) {
         val head = row[runStart]
@@ -281,10 +349,15 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawRow(
             Color(fgRgb or 0xFF000000.toInt())
         }
         if (bgRgb != TerminalColor.TRANSPARENT_RGB) {
+            // +1px overlap (bgHeight/bgWidth): fractional cell metrics
+            // must never leave a subpixel gap for OLED scanlines.
             drawRect(
                 color = Color(bgRgb or 0xFF000000.toInt()),
                 topLeft = Offset(runStart * cellMetrics.width, top),
-                size = Size((runEnd - runStart) * cellMetrics.width, cellMetrics.height),
+                size = Size(
+                    TerminalLayout.bgWidth(runEnd - runStart, cellMetrics.width),
+                    TerminalLayout.bgHeight(cellMetrics.height),
+                ),
             )
         }
         val layout = textMeasurer.measure(

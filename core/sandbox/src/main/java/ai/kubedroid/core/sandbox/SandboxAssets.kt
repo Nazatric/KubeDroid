@@ -93,6 +93,9 @@ object SandboxAssets {
     val CORE_PACKAGES = listOf(
         "python3", "git", "ripgrep", "curl", "jq",
         "xvfb", "openbox", "xdotool", "scrot", "ca-certificates",
+        // xsetroot paints the #14161B desktop backdrop (device: pure
+        // black root when this was missing from the minimal rootfs).
+        "x11-xserver-utils",
         // M4: `zstd` writes snapshots; screenshots run through scrot.
         "zstd",
     )

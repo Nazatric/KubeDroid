@@ -7,6 +7,20 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
+ * Process-wide PTY handle allocator. Every [SessionPtyBackend] instance
+ * shares it: each tab builds its own backend, and per-instance counters
+ * all restarted at 1 — the second tab (or a tab re-created after
+ * navigating to Settings) re-spawned `term-1` and the daemon refused it
+ * with `pty already running: term-1` (device 01:57–02:34).
+ */
+internal object PtyNames {
+    private val counter = AtomicInteger(1)
+
+    /** Fresh unique handle for one PTY (`term-1`, `term-2`, …). */
+    fun nextHandle(): Int = counter.getAndIncrement()
+}
+
+/**
  * [PtyBackend] over the ONE guest session's `pty_*` channel.
  *
  * The M6 lease forbids a second engine exec while the multiplexer owns the
@@ -21,7 +35,6 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class SessionPtyBackend(private val session: GuestSession) : PtyBackend {
 
-    private val nextHandle = AtomicInteger(1)
     private val handles = ConcurrentHashMap<Int, String>()
     private val nameByPid = ConcurrentHashMap<Int, String>()
 
@@ -39,7 +52,7 @@ class SessionPtyBackend(private val session: GuestSession) : PtyBackend {
             val idx = entry.indexOf('=')
             if (idx <= 0) null else entry.substring(0, idx) to entry.substring(idx + 1)
         }.toMap()
-        val handle = nextHandle.getAndIncrement()
+        val handle = PtyNames.nextHandle()
         val name = "term-$handle"
         val pid = session.ptySpawn(
             name = name,
