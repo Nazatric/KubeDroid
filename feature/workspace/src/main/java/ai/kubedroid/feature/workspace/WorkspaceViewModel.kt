@@ -49,6 +49,11 @@ class WorkspaceViewModel(
     private val _error = MutableStateFlow<WorkspaceError?>(null)
     val error: StateFlow<WorkspaceError?> = _error.asStateFlow()
 
+    // P2: live-catalog refresh status ("Could not refresh Gemini
+    // models: HTTP 401") shown with a Retry in the Models sheet.
+    private val _modelCatalogStatus = MutableStateFlow<String?>(null)
+    val modelCatalogStatus: StateFlow<String?> = _modelCatalogStatus.asStateFlow()
+
     private var paths: SandboxPaths? = null
     private val adapters = mutableMapOf<EngineId, AgentEngine>()
 
@@ -309,6 +314,15 @@ class WorkspaceViewModel(
             runCatching { ai.kubedroid.core.agentbridge.FreeModelCatalog.fetch() }
                 .getOrDefault(emptyList())
         }
+        // P2: LIVE per-key catalogs are the primary source — each
+        // configured provider's real /models endpoint is queried with
+        // the actual credential (Google v1beta, OpenAI/DeepSeek/
+        // OpenRouter/Custom Bearer, Anthropic x-api-key). Failures keep
+        // the last successful list and surface a Retry status line.
+        val live = runCatching {
+            ai.kubedroid.core.agentbridge.LiveModelCatalog.refresh(vault)
+        }.getOrDefault(emptyList())
+        _modelCatalogStatus.value = ai.kubedroid.core.agentbridge.LiveModelCatalog.statusLine()
         // P1.3: curated fallback for every configured API key — the
         // picker keeps a `Gemini (API)` group even while the restarted
         // serve boots or the live endpoint is unreachable; live entries
@@ -316,13 +330,35 @@ class WorkspaceViewModel(
         val curated = runCatching {
             ai.kubedroid.core.agentbridge.ConfiguredProviderCatalog.forVault(vault)
         }.getOrDefault(emptyList())
-        if (engineModels.isEmpty() && free.isEmpty() && curated.isEmpty()) return
+        if (engineModels.isEmpty() && free.isEmpty() && curated.isEmpty() && live.isEmpty()) return
         // P0-4 dedupe + P1.2 engine/auth + P1.3 curated/API headers —
-        // one pure, tested merge (ModelMerge.kt).
+        // one pure, tested merge (ModelMerge.kt). Live beats curated.
         chat.setModels(
-            mergeModelLists(engineModels, free, curated),
+            mergeModelLists(engineModels, free, live + curated),
             chat.state.value.selectedModel,
         )
+    }
+
+    /** P2: Retry button on the Models sheet status line. */
+    fun retryModelCatalog() {
+        viewModelScope.launch(crashHandler) {
+            val adapter = currentEngineId?.let { adapters[it] }
+            if (adapter != null) {
+                refreshModels(adapter)
+            } else {
+                val live = runCatching {
+                    ai.kubedroid.core.agentbridge.LiveModelCatalog.refresh(vault)
+                }.getOrDefault(emptyList())
+                _modelCatalogStatus.value =
+                    ai.kubedroid.core.agentbridge.LiveModelCatalog.statusLine()
+                if (live.isNotEmpty()) {
+                    chat.setModels(
+                        mergeModelLists(emptyList(), emptyList(), live),
+                        chat.state.value.selectedModel,
+                    )
+                }
+            }
+        }
     }
 
     private suspend fun ensureAdapter(target: EngineId): AgentEngine? {

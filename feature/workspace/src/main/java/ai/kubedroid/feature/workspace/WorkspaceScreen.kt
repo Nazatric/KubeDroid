@@ -242,6 +242,8 @@ fun WorkspaceScreen(
                 selected = state.selectedModel,
                 onSelect = viewModel::onModelPicked,
                 onClose = { viewModel.chat.openSheet(null) },
+                catalogStatus = viewModel.modelCatalogStatus.collectAsStateWithLifecycle().value,
+                onRetryCatalog = viewModel::retryModelCatalog,
             )
         }
         WorkspaceUiState.Sheet.SLASH -> ModalBottomSheet(
@@ -331,16 +333,26 @@ private fun WorkspaceEmptyState(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // P2: the REAL official OpenCode geometric wordmark (converted
-        // from anomalyco/opencode .github/assets/logo-ornate-dark.svg by
-        // scripts/svg2vd.py) — never generic KUBEDROID text.
-        Image(
-            painter = painterResource(
-                ai.kubedroid.core.design.R.drawable.brand_opencode_wordmark,
-            ),
-            contentDescription = "OpenCode",
-            modifier = Modifier.width(200.dp),
-        )
+        // P2 A3: the hero logo follows the ACTIVE ENGINE — OpenCode
+        // keeps the REAL official geometric wordmark (anomalyco repo
+        // via scripts/svg2vd.py); Claude Code shows the official Claude
+        // mark with its own title. Never generic KUBEDROID text.
+        val heroIcon = heroIconFor(engineLabel)
+        if (heroIcon != null) {
+            Image(
+                painter = painterResource(heroIcon),
+                contentDescription = engineLabel,
+                modifier = Modifier.size(72.dp),
+            )
+        } else {
+            Image(
+                painter = painterResource(
+                    ai.kubedroid.core.design.R.drawable.brand_opencode_wordmark,
+                ),
+                contentDescription = "OpenCode",
+                modifier = Modifier.width(200.dp),
+            )
+        }
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = engineLabel.ifBlank { stringResource(R.string.engine_opencode) },

@@ -649,11 +649,14 @@ private fun ProvidersContent(
         ProviderKeyDialog(
             option = option,
             vault = vault,
-            onDone = { _ ->
-                // Single-writer badge: close ALWAYS re-reads the vault —
-                // after a save the key is there (stays Configured); after
-                // a cancel the previous truth is unchanged. No puts.
-                scope.launch { badges.refresh() }
+            onDone = { saved ->
+                // P2 (video_1.mp4 00:28–00:38): CANCEL must not touch the
+                // badge at all — no vault re-read, so no window for a
+                // transient keychain miss to flip Configured → Not set.
+                // Only a real SAVE re-reads the vault to confirm truth.
+                if (saved) {
+                    scope.launch { badges.refresh() }
+                }
                 editing = null
             },
         )

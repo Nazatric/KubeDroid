@@ -319,8 +319,9 @@ class OpenCodeAdapter(
             val result = runCatching { transport.get(baseUrl + path, headers) }.getOrNull()
                 ?: continue
             if (result.status !in 200..299) continue
-            val element = runCatching { json.parseToJsonElement(result.body) }.getOrNull()
-                ?: continue
+            val element = runCatching {
+                OpenCodeProtocol.unwrapData(json.parseToJsonElement(result.body))
+            }.getOrNull() ?: continue
             if (element is JsonObject) {
                 for ((key, value) in element) merged.putIfAbsent(key, value)
             }
@@ -354,7 +355,9 @@ class OpenCodeAdapter(
         if (result.status !in 200..299) {
             error("POST /session HTTP ${result.status}: ${result.body.take(300)}")
         }
-        val parsed = runCatching { json.parseToJsonElement(result.body).jsonObject }.getOrNull()
+        val parsed = runCatching {
+            OpenCodeProtocol.unwrapData(json.parseToJsonElement(result.body)).jsonObject
+        }.getOrNull()
         val sessionId = parsed?.string("id") ?: parsed?.string("sessionID")
             ?: error("POST /session response has no id: ${result.body.take(300)}")
         sessionId
@@ -588,7 +591,7 @@ class OpenCodeAdapter(
         }
         val ok = result ?: return@withContext Health.Down(down)
         val version = runCatching {
-            json.parseToJsonElement(ok.body).jsonObject.string("version")
+            OpenCodeProtocol.unwrapData(json.parseToJsonElement(ok.body)).jsonObject.string("version")
         }.getOrNull() ?: "unknown"
         val notes = listOfNotNull(providerConfigNote, sharedBrainNote)
             .filter { it.isNotBlank() }

@@ -218,6 +218,16 @@ private fun ModelPill(
         FilterChip(
             selected = true,
             onClick = onClick,
+            // P2 A3: the REAL provider brand mark on the model pill.
+            leadingIcon = model?.let { providerIconFor(it.provider) }?.let { icon ->
+                {
+                    Icon(
+                        painter = painterResource(icon),
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            },
             label = {
                 Text(
                     text = label,

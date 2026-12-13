@@ -2,6 +2,7 @@ package ai.kubedroid.feature.settings
 
 import ai.kubedroid.core.data.InMemorySecretVault
 import ai.kubedroid.core.data.ProviderKeyEvents
+import ai.kubedroid.core.data.SecretVault
 import ai.kubedroid.core.data.VaultKeys
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -72,6 +73,68 @@ class ProviderBadgeStateTest {
         vault.delete(VaultKeys.GEMINI_API_KEY)
         badges.refresh()
         assertFalse(badges.configured.first()[VaultKeys.GEMINI_API_KEY] == true)
+    }
+
+    @Test
+    fun `gemini badge survives open then dismiss — Configured stays true`() = runTest {
+        // P2 demanded contract (video_1.mp4 00:28–00:38):
+        // openDialog("gemini") -> dismissDialog() -> badge == true.
+        val vault = InMemorySecretVault()
+        vault.set(VaultKeys.GEMINI_API_KEY, "device-key-123")
+        val badges = ProviderBadgeState(vault, listOf(gemini))
+        badges.start(backgroundScope)
+        advanceUntilIdle()
+        assertEquals(
+            "precondition: badge configured",
+            mapOf(VaultKeys.GEMINI_API_KEY to true),
+            badges.configured.value,
+        )
+
+        // openDialog: the dialog only READS the key — no mutation.
+        val read = vault.get(VaultKeys.GEMINI_API_KEY)
+        assertEquals("device-key-123", read)
+
+        // dismissDialog(cancel): the fixed screen path performs NO
+        // refresh at all; belt-and-braces, even a stray close-time
+        // refresh re-reads the same vault and must stay Configured.
+        badges.refresh()
+        assertEquals(
+            "cancel/dismiss must never flip Configured → Not set",
+            mapOf(VaultKeys.GEMINI_API_KEY to true),
+            badges.configured.value,
+        )
+    }
+
+    @Test
+    fun `a transient keychain read failure never flips Configured to Not set`() = runTest {
+        val backing = InMemorySecretVault()
+        backing.set(VaultKeys.GEMINI_API_KEY, "device-key-123")
+        var failReads = false
+        val flaky = object : SecretVault {
+            override suspend fun get(key: String): String? {
+                if (failReads) {
+                    throw java.security.GeneralSecurityException(
+                        "crypto: failed to load secret",
+                    )
+                }
+                return backing.get(key)
+            }
+
+            override suspend fun set(key: String, value: String) = backing.set(key, value)
+            override suspend fun delete(key: String) = backing.delete(key)
+        }
+        val badges = ProviderBadgeState(flaky, listOf(gemini))
+        badges.refresh()
+        assertEquals(mapOf(VaultKeys.GEMINI_API_KEY to true), badges.configured.value)
+
+        // The exact device failure mode: the read throws mid-refresh.
+        failReads = true
+        badges.refresh()
+        assertEquals(
+            "throwing keychain read must keep the previous truth",
+            mapOf(VaultKeys.GEMINI_API_KEY to true),
+            badges.configured.value,
+        )
     }
 
     @Test

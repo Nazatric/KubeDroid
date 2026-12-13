@@ -37,9 +37,16 @@ class ProviderBadgeState(
 
     /** The ONLY writer: reads every option back from the vault. */
     suspend fun refresh() {
+        val previous = _configured.value
         val next = LinkedHashMap<String, Boolean>(options.size)
         for (option in options) {
-            next[option.key] = ProviderConfigRules.isConfigured(vault, option.key, option.custom)
+            // P2 (video_1.mp4 00:28–00:38): a transient keychain read
+            // failure (logcat: "crypto: failed to load secret") must
+            // NEVER flip a real Configured → Not set — keep the last
+            // known truth instead; only a successful read may change it.
+            next[option.key] = runCatching {
+                ProviderConfigRules.isConfigured(vault, option.key, option.custom)
+            }.getOrDefault(previous[option.key] ?: false)
         }
         _configured.value = next
     }

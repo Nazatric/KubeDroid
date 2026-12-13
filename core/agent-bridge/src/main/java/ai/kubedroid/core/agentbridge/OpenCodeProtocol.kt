@@ -40,6 +40,26 @@ object OpenCodeProtocol {
         mapOf("Authorization" to basicAuth(password), "Content-Type" to "application/json")
 
     /**
+     * P2 device (video_1.mp4 00:54): OpenCode v2.5.1 wraps REST JSON
+     * responses inside `{"data": ...}` — not just SSE events. Reading
+     * top-level `id` threw `POST /session response has no id` and broke
+     * session creation, model discovery and every model tap.
+     *
+     * Unwraps `{"data": X}` → `X` (looping while the wrapper repeats)
+     * and passes anything else through untouched, so older/unwrapped
+     * builds keep working.
+     */
+    fun unwrapData(element: JsonElement): JsonElement {
+        var current = element
+        while (current is JsonObject && current.containsKey("data")) {
+            val inner = current["data"] ?: break
+            if (inner === current) break
+            current = inner
+        }
+        return current
+    }
+
+    /**
      * P1.5-b1 (device `POST /session HTTP 405`): OpenCode v2.5.1 serves
      * its Web-UI SPA on `/` and answers **`200 OK text/html`** to ANY
      * unknown unprefixed GET route — a bare `status in 200..299` check

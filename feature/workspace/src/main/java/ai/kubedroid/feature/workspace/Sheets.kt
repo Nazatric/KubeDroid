@@ -2,6 +2,7 @@ package ai.kubedroid.feature.workspace
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,6 +43,9 @@ fun ModelSheetContent(
     selected: ModelRef?,
     onSelect: (ModelRef) -> Unit,
     onClose: () -> Unit,
+    // P2: live-catalog failure line + Retry (never silently fake).
+    catalogStatus: String? = null,
+    onRetryCatalog: () -> Unit = {},
 ) {
     var query by remember { mutableStateOf("") }
     val needle = query.trim().lowercase()
@@ -68,6 +72,24 @@ fun ModelSheetContent(
             )
             TextButton(onClick = onClose) {
                 Text(stringResource(R.string.action_close))
+            }
+        }
+        if (catalogStatus != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    text = catalogStatus,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onRetryCatalog) {
+                    Text(stringResource(R.string.sheet_models_retry))
+                }
             }
         }
         OutlinedTextField(
@@ -103,12 +125,26 @@ fun ModelSheetContent(
                 .groupBy { it.groupLabel ?: it.provider }
             for ((provider, providerModels) in grouped) {
                 item(key = "header-$provider") {
-                    Text(
-                        text = provider.ifEmpty { stringResource(R.string.sheet_models_default_provider) },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                    // P2 A3: real provider brand mark beside every section.
+                    val headerIcon = providerModels.firstOrNull()?.let { providerIconFor(it.provider) }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                    )
+                    ) {
+                        if (headerIcon != null) {
+                            Image(
+                                painter = painterResource(headerIcon),
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                        }
+                        Text(
+                            text = provider.ifEmpty { stringResource(R.string.sheet_models_default_provider) },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
                 items(items = providerModels, key = { "${it.provider}/${it.id}" }) { model ->
                     val levels = FreeModelCatalog.thinkingLevels(model)
