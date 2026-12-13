@@ -161,7 +161,7 @@ fun TerminalCanvas(
                     // device URLs must be tappable inside the TUI).
                     val url = session.urlAt(cell.row, cell.col)
                     if (url != null) {
-                        openUrl.value?.invoke(url)
+                        openUrl?.invoke(url)
                         return@detectTapGestures
                     }
                     val mouseOn = state.sgrMouseModeEnabled &&
