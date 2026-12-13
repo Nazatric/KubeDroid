@@ -19,8 +19,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,7 +29,6 @@ import androidx.compose.ui.unit.sp
 import ai.kubedroid.core.terminal.KeysRowKey
 import ai.kubedroid.core.terminal.KeysRowState
 import ai.kubedroid.core.terminal.TerminalSession
-import com.johnan.terminal.core.TerminalCell
 
 /** Pills of the quick bar — one entry per TUI action. */
 enum class QuickPill { MODELS, CONNECT, BUILD_PLAN, THINKING, COMMANDS, SESSIONS, ATTACH, COPY, KEYS }
@@ -121,8 +118,7 @@ internal fun TerminalCopySheet(
     onCopyAll: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val screen by session.emulator.screenState.collectAsState()
-    val transcript = remember(screen) { buildTranscript(screen.scrollback, screen.rows) }
+    val transcript = remember(session) { session.transcript() }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -158,21 +154,6 @@ internal fun TerminalCopySheet(
         }
     }
 }
-
-/** Plain-text rendering of scrollback + visible rows (wide spacers dropped). */
-internal fun buildTranscript(
-    scrollback: List<Array<TerminalCell>>,
-    rows: List<Array<TerminalCell>>,
-): String = buildString {
-    fun appendRow(row: Array<TerminalCell>) {
-        row.joinTo(this, separator = "") { cell ->
-            if (cell.isWideSpacer) "" else cell.glyphString()
-        }
-        append('\n')
-    }
-    scrollback.forEach(::appendRow)
-    rows.forEach(::appendRow)
-}.trimEnd()
 
 @Composable
 private fun QuickPill.labelRes(): Int = when (this) {

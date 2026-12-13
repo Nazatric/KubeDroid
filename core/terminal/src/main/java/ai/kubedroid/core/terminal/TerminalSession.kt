@@ -104,6 +104,31 @@ class TerminalSession(
         _isRunning.value = false
     }
 
+    /** Current DECCKM state — the keys-row arrow encoding. */
+    fun applicationCursorKeys(): Boolean =
+        emulator.screenState.value.applicationCursorKeysEnabled
+
+    /** Bracketed-paste wrapping when the TUI has ?2004h enabled. */
+    fun formatPaste(text: String): String = emulator.formatPaste(text)
+
+    /**
+     * Plain-text rendering of scrollback + visible rows for the copy
+     * sheet — keeps the kmp cell types inside this module.
+     */
+    fun transcript(): String {
+        val state = emulator.snapshotScreenState()
+        fun appendRow(row: Array<com.johnan.terminal.core.TerminalCell>, into: StringBuilder) {
+            row.joinTo(into, separator = "") { cell ->
+                if (cell.isWideSpacer) "" else cell.glyphString()
+            }
+            into.append('\n')
+        }
+        return buildString {
+            state.scrollback.forEach { appendRow(it, this) }
+            state.rows.forEach { appendRow(it, this) }
+        }.trimEnd()
+    }
+
     /** Sends UTF-8 [text] to the PTY master, looping on short writes. */
     suspend fun writeText(text: String) = write(text.toByteArray(Charsets.UTF_8))
 

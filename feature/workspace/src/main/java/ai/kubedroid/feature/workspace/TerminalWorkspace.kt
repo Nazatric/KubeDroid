@@ -197,7 +197,7 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
             runCatching {
                 val path = doAttach(context.contentResolver, uri)
                 val target = tabs.firstOrNull { it.id == activeId }?.session ?: return@runCatching
-                val payload = target.emulator.formatPaste("@$path ")
+                val payload = target.formatPaste("@$path ")
                 target.writeText(payload)
             }.onFailure { failure ->
                 attachError = failure.message ?: "attach failed"
@@ -300,16 +300,14 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
             val session = activeSession
             TerminalKeysRow(
                 state = keysState,
-                applicationCursor = {
-                    session.emulator.screenState.value.applicationCursorKeysEnabled
-                },
+                applicationCursor = { session.applicationCursorKeys() },
                 onSequence = { sequence ->
                     scope.launch { runCatching { session.writeText(sequence) } }
                 },
                 onPaste = {
                     val pasted = clipboard.getText()?.text
                     if (!pasted.isNullOrEmpty()) {
-                        val payload = session.emulator.formatPaste(pasted)
+                        val payload = session.formatPaste(pasted)
                         scope.launch { runCatching { session.writeText(payload) } }
                     }
                 },
