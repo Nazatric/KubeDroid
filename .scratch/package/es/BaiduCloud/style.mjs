@@ -1,0 +1,12 @@
+//#region src/BaiduCloud/style.ts
+const TITLE = "BaiduCloud";
+const COMBINE_TEXT_MULTIPLE = .8;
+const COMBINE_SPACE_MULTIPLE = .15;
+const COLOR_PRIMARY = "#2468f2";
+const AVATAR_BACKGROUND = COLOR_PRIMARY;
+const AVATAR_COLOR = "#fff";
+const AVATAR_ICON_MULTIPLE = .75;
+//#endregion
+export { AVATAR_BACKGROUND, AVATAR_COLOR, AVATAR_ICON_MULTIPLE, COLOR_PRIMARY, COMBINE_SPACE_MULTIPLE, COMBINE_TEXT_MULTIPLE, TITLE };
+
+//# sourceMappingURL=style.mjs.map

@@ -1,0 +1,12 @@
+//#region src/AgentVoice/style.ts
+const TITLE = "AgentVoice";
+const COLOR_PRIMARY = "#0f6fff";
+const COMBINE_TEXT_MULTIPLE = .85;
+const COMBINE_SPACE_MULTIPLE = .2;
+const AVATAR_BACKGROUND = COLOR_PRIMARY;
+const AVATAR_COLOR = "#ffffff";
+const AVATAR_ICON_MULTIPLE = .7;
+//#endregion
+export { AVATAR_BACKGROUND, AVATAR_COLOR, AVATAR_ICON_MULTIPLE, COLOR_PRIMARY, COMBINE_SPACE_MULTIPLE, COMBINE_TEXT_MULTIPLE, TITLE };
+
+//# sourceMappingURL=style.mjs.map

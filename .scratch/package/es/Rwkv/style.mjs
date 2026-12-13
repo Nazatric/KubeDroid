@@ -1,0 +1,13 @@
+//#region src/Rwkv/style.ts
+const TITLE = "RWKV";
+const COMBINE_TEXT_MULTIPLE = .75;
+const COMBINE_SPACE_MULTIPLE = .3;
+const COLOR_PRIMARY = "#3431C3";
+const COLOR_GRADIENT = "linear-gradient(to left, #1D1A5C, #3431C3, #7361F7)";
+const AVATAR_BACKGROUND = COLOR_PRIMARY;
+const AVATAR_COLOR = "#fff";
+const AVATAR_ICON_MULTIPLE = .6;
+//#endregion
+export { AVATAR_BACKGROUND, AVATAR_COLOR, AVATAR_ICON_MULTIPLE, COLOR_GRADIENT, COLOR_PRIMARY, COMBINE_SPACE_MULTIPLE, COMBINE_TEXT_MULTIPLE, TITLE };
+
+//# sourceMappingURL=style.mjs.map

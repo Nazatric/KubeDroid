@@ -1,0 +1,13 @@
+//#region src/Hailuo/style.ts
+const TITLE = "Hailuo";
+const COMBINE_TEXT_MULTIPLE = .8;
+const COMBINE_SPACE_MULTIPLE = .25;
+const COLOR_PRIMARY = "#fff";
+const COLOR_GRADIENT = "linear-gradient(135deg, #FFAB0C, #FF5538, #E9405D, #D266DA, #D584EF)";
+const AVATAR_BACKGROUND = COLOR_PRIMARY;
+const AVATAR_COLOR = "#fff";
+const AVATAR_ICON_MULTIPLE = .75;
+//#endregion
+export { AVATAR_BACKGROUND, AVATAR_COLOR, AVATAR_ICON_MULTIPLE, COLOR_GRADIENT, COLOR_PRIMARY, COMBINE_SPACE_MULTIPLE, COMBINE_TEXT_MULTIPLE, TITLE };
+
+//# sourceMappingURL=style.mjs.map

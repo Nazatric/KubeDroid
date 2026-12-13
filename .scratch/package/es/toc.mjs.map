@@ -1,0 +1,1 @@
+{"version":3,"file":"toc.mjs","names":["data"],"sources":["../src/toc.ts"],"sourcesContent":["import data from './toc.json';\nimport type { IconToc } from './types/toc';\n\nconst toc: IconToc[] = data as IconToc[];\n\nexport { toc };\n\nexport type { IconToc } from './types/toc';\n"],"mappings":";;AAGA,MAAM,MAAiBA"}

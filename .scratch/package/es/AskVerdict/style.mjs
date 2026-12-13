@@ -1,0 +1,12 @@
+//#region src/AskVerdict/style.ts
+const TITLE = "AskVerdict";
+const COMBINE_TEXT_MULTIPLE = .6;
+const COMBINE_SPACE_MULTIPLE = .2;
+const COLOR_PRIMARY = "#E8A317";
+const AVATAR_BACKGROUND = "#0f0d08";
+const AVATAR_COLOR = COLOR_PRIMARY;
+const AVATAR_ICON_MULTIPLE = .75;
+//#endregion
+export { AVATAR_BACKGROUND, AVATAR_COLOR, AVATAR_ICON_MULTIPLE, COLOR_PRIMARY, COMBINE_SPACE_MULTIPLE, COMBINE_TEXT_MULTIPLE, TITLE };
+
+//# sourceMappingURL=style.mjs.map

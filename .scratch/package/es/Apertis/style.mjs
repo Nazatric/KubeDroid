@@ -1,0 +1,12 @@
+//#region src/Apertis/style.ts
+const TITLE = "Apertis";
+const COMBINE_TEXT_MULTIPLE = .9;
+const COMBINE_SPACE_MULTIPLE = .3;
+const COLOR_PRIMARY = "#0d9488";
+const AVATAR_BACKGROUND = "#000";
+const AVATAR_COLOR = COLOR_PRIMARY;
+const AVATAR_ICON_MULTIPLE = .7;
+//#endregion
+export { AVATAR_BACKGROUND, AVATAR_COLOR, AVATAR_ICON_MULTIPLE, COLOR_PRIMARY, COMBINE_SPACE_MULTIPLE, COMBINE_TEXT_MULTIPLE, TITLE };
+
+//# sourceMappingURL=style.mjs.map

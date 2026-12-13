@@ -1,0 +1,58 @@
+"use client";
+import { TITLE } from "../style.mjs";
+import { memo } from "react";
+import { jsx, jsxs } from "react/jsx-runtime";
+//#region src/Inceptron/components/Color.tsx
+const Icon = memo(({ size = "1em", style, ...rest }) => {
+	return /* @__PURE__ */ jsxs("svg", {
+		height: size,
+		style: {
+			flex: "none",
+			lineHeight: 1,
+			...style
+		},
+		viewBox: "0 0 24 24",
+		width: size,
+		xmlns: "http://www.w3.org/2000/svg",
+		...rest,
+		children: [
+			/* @__PURE__ */ jsx("title", { children: TITLE }),
+			/* @__PURE__ */ jsx("path", {
+				d: "m0 13.955 7.608-7.077H17.68l-7.607 7.077z",
+				fill: "#eb048e"
+			}),
+			/* @__PURE__ */ jsx("path", {
+				d: "M17.68 6.878v7.077h-7.607z",
+				fill: "#1d1d9e"
+			}),
+			/* @__PURE__ */ jsx("path", {
+				d: "M17.68 13.955v2.222l-7.685 7.148h-.042v-9.267l.119-.103z",
+				fill: "#eb048e"
+			}),
+			/* @__PURE__ */ jsx("path", {
+				d: "M10.073 13.955 0 23.325v-9.37zm7.607 2.221v7.116l-.043.04h-7.65z",
+				fill: "#1d1d9e"
+			}),
+			/* @__PURE__ */ jsx("path", {
+				d: "M0 6.879 6.311 1h7.608L7.608 6.879z",
+				fill: "#2cf0ff"
+			}),
+			/* @__PURE__ */ jsx("path", {
+				d: "M8.98 5.601 13.92 1H24l-4.947 4.601z",
+				fill: "#eb048e"
+			}),
+			/* @__PURE__ */ jsx("path", {
+				d: "M7.608 6.878 0 13.955V6.878z",
+				fill: "#1d1d9e"
+			}),
+			/* @__PURE__ */ jsx("path", {
+				d: "M9.953 14.059v9.266H0zm7.727-7.18 6.312-5.871v16.414l-6.312 5.871z",
+				fill: "#2cf0ff"
+			})
+		]
+	});
+});
+//#endregion
+export { Icon as default };
+
+//# sourceMappingURL=Color.mjs.map

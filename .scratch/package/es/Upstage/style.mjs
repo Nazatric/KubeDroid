@@ -1,0 +1,13 @@
+//#region src/Upstage/style.ts
+const TITLE = "Upsate";
+const COMBINE_TEXT_MULTIPLE = 1;
+const COMBINE_SPACE_MULTIPLE = .15;
+const COLOR_PRIMARY = "#908AF9";
+const COLOR_GRADIENT = "linear-gradient(to bottom, #AEBCFE,  #805DFA)";
+const AVATAR_BACKGROUND = COLOR_GRADIENT;
+const AVATAR_COLOR = "#fff";
+const AVATAR_ICON_MULTIPLE = .6;
+//#endregion
+export { AVATAR_BACKGROUND, AVATAR_COLOR, AVATAR_ICON_MULTIPLE, COLOR_GRADIENT, COLOR_PRIMARY, COMBINE_SPACE_MULTIPLE, COMBINE_TEXT_MULTIPLE, TITLE };
+
+//# sourceMappingURL=style.mjs.map

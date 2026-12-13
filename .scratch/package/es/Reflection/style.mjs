@@ -1,0 +1,12 @@
+//#region src/Reflection/style.ts
+const TITLE = "Reflection";
+const COMBINE_TEXT_MULTIPLE = .48;
+const COMBINE_SPACE_MULTIPLE = .14;
+const COLOR_PRIMARY = "#1E3207";
+const AVATAR_BACKGROUND = "#F8F6F0";
+const AVATAR_COLOR = "#1E3207";
+const AVATAR_ICON_MULTIPLE = .8;
+//#endregion
+export { AVATAR_BACKGROUND, AVATAR_COLOR, AVATAR_ICON_MULTIPLE, COLOR_PRIMARY, COMBINE_SPACE_MULTIPLE, COMBINE_TEXT_MULTIPLE, TITLE };
+
+//# sourceMappingURL=style.mjs.map

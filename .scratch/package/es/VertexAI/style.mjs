@@ -1,0 +1,12 @@
+//#region src/VertexAI/style.ts
+const TITLE = "VertexAI";
+const COMBINE_TEXT_MULTIPLE = .6;
+const COMBINE_SPACE_MULTIPLE = .2;
+const COLOR_PRIMARY = "#4285F4";
+const AVATAR_BACKGROUND = COLOR_PRIMARY;
+const AVATAR_COLOR = "#fff";
+const AVATAR_ICON_MULTIPLE = .6;
+//#endregion
+export { AVATAR_BACKGROUND, AVATAR_COLOR, AVATAR_ICON_MULTIPLE, COLOR_PRIMARY, COMBINE_SPACE_MULTIPLE, COMBINE_TEXT_MULTIPLE, TITLE };
+
+//# sourceMappingURL=style.mjs.map

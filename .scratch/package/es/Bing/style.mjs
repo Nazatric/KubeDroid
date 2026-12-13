@@ -1,0 +1,13 @@
+//#region src/Bing/style.ts
+const TITLE = "Bing";
+const COMBINE_TEXT_MULTIPLE = .8;
+const COMBINE_SPACE_MULTIPLE = .1;
+const COLOR_PRIMARY = "#174ae4";
+const COLOR_GRADIENT = "linear-gradient(130deg, #2870EA 20%, #1B4AEF 77.5%)";
+const AVATAR_BACKGROUND = COLOR_GRADIENT;
+const AVATAR_COLOR = "#fff";
+const AVATAR_ICON_MULTIPLE = .7;
+//#endregion
+export { AVATAR_BACKGROUND, AVATAR_COLOR, AVATAR_ICON_MULTIPLE, COLOR_GRADIENT, COLOR_PRIMARY, COMBINE_SPACE_MULTIPLE, COMBINE_TEXT_MULTIPLE, TITLE };
+
+//# sourceMappingURL=style.mjs.map

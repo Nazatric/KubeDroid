@@ -1,0 +1,12 @@
+//#region src/Zencoder/style.ts
+const TITLE = "Zencoder";
+const COMBINE_TEXT_MULTIPLE = .8;
+const COMBINE_SPACE_MULTIPLE = .3;
+const COLOR_PRIMARY = "#E65C2C";
+const AVATAR_BACKGROUND = "#000";
+const AVATAR_COLOR = COLOR_PRIMARY;
+const AVATAR_ICON_MULTIPLE = .6;
+//#endregion
+export { AVATAR_BACKGROUND, AVATAR_COLOR, AVATAR_ICON_MULTIPLE, COLOR_PRIMARY, COMBINE_SPACE_MULTIPLE, COMBINE_TEXT_MULTIPLE, TITLE };
+
+//# sourceMappingURL=style.mjs.map

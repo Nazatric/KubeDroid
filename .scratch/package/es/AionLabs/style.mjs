@@ -1,0 +1,12 @@
+//#region src/AionLabs/style.ts
+const TITLE = "AionLabs";
+const COMBINE_TEXT_MULTIPLE = .8;
+const COMBINE_SPACE_MULTIPLE = .2;
+const COLOR_PRIMARY = "#0f172a";
+const AVATAR_BACKGROUND = "#fff";
+const AVATAR_COLOR = COLOR_PRIMARY;
+const AVATAR_ICON_MULTIPLE = .8;
+//#endregion
+export { AVATAR_BACKGROUND, AVATAR_COLOR, AVATAR_ICON_MULTIPLE, COLOR_PRIMARY, COMBINE_SPACE_MULTIPLE, COMBINE_TEXT_MULTIPLE, TITLE };
+
+//# sourceMappingURL=style.mjs.map

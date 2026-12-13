@@ -1,0 +1,12 @@
+//#region src/Flux/style.ts
+const TITLE = "Flux";
+const COMBINE_TEXT_MULTIPLE = .75;
+const COMBINE_SPACE_MULTIPLE = .2;
+const COLOR_PRIMARY = "#fff";
+const AVATAR_BACKGROUND = COLOR_PRIMARY;
+const AVATAR_COLOR = "#000";
+const AVATAR_ICON_MULTIPLE = .7;
+//#endregion
+export { AVATAR_BACKGROUND, AVATAR_COLOR, AVATAR_ICON_MULTIPLE, COLOR_PRIMARY, COMBINE_SPACE_MULTIPLE, COMBINE_TEXT_MULTIPLE, TITLE };
+
+//# sourceMappingURL=style.mjs.map

@@ -1,0 +1,10 @@
+//#region src/Udio/style.d.ts
+export declare const TITLE = "Udio";
+export declare const COMBINE_TEXT_MULTIPLE = 0.75;
+export declare const COMBINE_SPACE_MULTIPLE = 0.15;
+export declare const COLOR_PRIMARY = "#e30a5d";
+export declare const AVATAR_BACKGROUND = "#e30a5d";
+export declare const AVATAR_COLOR = "#fff";
+export declare const AVATAR_ICON_MULTIPLE = 0.6;
+//#endregion
+//# sourceMappingURL=style.d.mts.map

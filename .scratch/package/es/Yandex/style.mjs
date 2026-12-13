@@ -1,0 +1,12 @@
+//#region src/Yandex/style.ts
+const TITLE = "Yandex";
+const COMBINE_TEXT_MULTIPLE = .7;
+const COMBINE_SPACE_MULTIPLE = .2;
+const COLOR_PRIMARY = "#FB3E1C";
+const AVATAR_BACKGROUND = COLOR_PRIMARY;
+const AVATAR_COLOR = "#fff";
+const AVATAR_ICON_MULTIPLE = .6;
+//#endregion
+export { AVATAR_BACKGROUND, AVATAR_COLOR, AVATAR_ICON_MULTIPLE, COLOR_PRIMARY, COMBINE_SPACE_MULTIPLE, COMBINE_TEXT_MULTIPLE, TITLE };
+
+//# sourceMappingURL=style.mjs.map

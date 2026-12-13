@@ -1,0 +1,13 @@
+//#region src/Ai360/style.ts
+const TITLE = "AI360";
+const COMBINE_TEXT_MULTIPLE = .7;
+const COMBINE_SPACE_MULTIPLE = .2;
+const COLOR_PRIMARY = "#006ffb";
+const COLOR_GRADIENT = "linear-gradient(to bottom, #12B7FA,  #006ffb)";
+const AVATAR_BACKGROUND = COLOR_GRADIENT;
+const AVATAR_COLOR = "#fff";
+const AVATAR_ICON_MULTIPLE = .75;
+//#endregion
+export { AVATAR_BACKGROUND, AVATAR_COLOR, AVATAR_ICON_MULTIPLE, COLOR_GRADIENT, COLOR_PRIMARY, COMBINE_SPACE_MULTIPLE, COMBINE_TEXT_MULTIPLE, TITLE };
+
+//# sourceMappingURL=style.mjs.map

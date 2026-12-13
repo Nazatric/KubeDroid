@@ -1,0 +1,13 @@
+//#region src/Kolors/style.ts
+const TITLE = "Kolors";
+const COMBINE_TEXT_MULTIPLE = .8;
+const COMBINE_SPACE_MULTIPLE = .2;
+const COLOR_PRIMARY = "#83FF63";
+const COLOR_GRADIENT = "radial-gradient(#CBFF00,#7EF426)";
+const AVATAR_BACKGROUND = COLOR_GRADIENT;
+const AVATAR_COLOR = "#fff";
+const AVATAR_ICON_MULTIPLE = .75;
+//#endregion
+export { AVATAR_BACKGROUND, AVATAR_COLOR, AVATAR_ICON_MULTIPLE, COLOR_GRADIENT, COLOR_PRIMARY, COMBINE_SPACE_MULTIPLE, COMBINE_TEXT_MULTIPLE, TITLE };
+
+//# sourceMappingURL=style.mjs.map

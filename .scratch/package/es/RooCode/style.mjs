@@ -1,0 +1,12 @@
+//#region src/RooCode/style.ts
+const TITLE = "RooCode";
+const COMBINE_TEXT_MULTIPLE = .6;
+const COMBINE_SPACE_MULTIPLE = .4;
+const COLOR_PRIMARY = "#000";
+const AVATAR_BACKGROUND = COLOR_PRIMARY;
+const AVATAR_COLOR = "#fff";
+const AVATAR_ICON_MULTIPLE = .75;
+//#endregion
+export { AVATAR_BACKGROUND, AVATAR_COLOR, AVATAR_ICON_MULTIPLE, COLOR_PRIMARY, COMBINE_SPACE_MULTIPLE, COMBINE_TEXT_MULTIPLE, TITLE };
+
+//# sourceMappingURL=style.mjs.map

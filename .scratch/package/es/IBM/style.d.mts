@@ -1,0 +1,10 @@
+//#region src/IBM/style.d.ts
+export declare const TITLE = "IBM";
+export declare const COMBINE_TEXT_MULTIPLE = 1;
+export declare const COMBINE_SPACE_MULTIPLE = 0;
+export declare const COLOR_PRIMARY = "#0F62FE";
+export declare const AVATAR_BACKGROUND = "#0F62FE";
+export declare const AVATAR_COLOR = "#fff";
+export declare const AVATAR_ICON_MULTIPLE = 0.75;
+//#endregion
+//# sourceMappingURL=style.d.mts.map

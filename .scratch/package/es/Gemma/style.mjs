@@ -1,0 +1,13 @@
+//#region src/Gemma/style.ts
+const TITLE = "Gemma";
+const COMBINE_TEXT_MULTIPLE = .65;
+const COMBINE_SPACE_MULTIPLE = .1;
+const COLOR_PRIMARY = "#2E96FF";
+const COLOR_GRADIENT = "linear-gradient(45deg, #446EFF 14%, #2E96FF 40%, #B1C5FF 73%)";
+const AVATAR_BACKGROUND = COLOR_GRADIENT;
+const AVATAR_COLOR = "#fff";
+const AVATAR_ICON_MULTIPLE = 1;
+//#endregion
+export { AVATAR_BACKGROUND, AVATAR_COLOR, AVATAR_ICON_MULTIPLE, COLOR_GRADIENT, COLOR_PRIMARY, COMBINE_SPACE_MULTIPLE, COMBINE_TEXT_MULTIPLE, TITLE };
+
+//# sourceMappingURL=style.mjs.map

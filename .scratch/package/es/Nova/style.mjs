@@ -1,0 +1,13 @@
+//#region src/Nova/style.ts
+const TITLE = "Nova";
+const COMBINE_TEXT_MULTIPLE = .6;
+const COMBINE_SPACE_MULTIPLE = .1;
+const COLOR_PRIMARY = "#222F3E";
+const COLOR_GRADIENT = "linear-gradient(-45deg, #ff6200, #e433ff 39.9%, #6842ff 96%)";
+const AVATAR_BACKGROUND = COLOR_GRADIENT;
+const AVATAR_COLOR = "#fff";
+const AVATAR_ICON_MULTIPLE = .7;
+//#endregion
+export { AVATAR_BACKGROUND, AVATAR_COLOR, AVATAR_ICON_MULTIPLE, COLOR_GRADIENT, COLOR_PRIMARY, COMBINE_SPACE_MULTIPLE, COMBINE_TEXT_MULTIPLE, TITLE };
+
+//# sourceMappingURL=style.mjs.map

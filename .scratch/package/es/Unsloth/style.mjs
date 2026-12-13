@@ -1,0 +1,12 @@
+//#region src/Unsloth/style.ts
+const TITLE = "Unsloth";
+const COLOR_PRIMARY = "#16B88A";
+const COMBINE_TEXT_MULTIPLE = .8;
+const COMBINE_SPACE_MULTIPLE = .15;
+const AVATAR_BACKGROUND = "#000";
+const AVATAR_COLOR = "#FFF";
+const AVATAR_ICON_MULTIPLE = .8;
+//#endregion
+export { AVATAR_BACKGROUND, AVATAR_COLOR, AVATAR_ICON_MULTIPLE, COLOR_PRIMARY, COMBINE_SPACE_MULTIPLE, COMBINE_TEXT_MULTIPLE, TITLE };
+
+//# sourceMappingURL=style.mjs.map

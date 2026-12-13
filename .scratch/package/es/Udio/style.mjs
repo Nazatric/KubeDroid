@@ -1,0 +1,12 @@
+//#region src/Udio/style.ts
+const TITLE = "Udio";
+const COMBINE_TEXT_MULTIPLE = .75;
+const COMBINE_SPACE_MULTIPLE = .15;
+const COLOR_PRIMARY = "#e30a5d";
+const AVATAR_BACKGROUND = COLOR_PRIMARY;
+const AVATAR_COLOR = "#fff";
+const AVATAR_ICON_MULTIPLE = .6;
+//#endregion
+export { AVATAR_BACKGROUND, AVATAR_COLOR, AVATAR_ICON_MULTIPLE, COLOR_PRIMARY, COMBINE_SPACE_MULTIPLE, COMBINE_TEXT_MULTIPLE, TITLE };
+
+//# sourceMappingURL=style.mjs.map

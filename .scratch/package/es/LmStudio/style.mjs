@@ -1,0 +1,13 @@
+//#region src/LmStudio/style.ts
+const TITLE = "LM Studio";
+const COMBINE_TEXT_MULTIPLE = .6;
+const COMBINE_SPACE_MULTIPLE = .3;
+const COLOR_PRIMARY = "#4338CA";
+const COLOR_GRADIENT = "linear-gradient(135deg, #6C78EF, #4F14BE)";
+const AVATAR_BACKGROUND = COLOR_GRADIENT;
+const AVATAR_COLOR = "#fff";
+const AVATAR_ICON_MULTIPLE = .7;
+//#endregion
+export { AVATAR_BACKGROUND, AVATAR_COLOR, AVATAR_ICON_MULTIPLE, COLOR_GRADIENT, COLOR_PRIMARY, COMBINE_SPACE_MULTIPLE, COMBINE_TEXT_MULTIPLE, TITLE };
+
+//# sourceMappingURL=style.mjs.map

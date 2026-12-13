@@ -1,0 +1,13 @@
+//#region src/Monica/style.ts
+const TITLE = "Monica";
+const COMBINE_TEXT_MULTIPLE = .65;
+const COMBINE_SPACE_MULTIPLE = .3;
+const COLOR_PRIMARY = "#6841ea";
+const COLOR_GRADIENT = "linear-gradient(90deg, #A83FE0, #515FFB, #2BB5DD)";
+const AVATAR_BACKGROUND = COLOR_GRADIENT;
+const AVATAR_COLOR = "#fff";
+const AVATAR_ICON_MULTIPLE = .75;
+//#endregion
+export { AVATAR_BACKGROUND, AVATAR_COLOR, AVATAR_ICON_MULTIPLE, COLOR_GRADIENT, COLOR_PRIMARY, COMBINE_SPACE_MULTIPLE, COMBINE_TEXT_MULTIPLE, TITLE };
+
+//# sourceMappingURL=style.mjs.map

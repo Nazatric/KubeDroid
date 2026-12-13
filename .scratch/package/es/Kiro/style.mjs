@@ -1,0 +1,12 @@
+//#region src/Kiro/style.ts
+const TITLE = "Kiro";
+const COMBINE_TEXT_MULTIPLE = .7;
+const COMBINE_SPACE_MULTIPLE = .25;
+const COLOR_PRIMARY = "#9046ff";
+const AVATAR_BACKGROUND = COLOR_PRIMARY;
+const AVATAR_COLOR = "#fff";
+const AVATAR_ICON_MULTIPLE = 1;
+//#endregion
+export { AVATAR_BACKGROUND, AVATAR_COLOR, AVATAR_ICON_MULTIPLE, COLOR_PRIMARY, COMBINE_SPACE_MULTIPLE, COMBINE_TEXT_MULTIPLE, TITLE };
+
+//# sourceMappingURL=style.mjs.map

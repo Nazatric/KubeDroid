@@ -6,6 +6,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.res.painterResource
@@ -329,14 +330,15 @@ private fun WorkspaceEmptyState(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(
-            text = "KUBEDROID",
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            fontSize = 30.sp,
-            letterSpacing = 6.sp,
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center,
+        // P2: the REAL official OpenCode geometric wordmark (converted
+        // from anomalyco/opencode .github/assets/logo-ornate-dark.svg by
+        // scripts/svg2vd.py) — never generic KUBEDROID text.
+        Image(
+            painter = painterResource(
+                ai.kubedroid.core.design.R.drawable.brand_opencode_wordmark,
+            ),
+            contentDescription = "OpenCode",
+            modifier = Modifier.width(200.dp),
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(

@@ -1,0 +1,12 @@
+//#region src/Unstructured/style.ts
+const TITLE = "Unstructured";
+const COMBINE_TEXT_MULTIPLE = .75;
+const COMBINE_SPACE_MULTIPLE = .4;
+const COLOR_PRIMARY = "#0ADDF8";
+const AVATAR_BACKGROUND = COLOR_PRIMARY;
+const AVATAR_COLOR = "#fff";
+const AVATAR_ICON_MULTIPLE = .6;
+//#endregion
+export { AVATAR_BACKGROUND, AVATAR_COLOR, AVATAR_ICON_MULTIPLE, COLOR_PRIMARY, COMBINE_SPACE_MULTIPLE, COMBINE_TEXT_MULTIPLE, TITLE };
+
+//# sourceMappingURL=style.mjs.map

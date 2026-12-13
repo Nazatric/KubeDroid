@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
-"""Convert Lucide stroke SVGs into Android VectorDrawable XML.
+"""Convert SVGs into Android VectorDrawable XML.
 
 Usage: scripts/svg2vd.py <input.svg>... --out <res/drawable>
-Only what we ship is converted: Lucide icons are 24x24, stroke-based,
-single-color via android:tint at usage site.
+
+Two modes, auto-detected:
+ - stroke mode (Lucide): 24x24 stroke-based icons, white strokes,
+   single-color via android:tint at the usage site;
+ - fill mode (official brand marks): fill-based paths (no stroke
+   attributes) become black fills tintable at the usage site, with
+   fill-rule=evenodd mapped to android:fillType="evenOdd". Brand
+   sources are the OFFICIAL marks shipped in @lobehub/icons (MIT),
+   extracted by scripts/fetch_brand_svgs.py — never hand-drawn.
 """
 import re
 import sys
@@ -49,14 +56,39 @@ def convert(svg: str) -> str:
             )
     if not paths:
         raise ValueError("no paths")
-    body = "\n".join(
-        f'        <path\n            android:pathData="{d}"\n'
-        f'            android:strokeColor="#FFFFFFFF"\n'
-        f'            android:strokeWidth="{stroke_width}"\n'
-        f'            android:strokeLineCap="round"\n'
-        f'            android:strokeLineJoin="round" />'
-        for d in paths
+    # Fill mode: official brand marks carry fill="currentColor" and no
+    # stroke attributes — render as tintable black fills instead of
+    # white strokes.
+    fill_mode = 'stroke=' not in svg.split(">", 1)[0] and (
+        'fill="currentColor"' in svg or 'stroke=' not in svg
     )
+    if fill_mode:
+        fill_type = ' android:fillType="evenOdd"' if 'fill-rule="evenodd"' in svg else ""
+        # Per-path explicit fills (official multi-tone marks, e.g. the
+        # OpenCode wordmark) are preserved; currentColor/none → tintable
+        # black.
+        fills = re.findall(r'<path\s+[^>]*?fill="(#[0-9A-Fa-f]{6})"', svg)
+        body_parts = []
+        for i, d in enumerate(paths):
+            if i < len(fills):
+                color = "#" + fills[i][1:].upper()
+                color = "#FF" + color[1:]
+            else:
+                color = "#FF000000"
+            body_parts.append(
+                f'        <path\n            android:pathData="{d}"\n'
+                f'            android:fillColor="{color}"{fill_type} />'
+            )
+        body = "\n".join(body_parts)
+    else:
+        body = "\n".join(
+            f'        <path\n            android:pathData="{d}"\n'
+            f'            android:strokeColor="#FFFFFFFF"\n'
+            f'            android:strokeWidth="{stroke_width}"\n'
+            f'            android:strokeLineCap="round"\n'
+            f'            android:strokeLineJoin="round" />'
+            for d in paths
+        )
     return (
         '<?xml version="1.0" encoding="utf-8"?>\n'
         '<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
