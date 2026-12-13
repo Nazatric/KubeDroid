@@ -6,6 +6,8 @@ import ai.kubedroid.core.data.VaultKeys
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -34,15 +36,25 @@ class ProviderBadgeStateTest {
         // The dialog's save path: write the key, then fire keysChanged.
         vault.set(VaultKeys.GEMINI_API_KEY, "device-key-123")
         ProviderKeyEvents.keysChanged()
-        advanceUntilIdle() // the event collector refreshes from the vault
-        assertTrue(badges.configured.first()[VaultKeys.GEMINI_API_KEY] == true)
+        // Live path: wait (virtual time) for the event collector to turn
+        // the emission into a fresh vault read — a plain advanceUntilIdle
+        // did not reliably flush the SharedFlow handoff on CI.
+        val live = withTimeoutOrNull(5_000L) {
+            badges.configured.first { it[VaultKeys.GEMINI_API_KEY] == true }
+        }
+        assertEquals(
+            "live keysChanged refresh must flip the badge",
+            mapOf(VaultKeys.GEMINI_API_KEY to true),
+            live,
+        )
 
         // Dialog close → the screen refreshes from the vault again.
         // This is the exact step that used to flip the row back.
         badges.refresh()
-        assertTrue(
+        assertEquals(
             "badge must never revert to Not set after a landed save",
-            badges.configured.first()[VaultKeys.GEMINI_API_KEY] == true,
+            mapOf(VaultKeys.GEMINI_API_KEY to true),
+            badges.configured.value,
         )
     }
 
