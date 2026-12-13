@@ -1,6 +1,8 @@
 package ai.kubedroid.core.mcpserver
 
 import ai.kubedroid.core.apksandbox.SandboxUiAgent
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -117,5 +119,50 @@ class ApkToolsTest {
         } else {
             assertTrue("no APKs installed" in text.text || text.text.isNotBlank())
         }
+    }
+}
+
+// ---------------------------------------------------- P2 tap contract
+
+class ApkTapContractTest {
+
+    private val registry = ApkTools(context = null).registry()
+
+    @Test
+    fun `apk tap exposes return screenshot defaulting to false`() {
+        val schema = registry.snapshot().first { it.name == "apk_tap" }.schema
+        val props = schema["properties"]!!.jsonObject
+        val flag = props["return_screenshot"]!!.jsonObject
+        assertEquals("boolean", flag["type"]!!.jsonPrimitive.content)
+        assertEquals("false", flag["default"]!!.jsonPrimitive.content)
+        // x/y stay required — the flag is opt-in.
+        assertEquals(
+            listOf("x", "y"),
+            schema["required"]!!.jsonArray.map { it.jsonPrimitive.content },
+        )
+    }
+
+    @Test
+    fun `apk tap broadcasts its coordinates on TapBus`() = runTest {
+        val received = mutableListOf<ai.kubedroid.core.common.TapBus.TapEvent>()
+        backgroundScope.launch {
+            ai.kubedroid.core.common.TapBus.events.collect { received += it }
+        }
+        advanceUntilIdle()
+        val spec = registry.snapshot().first { it.name == "apk_tap" }
+        // JVM: no agent — the handler still validates and broadcasts
+        // before the guard, which is exactly what the preview needs.
+        spec.handler(
+            buildJsonObject {
+                put("x", 12)
+                put("y", 34)
+                put("return_screenshot", false)
+            },
+        )
+        advanceUntilIdle()
+        assertTrue(
+            "expected a TapBus event for (12,34), got $received",
+            received.any { it.x == 12 && it.y == 34 && it.source == "apk_tap" },
+        )
     }
 }

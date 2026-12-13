@@ -1,5 +1,6 @@
 package ai.kubedroid.core.mcpserver
 
+import ai.kubedroid.core.common.TapBus
 import ai.kubedroid.core.sandbox.ContainerRunner
 import ai.kubedroid.core.sandbox.DesktopCapture
 import ai.kubedroid.core.sandbox.EngineChoice
@@ -10,6 +11,7 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 
 /**
@@ -115,6 +117,15 @@ class SandboxTools(
                     put("type", "string")
                     put("description", "xdotool key combo, e.g. 'ctrl+shift+t'.")
                 })
+                put("return_screenshot", buildJsonObject {
+                    put("type", "boolean")
+                    put("default", false)
+                    put(
+                        "description",
+                        "When true, also capture and return the Xvfb frame " +
+                            "after the input (image block alongside the ok text).",
+                    )
+                })
             },
             required = listOf("action"),
         ),
@@ -143,7 +154,29 @@ class SandboxTools(
             }
             outputs += result.output
         }
-        ToolOutcome.Text("ok: " + steps.joinToString(" + ") { it.drop(1).joinToString(" ") })
+        // P2: broadcast the tap coordinates for the preview's animated
+        // AI tap indicator (click-family actions only).
+        val action = (args?.get("action") as? kotlinx.serialization.json.JsonPrimitive)?.content
+        if (TapBus.tapAction(action)) {
+            val tx = args?.int("x")
+            val ty = args?.int("y")
+            if (tx != null && ty != null) TapBus.broadcast(tx, ty, "linux_gui_input")
+        }
+        val ok = ToolOutcome.Text("ok: " + steps.joinToString(" + ") { it.drop(1).joinToString(" ") })
+        val wantShot = (args?.get("return_screenshot") as? kotlinx.serialization.json.JsonPrimitive)
+            ?.contentOrNull?.toBoolean() == true
+        if (!wantShot) return@McpToolSpec ok
+        val png = DesktopCapture.capturePng(paths, engine, 1280)
+            ?: return@McpToolSpec ToolOutcome.Text(
+                text = "ok (screenshot unavailable — Xvfb down?)",
+                isError = false,
+            )
+        ToolOutcome.Multi(
+            parts = listOf(
+                ok,
+                ToolOutcome.Image(java.util.Base64.getEncoder().encodeToString(png)),
+            ),
+        )
     }
 
     // ----------------------------------------------------------------- status

@@ -146,3 +146,34 @@ class SandboxToolsTest {
         assertTrue(empty.contains("not bootstrapped"))
     }
 }
+
+// ---------------------------------------------------- P2 input contract
+
+class SandboxToolsInputContractTest {
+
+    private val registry = SandboxTools(
+        paths = ai.kubedroid.core.sandbox.SandboxPaths(
+            root = java.io.File("/tmp/p2/root"),
+            rootfs = java.io.File("/tmp/p2/rootfs"),
+            downloads = java.io.File("/tmp/p2/downloads"),
+            shrootLibrary = java.io.File("/tmp/p2/shroot"),
+            runtimeLib = java.io.File("/tmp/p2/runtime"),
+            tmp = java.io.File("/tmp/p2/tmp"),
+            nativeLibDir = java.io.File("/tmp/p2/native"),
+        ),
+        engineProvider = { null },
+        desktopAlive = { false },
+    ).registry()
+
+    @Test
+    fun `linux gui input exposes return screenshot defaulting to false`() {
+        val schema = registry.snapshot().first { it.name == "linux_gui_input" }.schema
+        val props = schema["properties"]!!.jsonObject
+        val flag = props["return_screenshot"]!!.jsonObject
+        assertEquals("boolean", flag["type"]!!.jsonPrimitive.content)
+        assertEquals(
+            "false",
+            flag["default"]!!.jsonPrimitive.content,
+        )
+    }
+}

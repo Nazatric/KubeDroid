@@ -3,6 +3,9 @@ package ai.kubedroid.feature.preview
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.Color
+import ai.kubedroid.core.common.TapBus
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -219,6 +222,51 @@ fun LivePreviewSheet(
                         contentDescription = null,
                         modifier = Modifier.fillMaxSize(),
                     )
+                    // P2: animated AI tap indicator at the coordinates
+                    // broadcast by linux_gui_input / apk_tap (TapBus).
+                    var tap by remember { mutableStateOf<TapBus.TapEvent?>(null) }
+                    var tapTick by remember { mutableStateOf(0) }
+                    LaunchedEffect(Unit) {
+                        TapBus.events.collect { event ->
+                            tap = event
+                            tapTick++
+                        }
+                    }
+                    LaunchedEffect(tapTick) {
+                        val shown = tap ?: return@LaunchedEffect
+                        delay(700)
+                        if (tap == shown) tap = null
+                    }
+                    val tapEvent = tap
+                    if (tapEvent != null) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val fx = if (state.surface == SpectatorState.Surface.LINUX) {
+                                (tapEvent.x / 1280f).coerceIn(0f, 1f)
+                            } else {
+                                (tapEvent.x / current.width.toFloat()).coerceIn(0f, 1f)
+                            }
+                            val fy = if (state.surface == SpectatorState.Surface.LINUX) {
+                                (tapEvent.y / 720f).coerceIn(0f, 1f)
+                            } else {
+                                (tapEvent.y / current.height.toFloat()).coerceIn(0f, 1f)
+                            }
+                            val center = androidx.compose.ui.geometry.Offset(
+                                size.width * fx,
+                                size.height * fy,
+                            )
+                            val radius = 16.dp.toPx()
+                            drawCircle(
+                                color = Color.White.copy(alpha = 0.9f),
+                                radius = radius,
+                                center = center,
+                            )
+                            drawCircle(
+                                color = Color.Black.copy(alpha = 0.75f),
+                                radius = radius * 0.45f,
+                                center = center,
+                            )
+                        }
+                    }
                 } else {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,

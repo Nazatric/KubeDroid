@@ -1,5 +1,6 @@
 package ai.kubedroid.core.mcpserver
 
+import ai.kubedroid.core.common.TapBus
 import ai.kubedroid.core.apksandbox.AgentClient
 import ai.kubedroid.core.apksandbox.AgentProtocol
 import ai.kubedroid.core.apksandbox.ApkPackageManager
@@ -12,6 +13,7 @@ import java.util.UUID
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -152,13 +154,41 @@ class ApkTools(private val context: Context?) {
     private fun tapTool() = McpToolSpec(
         name = "apk_tap",
         description = "Tap at window coordinates (from apk_snapshot bounds). Returns " +
-            "the new Activity header and the +/~/- ref diff caused by the tap.",
-        schema = xySchema(),
+            "the new Activity header and the +/~/- ref diff caused by the tap. " +
+            "Set return_screenshot=true to also get the post-tap frame.",
+        schema = toolSchema(
+            buildJsonObject {
+                put("x", buildJsonObject { put("type", "integer"); put("description", "Window X.") })
+                put("y", buildJsonObject { put("type", "integer"); put("description", "Window Y.") })
+                put("return_screenshot", buildJsonObject {
+                    put("type", "boolean")
+                    put("default", false)
+                    put(
+                        "description",
+                        "When true, also capture and return the activity frame " +
+                            "after the tap (image block alongside the diff text).",
+                    )
+                })
+            },
+            required = listOf("x", "y"),
+        ),
     ) { args ->
         val x = args.int("x") ?: return@McpToolSpec argError("apk_tap", "x")
         val y = args.int("y") ?: return@McpToolSpec argError("apk_tap", "y")
+        // P2: animated AI tap indicator in the Live preview.
+        TapBus.broadcast(x, y, "apk_tap")
+        val wantShot = (args?.get("return_screenshot") as? kotlinx.serialization.json.JsonPrimitive)
+            ?.contentOrNull?.toBoolean() == true
         agentGuard() ?: run {
-            ToolOutcome.Text(diffRender(AgentClient.payload(AgentProtocol.Request(newId(), "tap", x = x, y = y))))
+            val diff = diffRender(AgentClient.payload(AgentProtocol.Request(newId(), "tap", x = x, y = y)))
+            if (!wantShot) return@McpToolSpec ToolOutcome.Text(diff)
+            val base64 = runCatching {
+                AgentClient.payload(AgentProtocol.Request(newId(), "screenshot", maxWidth = 1280))
+            }.getOrNull()
+            if (base64.isNullOrBlank()) return@McpToolSpec ToolOutcome.Text(diff)
+            ToolOutcome.Multi(
+                parts = listOf(ToolOutcome.Text(diff), ToolOutcome.Image(base64)),
+            )
         }
     }
 
