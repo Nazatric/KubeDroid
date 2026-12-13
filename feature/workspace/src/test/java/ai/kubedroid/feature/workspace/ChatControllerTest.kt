@@ -200,4 +200,88 @@ class ChatControllerTest {
         controller.onEvent(AgentEvent.Completed("idle"))
         assertTrue(controller.state.value.items.isEmpty())
     }
+
+
+    // -------------------------------------------------- P2 isolation
+
+    @Test
+    fun `model handoff keeps the engine session and the whole feed`() = runTest {
+        val (controller, engine) = controllerWith(
+            listOf(
+                AgentEvent.Started("session-1"),
+                AgentEvent.TextDelta("first"),
+                AgentEvent.Completed("success"),
+            ),
+        )
+        assertTrue(controller.send(OutgoingTurn("hello")))
+        advanceUntilIdle()
+        val feedBefore = controller.state.value.items.size
+        assertTrue(feedBefore > 0)
+
+        // Seamless mid-chat model switch: the controller must NOT reset
+        // the feed or detach — history/project memory/folder stay on the
+        // SAME engine session (the engine swaps models via its own
+        // endpoint, keeping every prior message).
+        val next = ModelRef(
+            provider = "google",
+            id = "gemini-2.5-flash",
+            displayName = "Gemini 2.5 Flash",
+            isFree = true,
+            contextWindow = 1_048_576,
+            reasoning = true,
+            engine = EngineId.OPENCODE,
+        )
+        controller.selectModel(next)
+        advanceUntilIdle()
+
+        val afterSwitch = controller.state.value
+        assertEquals(next, afterSwitch.selectedModel)
+        assertEquals("feed must survive the model switch", feedBefore, afterSwitch.items.size)
+
+        // The same session keeps accepting turns after the switch.
+        assertTrue(controller.send(OutgoingTurn("again")))
+        advanceUntilIdle()
+        assertEquals("turn after switch must append, not replace", 2, engine.sent)
+        assertTrue(controller.state.value.items.size > feedBefore)
+    }
+
+    @Test
+    fun `two concurrent chats keep completely separate feeds`() = runTest {
+        val chatA = ChatController(this)
+        val chatB = ChatController(this)
+        val engineA = FakeEngine(
+            listOf(
+                AgentEvent.Started("session-A"),
+                AgentEvent.TextDelta("AAA"),
+                AgentEvent.Completed("success"),
+            ),
+        )
+        val engineB = FakeEngine(
+            listOf(
+                AgentEvent.Started("session-B"),
+                AgentEvent.TextDelta("BBB"),
+                AgentEvent.Completed("success"),
+            ),
+        )
+        chatA.attach(engineA, "session-A")
+        chatB.attach(engineB, "session-B")
+
+        assertTrue(chatA.send(OutgoingTurn("from A")))
+        advanceUntilIdle()
+        assertTrue(chatB.send(OutgoingTurn("from B")))
+        advanceUntilIdle()
+
+        val feedA = chatA.state.value.items.toString()
+        val feedB = chatB.state.value.items.toString()
+        assertTrue("chat A must contain its own reply: $feedA", feedA.contains("AAA"))
+        assertFalse("chat A must not see B's reply: $feedA", feedA.contains("BBB"))
+        assertTrue("chat B must contain its own reply: $feedB", feedB.contains("BBB"))
+        assertFalse("chat B must not see A's reply: $feedB", feedB.contains("AAA"))
+
+        // Clearing one chat must never touch the other.
+        chatA.clear()
+        advanceUntilIdle()
+        assertTrue(chatA.state.value.items.isEmpty())
+        assertFalse(chatB.state.value.items.isEmpty())
+    }
 }
