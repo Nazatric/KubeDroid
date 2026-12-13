@@ -552,46 +552,13 @@ class BootstrapPipeline(
             label = "opencode",
         )
 
-        setDetail("downloading Claude Code ${SandboxAssets.CLAUDE_CODE_VERSION} (linux-arm64)")
-        val claudeBinary = download(SandboxAssets.CLAUDE_ASSET)
-        setDetail("installing claude → /usr/local/bin")
-        // The pinned channel serves the raw ELF (Anthropic bootstrap.sh
-        // downloads it directly); if it ever ships gzipped, extract the
-        // archive dynamically instead of writing a gzip stream to disk.
-        if (BootstrapScripts.looksGzip(claudeBinary)) {
-            installArchive(
-                engine = engine,
-                archive = claudeBinary,
-                binaryName = "claude",
-                target = "/usr/local/bin/claude",
-                verifyCommand = "claude --version",
-                label = "claude",
-            )
-        } else {
-            val claudeInstall = runner().feedFile(
-                engine = engine,
-                command = listOf(
-                    "sh", "-c",
-                    BootstrapScripts.rawBinaryInstallScript(
-                        target = "/usr/local/bin/claude",
-                        verifyCommand = "claude --version",
-                    ),
-                ),
-                input = claudeBinary,
-                timeoutMs = 15 * 60_000,
-                onLine = ::liveDetail,
-            )
-            if (!claudeInstall.succeeded || "INSTALL_OK" !in claudeInstall.output) {
-                throw IOException(
-                    "claude install failed (exit ${claudeInstall.exitCode}): " +
-                        claudeInstall.diagnostics(),
-                )
-            }
-        }
-
+        // Terminal pivot (Stage 1): bootstrap installs ONLY OpenCode —
+        // Claude Code / Codex / Antigravity install on first tap inside a
+        // real terminal tab (their pinned assets stay in SandboxAssets),
+        // so the user watches the real installer live, Horus-style.
         val verify = runner().sh(
             engine,
-            "opencode --version && claude --version && echo AGENTS_OK",
+            "opencode --version && echo AGENTS_OK",
             60_000,
         )
         if (!verify.succeeded || "AGENTS_OK" !in verify.output) {
@@ -600,8 +567,7 @@ class BootstrapPipeline(
                     verify.diagnostics(),
             )
         }
-        setDetail("OpenCode ${SandboxAssets.OPENCODE_VERSION} + Claude Code " +
-            "${SandboxAssets.CLAUDE_CODE_VERSION} verified")
+        setDetail("OpenCode ${SandboxAssets.OPENCODE_VERSION} verified")
     }
 
     private suspend fun runSkill() {

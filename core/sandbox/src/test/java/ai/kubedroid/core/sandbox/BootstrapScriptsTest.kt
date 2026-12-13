@@ -193,7 +193,7 @@ class BootstrapScriptsTest {
         // Runtimes + agent CLIs.
         for (check in listOf(
             "node --version", "python3 --version", "rg --version", "jq --version",
-            "opencode --version", "claude --version", "command -v scrot",
+            "opencode --version", "command -v scrot",
             "command -v zstd", "command -v curl",
         )) {
             assertTrue("missing check: $check", check in script)

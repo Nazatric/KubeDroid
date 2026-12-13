@@ -148,7 +148,6 @@ object BootstrapScripts {
         appendLine("rg --version >/dev/null")
         appendLine("jq --version >/dev/null")
         appendLine("opencode --version >/dev/null")
-        appendLine("claude --version >/dev/null")
         appendLine("command -v scrot >/dev/null")
         appendLine("command -v zstd >/dev/null")
         appendLine("command -v curl >/dev/null")

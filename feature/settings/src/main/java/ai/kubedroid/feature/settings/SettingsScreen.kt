@@ -120,13 +120,6 @@ fun SettingsScreen(
         routeName = SettingsNavState(SettingsRoute.HUB).open(target).route.name
     }
 
-    // P1.6-b4: which provider's dedicated auth page is open (plain
-    // string — Bundle-safe like routeName).
-    var providerArg by rememberSaveable { mutableStateOf("") }
-    fun navigateToProvider(loginId: String) {
-        providerArg = loginId
-        navigate(SettingsRoute.PROVIDER_AUTH)
-    }
     BackHandler(enabled = route != SettingsRoute.HUB) {
         routeName = SettingsRoute.HUB.name
     }
@@ -147,23 +140,7 @@ fun SettingsScreen(
                 settings = settings,
                 repository = settingsRepository,
                 scope = scope,
-                onOpenProvider = { loginId -> navigateToProvider(loginId) },
             )
-        }
-        SettingsRoute.PROVIDER_AUTH -> {
-            val providerTitleRes = accountRows
-                .firstOrNull { it.loginId == providerArg }
-                ?.titleRes ?: R.string.settings_providers
-            SubPage(
-                title = stringResource(providerTitleRes),
-                onBack = { routeName = SettingsRoute.HUB.name },
-            ) {
-                ProviderAuthContent(
-                    providerId = providerArg,
-                    inspectorVm = inspectorViewModel,
-                    scope = scope,
-                )
-            }
         }
         SettingsRoute.EXTENSIONS -> SubPage(
             title = stringResource(R.string.settings_extensions),
@@ -467,42 +444,6 @@ private val providerOptions = listOf(
     ProviderOption(R.string.key_github, VaultKeys.GITHUB_API_KEY),
 )
 
-/**
- * P0-6 Account Logins row: browser / device-code sign-in next to its
- * paired API-key action (the GitHub row shows BOTH controls in ONE row —
- * never split across sections). [keyOption] null = engine account with
- * no API-key twin (OpenCode).
- */
-private data class AccountRow(
-    val titleRes: Int,
-    val loginId: String,
-    val keyOption: ProviderOption?,
-)
-
-private val accountRows = listOf(
-    AccountRow(
-        R.string.account_claude,
-        "anthropic",
-        providerOptions.first { it.key == VaultKeys.ANTHROPIC_API_KEY },
-    ),
-    AccountRow(R.string.account_opencode, "opencode", keyOption = null),
-    AccountRow(
-        R.string.account_google,
-        "gemini",
-        providerOptions.first { it.key == VaultKeys.GEMINI_API_KEY },
-    ),
-    AccountRow(
-        R.string.account_github,
-        "github",
-        providerOptions.first { it.key == VaultKeys.GITHUB_API_KEY },
-    ),
-    AccountRow(
-        R.string.account_openai,
-        "openai",
-        providerOptions.first { it.key == VaultKeys.OPENAI_API_KEY },
-    ),
-)
-
 private val customProviderOption = ProviderOption(
     titleRes = R.string.key_custom_title,
     key = VaultKeys.CUSTOM_OPENAI_API_KEY,
@@ -514,28 +455,12 @@ private fun ProvidersContent(
     settings: ai.kubedroid.core.data.UserSettings,
     repository: SettingsRepository,
     scope: kotlinx.coroutines.CoroutineScope,
-    // P1.6-b4: rows open a dedicated per-provider auth page.
-    onOpenProvider: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val vault = remember { VaultStore(context).vault }
     var editing by remember { mutableStateOf<ProviderOption?>(null) }
 
-    // P1.6 device (video_2.mp4): the Gemini row flipped Configured →
-    // Not set the millisecond its dialog closed — the badge map had two
-    // racing writers. ONE StateFlow, single writer, every emission a
-    // fresh vault read (ProviderBadgeState) — a close after a landed
-    // save can only re-read reality, so the badge never reverts.
-    val badgeOptions = remember {
-        (providerOptions + customProviderOption).map {
-            ProviderBadgeOption(it.key, it.custom)
-        }
-    }
-    val badges = remember(vault) { ProviderBadgeState(vault, badgeOptions) }
-    LaunchedEffect(badges) { badges.start(this) }
-    val configured by badges.configured.collectAsStateWithLifecycle()
-
-    // ---- P0-6 section 1: No-Login Free Mode (ON by default) ----
+    // ---- No-Login Free Mode (ON by default) ----
     SectionHeader(stringResource(R.string.section_free_mode))
     ToggleRow(
         title = stringResource(R.string.free_mode_title),
@@ -547,8 +472,8 @@ private fun ProvidersContent(
         },
     )
 
-    // Phase C1: Auto-Fallback Order — on 429/quota, switch to the first
-    // ordered candidate and continue the conversation automatically.
+    // Auto-Fallback Order — on 429/quota, switch to the first ordered
+    // candidate and continue automatically.
     var autoFallback by remember {
         mutableStateOf(ai.kubedroid.core.data.FallbackStore(context).enabled)
     }
@@ -563,35 +488,15 @@ private fun ProvidersContent(
         },
     )
 
-    // ---- P0-6 section 2: Account Logins (browser / device-code) ----
-    val inspectorVm: InspectorViewModel = viewModel()
-    val login by inspectorVm.login.collectAsStateWithLifecycle()
-    var accountConnected by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
-    LaunchedEffect(vault, login) {
-        // P1.4: the badge must be REAL — credential files in the
-        // container (or the GitHub vault token), not "a profile exists".
-        inspectorVm.refreshAccountStatus()
-    }
-    LaunchedEffect(inspectorVm) {
-        inspectorVm.verified.collect { states -> accountConnected = states }
-    }
-    SectionHeader(stringResource(R.string.section_account_logins))
-    accountRows.forEach { row ->
-        // P1.6-b4: the whole row is ONE big tap target that opens the
-        // provider's dedicated auth page (full-size actions there) —
-        // the cramped dual-button row from video_1.mp4 00:10 is gone.
-        AccountLoginRow(
-            row = row,
-            connected = accountConnected[row.loginId] == true,
-            onClick = { onOpenProvider(row.loginId) },
-        )
-    }
-
-    // ---- P0-6 section 3: API Keys (named multi-profile rows) ----
+    // ---- API keys (multi-profile vault rows) ----
+    // NOTE (terminal pivot): provider logins are no longer scraped here —
+    // they happen natively through OpenCode's `/connect` inside the
+    // terminal. Keys below feed ProviderConfigSync's opencode.json merge.
     SectionHeader(stringResource(R.string.section_api_keys))
-
     (providerOptions + customProviderOption).forEach { option ->
-        val isConfigured = configured[option.key] == true
+        val isConfigured = runCatching {
+            vault.get(option.key)
+        }.getOrNull() != null
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -649,413 +554,11 @@ private fun ProvidersContent(
         ProviderKeyDialog(
             option = option,
             vault = vault,
-            onDone = { saved ->
-                // P2 (video_1.mp4 00:28–00:38): CANCEL must not touch the
-                // badge at all — no vault re-read, so no window for a
-                // transient keychain miss to flip Configured → Not set.
-                // Only a real SAVE re-reads the vault to confirm truth.
-                if (saved) {
-                    scope.launch { badges.refresh() }
-                }
-                editing = null
-            },
+            onDone = { editing = null },
         )
     }
 }
 
-/**
- * P1.6-b4: ONE whole-row tap target (≥64dp, ripple feedback) that opens
- * the provider's dedicated auth page — the cramped dual-button row
- * (video_1.mp4 00:10–00:15 dead taps) is gone. The page carries a
- * full-width ≥48dp Sign in and API key plus the live login flow.
- */
-@Composable
-private fun AccountLoginRow(
-    row: AccountRow,
-    connected: Boolean,
-    onClick: () -> Unit,
-) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onClick)
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(row.titleRes),
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                )
-                Text(
-                    text = stringResource(R.string.account_oauth_desc),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
-            }
-            if (connected) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                ) {
-                    Text(
-                        text = stringResource(R.string.account_connected),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
-                }
-            }
-            Spacer(Modifier.width(8.dp))
-            Icon(
-                painter = painterResource(DesignR.drawable.chevron_right),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-    }
-}
-
-/**
- * P1.6-b4: dedicated per-provider auth page (video_1.mp4 00:10–00:15 —
- * taps "did nothing"). Phase 3.2 grows it with CLI status/update and
- * multi-profile management; the 1.6 contract is: full-width ≥48dp
- * actions with immediate feedback, the live login flow for THIS
- * provider only, and a visible Connected/Not-signed-in status.
- */
-@Composable
-private fun ProviderAuthContent(
-    providerId: String,
-    inspectorVm: InspectorViewModel,
-    scope: kotlinx.coroutines.CoroutineScope,
-) {
-    val context = LocalContext.current
-    val vault = remember { VaultStore(context).vault }
-    val row = accountRows.firstOrNull { it.loginId == providerId } ?: return
-    val saveName = stringResource(row.titleRes)
-    val login by inspectorVm.login.collectAsStateWithLifecycle()
-    var connected by remember { mutableStateOf(false) }
-    var editingKey by remember { mutableStateOf<ProviderOption?>(null) }
-    val profileStore = remember { ai.kubedroid.core.data.AuthProfileStore(context, vault) }
-
-    LaunchedEffect(vault, login) {
-        inspectorVm.refreshAccountStatus()
-    }
-    LaunchedEffect(inspectorVm) {
-        inspectorVm.verified.collect { states ->
-            connected = states[providerId] == true
-        }
-    }
-
-    // Status card — connected state at a glance (the row badge lives on).
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(row.titleRes),
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                )
-                Text(
-                    text = stringResource(
-                        if (connected) R.string.account_status_signed_in
-                        else R.string.account_status_none,
-                    ),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
-            }
-            if (connected) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                ) {
-                    Text(
-                        text = stringResource(R.string.account_connected),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
-                }
-            }
-        }
-    }
-
-    // Sign in — full-width, ≥48dp. P1.6 device: the tap must ALWAYS
-    // produce a visible LoginFlowPanel — set the local pending flag
-    // FIRST (instant panel below), then start the flow; any throw or
-    // flow that never lands becomes an exact error, never a dead tap.
-    var signInPending by remember { mutableStateOf(false) }
-    Button(
-        onClick = {
-            signInPending = true
-            runCatching {
-                // P1.5-b5: a null script must never be a silent dead tap.
-                val script = loginScript(providerId)
-                if (script != null) {
-                    inspectorVm.startProviderLogin(providerId, script)
-                } else {
-                    inspectorVm.showLoginError(
-                        providerId,
-                        "no sign-in flow for this provider in this build",
-                    )
-                }
-            }.onFailure { error ->
-                inspectorVm.showLoginError(
-                    providerId,
-                    error.message ?: error::class.java.simpleName,
-                )
-            }
-        },
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp),
-    ) {
-        Text(stringResource(R.string.account_sign_in))
-    }
-
-    // API key — full-width, ≥48dp (paired key only; OpenCode has none).
-    row.keyOption?.let { option ->
-        OutlinedButton(
-            onClick = { editingKey = option },
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp),
-        ) {
-            Text(stringResource(R.string.account_api_key))
-        }
-    }
-
-    val rowLogin = login
-    val realPanel = rowLogin != null && rowLogin.provider == providerId
-    LaunchedEffect(realPanel) {
-        if (realPanel) signInPending = false
-    }
-    // Watchdog: if the VM state never lands (busy executor, dropped
-    // dispatch), surface the exact reason instead of a silent click.
-    LaunchedEffect(signInPending, providerId) {
-        if (signInPending && !realPanel) {
-            val landed = withTimeoutOrNull(4_000L) {
-                inspectorVm.login.first { it?.provider == providerId }
-            }
-            if (landed == null) {
-                inspectorVm.showLoginError(
-                    providerId,
-                    "sign-in did not start (sandbox busy?) — tap Sign in again",
-                )
-            }
-        }
-    }
-    if (realPanel && rowLogin != null) {
-        LoginFlowPanel(
-            loginState = rowLogin,
-            onSaveAccount = {
-                scope.launch {
-                    profileStore.saveAccount(
-                        row.keyOption?.key ?: providerId,
-                        saveName,
-                    )
-                    inspectorVm.dismissLogin()
-                }
-            },
-            onInstallCli = { inspectorVm.installCli(providerId) },
-            onDismiss = { inspectorVm.dismissLogin() },
-            onSubmitCode = inspectorVm::submitLoginCode,
-            onSignOut = { inspectorVm.signOutProvider(providerId) },
-            modifier = Modifier.padding(top = 6.dp),
-        )
-    } else if (signInPending) {
-        // IMMEDIATE visible panel while the VM state lands — the tap is
-        // never a no-op (device: silent Sign in on PROVIDER_AUTH).
-        LoginFlowPanel(
-            loginState = ai.kubedroid.feature.settings.ProviderLoginState(providerId),
-            onSaveAccount = {},
-            onDismiss = { signInPending = false },
-            onSubmitCode = {},
-            onSignOut = {},
-            onInstallCli = null,
-            modifier = Modifier.padding(top = 6.dp),
-        )
-        androidx.compose.material3.LinearProgressIndicator(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 4.dp),
-        )
-    }
-
-    editingKey?.let { option ->
-        ProviderKeyDialog(
-            option = option,
-            vault = vault,
-            onDone = { editingKey = null },
-        )
-    }
-}
-
-/**
- * Shared WAITING/OK/FAILED panel for one running account login (C1c
- * dialog + P0-6 account rows): streams the browser URL, the device
- * code, and the save/dismiss actions.
- */
-@Composable
-private fun LoginFlowPanel(
-    loginState: ai.kubedroid.feature.settings.ProviderLoginState,
-    onSaveAccount: () -> Unit,
-    onDismiss: () -> Unit,
-    /** P1.4: Paste-authorization-code Submit → live child stdin (FIFO). */
-    onSubmitCode: (String) -> Unit,
-    /** P1.4: working Sign Out — removes the credential this flow created. */
-    onSignOut: () -> Unit,
-    /** P1.5-b5: one-tap CLI install when sign-in failed because the CLI is missing. */
-    onInstallCli: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
-) {
-    val context = LocalContext.current
-    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-    var pasteCode by androidx.compose.runtime.remember {
-        androidx.compose.runtime.mutableStateOf("")
-    }
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        modifier = modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(10.dp)) {
-            when (loginState.status) {
-                LoginStatus.WAITING -> {
-                    Text(
-                        text = stringResource(R.string.login_waiting),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    loginState.url?.let { url ->
-                        Text(
-                            text = url,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(top = 4.dp),
-                        )
-                        Row {
-                            TextButton(onClick = {
-                                clipboard.setText(
-                                    androidx.compose.ui.text.AnnotatedString(url),
-                                )
-                            }) { Text(stringResource(R.string.login_copy)) }
-                            TextButton(onClick = {
-                                val intent = android.content.Intent(
-                                    android.content.Intent.ACTION_VIEW,
-                                    android.net.Uri.parse(url),
-                                )
-                                runCatching { context.startActivity(intent) }
-                            }) { Text(stringResource(R.string.login_open)) }
-                        }
-                    }
-                    loginState.code?.let { code ->
-                        Text(
-                            text = stringResource(R.string.login_code, code),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                    }
-                    // P1.4: real paste-back channel — the code goes to the
-                    // CLI's stdin (FIFO), not just into the clipboard.
-                    androidx.compose.material3.OutlinedTextField(
-                        value = pasteCode,
-                        onValueChange = { pasteCode = it },
-                        label = {
-                            Text(stringResource(R.string.login_paste_code))
-                        },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 6.dp),
-                    )
-                    Row {
-                        TextButton(
-                            onClick = {
-                                onSubmitCode(pasteCode)
-                                pasteCode = ""
-                            },
-                            enabled = pasteCode.isNotBlank(),
-                        ) { Text(stringResource(R.string.login_submit)) }
-                        loginState.detail?.let { detail ->
-                            Text(
-                                text = detail,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(start = 8.dp, top = 12.dp),
-                            )
-                        }
-                    }
-                }
-                LoginStatus.OK -> {
-                    Text(
-                        text = stringResource(R.string.login_ok),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Row {
-                        TextButton(onClick = onSaveAccount) {
-                            Text(stringResource(R.string.login_save_account))
-                        }
-                        TextButton(onClick = onSignOut) {
-                            Text(stringResource(R.string.login_sign_out))
-                        }
-                    }
-                }
-                LoginStatus.FAILED -> {
-                    Text(
-                        text = stringResource(
-                            R.string.login_failed,
-                            loginState.detail ?: "",
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                    Row {
-                        // P1.5-b5: device `DETAIL=agy (Antigravity CLI) is
-                        // not installed LOGIN_FAIL` — a dead end with no
-                        // way forward. Offer the real 1-tap install.
-                        val cliMissing = listOf("not installed", "could not be installed")
-                            .any { marker -> loginState.detail?.contains(marker) == true }
-                        if (cliMissing && onInstallCli != null) {
-                            TextButton(onClick = onInstallCli) {
-                                Text(stringResource(R.string.login_install_cli))
-                            }
-                        }
-                        TextButton(onClick = onDismiss) {
-                            Text(stringResource(R.string.inspector_cancel))
-                        }
-                        TextButton(onClick = onSignOut) {
-                            Text(stringResource(R.string.login_sign_out))
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** One-provider bottom-of-screen dialog: paste / save / clear. */
-@Composable
 private fun ProviderKeyDialog(
     option: ProviderOption,
     vault: ai.kubedroid.core.data.SecretVault,
@@ -1070,12 +573,6 @@ private fun ProviderKeyDialog(
     var baseUrl by remember { mutableStateOf("") }
     var profileName by remember { mutableStateOf("") }
     var profiles by remember { mutableStateOf(profileStore.list(option.key)) }
-    val inspectorVm: InspectorViewModel = viewModel()
-    val login by inspectorVm.login.collectAsStateWithLifecycle()
-    val providerScript = remember(option.key) { loginScript(option.key) }
-    // Hoisted out of onClick lambdas: stringResource is composable-context
-    // only (the login panel owns its own clipboard access).
-    val accountName = stringResource(R.string.login_account_name)
     AlertDialog(
         onDismissRequest = { onDone(false) },
         title = { Text(stringResource(option.titleRes)) },
@@ -1184,33 +681,6 @@ private fun ProviderKeyDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                // ---- Phase C1: browser / device-code account login ----
-                if (providerScript != null) {
-                    TextButton(
-                        onClick = {
-                            inspectorVm.startProviderLogin(option.key, providerScript)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(stringResource(R.string.login_sign_in))
-                    }
-                }
-                val loginState = login
-                if (loginState != null && loginState.provider == option.key) {
-                    LoginFlowPanel(
-                        loginState = loginState,
-                        onSaveAccount = {
-                            scope.launch {
-                                profileStore.saveAccount(option.key, accountName)
-                                profiles = profileStore.list(option.key)
-                                inspectorVm.dismissLogin()
-                            }
-                        },
-                        onDismiss = { inspectorVm.dismissLogin() },
-                        onSubmitCode = inspectorVm::submitLoginCode,
-                        onSignOut = { inspectorVm.signOutProvider(option.key) },
-                    )
-                }
             }
         },
         confirmButton = {

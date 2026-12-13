@@ -17,7 +17,6 @@ dependencies {
     implementation(project(":core:design"))
     implementation(project(":core:sandbox"))
     implementation(project(":core:apk-sandbox"))
-    implementation(project(":core:agent-bridge"))
     implementation(project(":feature:preview"))
 
     implementation(platform(libs.compose.bom))

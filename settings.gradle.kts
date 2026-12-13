@@ -43,7 +43,6 @@ include(
     ":core:design",
     ":core:data",
     ":core:sandbox",
-    ":core:agent-bridge",
     ":core:mcp-server",
     ":core:apk-sandbox",
     ":third_party:bcore",

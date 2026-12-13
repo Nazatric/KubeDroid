@@ -65,14 +65,9 @@ class P0FolderPickerGuardTest {
         )
         assertTrue("unchanged bind never kills the session", setter.contains("if (workspaceBind == next) return"))
 
-        val vm = source(
-            "src/main/java/ai/kubedroid/feature/workspace/WorkspaceViewModel.kt",
-            "feature/workspace/src/main/java/ai/kubedroid/feature/workspace/WorkspaceViewModel.kt",
-        )
-        assertTrue("bindGeneration field exists", vm.contains("private var bindGeneration"))
-        val start = vm.substringAfter("fun start()").substringBefore("fun switchEngine")
-        assertTrue("start() drops stale adapters on bind change", start.contains("adapters.clear()"))
-        assertTrue("start() drops stale sessions on bind change", start.contains("sessions.clear()"))
+        // NOTE (terminal pivot): the chat-adapter cache died with
+        // WorkspaceViewModel — PTY tab session invalidation on bind
+        // change lands with the terminal engine stage.
     }
 
     @Test

@@ -67,4 +67,8 @@
     <string name="b2_context_ring">Context window</string>
     <string name="b2_compact">Compact</string>
     <string name="b2_queue_hint">Send during reply</string>
+    <string name="home_title">KubeDroid</string>
+    <string name="home_runtime_ready">Ubuntu runtime ready</string>
+    <string name="home_runtime_starting">Starting Ubuntu runtime…</string>
+    <string name="home_back_setup">Back to setup</string>
 </resources>

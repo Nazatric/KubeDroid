@@ -25,3 +25,4 @@ app/src/main/assets/runtime/
 
 # Python
 __pycache__/
+.scratch/
