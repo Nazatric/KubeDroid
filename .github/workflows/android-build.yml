@@ -91,7 +91,10 @@ jobs:
 
       - name: TEMP debug kotlin-stdlib origin
         run: |
-          ./gradlew :core:sandbox:dependencyInsight --configuration debugCompileClasspath --dependency kotlin-stdlib 2>&1 | tail -n 80 || true
+          ./gradlew :core:sandbox:dependencyInsight --configuration debugCompileClasspath --dependency kotlin-stdlib 2>&1 \
+            | tr '\n' '|' | fold -w 1500 | head -4 \
+            | while IFS= read -r line; do echo "::error::INSIGHT::$line"; done
+          exit 0
 
       - name: Gradle configuration check
         run: |
