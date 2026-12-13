@@ -38,12 +38,11 @@ import ai.kubedroid.core.sandbox.SandboxRuntime
 import ai.kubedroid.feature.preview.LivePreviewSheet
 
 /**
- * Post-pivot workspace shell (Stage 1 of the terminal pivot): the
- * custom HTTP/SSE chat bridge is deleted, so this screen hosts only
- * what actually works — the Live Desktop/APK Preview spectator and the
- * settings/setup navigation — while the PTY terminal tabs land in the
- * next stage. Every control here does something real; nothing is a
- * placeholder chip.
+ * Post-pivot workspace shell: the custom HTTP/SSE chat bridge is
+ * deleted and the workspace IS the terminal — multi-tab PTY sessions
+ * (OpenCode default) over the shared Shroot guest, plus the working
+ * Live Desktop/APK Preview spectator and settings/setup navigation.
+ * Every control here does something real; nothing is a placeholder.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -112,38 +111,13 @@ fun WorkspaceScreen(
             }
         },
     ) { padding ->
-        Column(
+        // The terminal IS the workspace now: multi-tab PTY over the
+        // shared Shroot session (OpenCode default, + New for the rest).
+        TerminalWorkspace(
             modifier = Modifier
                 .padding(padding)
-                .fillMaxSize()
-                .padding(horizontal = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Image(
-                painter = painterResource(DesignR.drawable.brand_opencode_wordmark),
-                contentDescription = "OpenCode",
-                modifier = Modifier.width(200.dp),
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            Text(
-                text = if (sandboxState.engine != null) {
-                    stringResource(R.string.home_runtime_ready)
-                } else {
-                    stringResource(R.string.home_runtime_starting)
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "/workspace",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                ),
-                color = MaterialTheme.colorScheme.outline,
-            )
-        }
+                .fillMaxSize(),
+        )
     }
 
     // Live Desktop / APK Preview — the working spectator subsystem.

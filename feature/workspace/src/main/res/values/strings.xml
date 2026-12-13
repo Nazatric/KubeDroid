@@ -71,4 +71,12 @@
     <string name="home_runtime_ready">Ubuntu runtime ready</string>
     <string name="home_runtime_starting">Starting Ubuntu runtime…</string>
     <string name="home_back_setup">Back to setup</string>
+    <string name="terminal_tab_new">+ New</string>
+    <string name="terminal_no_tabs">No tabs open — tap + New to start one.</string>
+    <string name="terminal_starting">Starting sandbox session\u2026</string>
+    <string name="terminal_error">Tab failed: %1$s</string>
+    <string name="terminal_tab_opencode">OpenCode</string>
+    <string name="terminal_tab_claude">Claude Code</string>
+    <string name="terminal_tab_codex">Codex</string>
+    <string name="terminal_tab_shell">Ubuntu Shell</string>
 </resources>

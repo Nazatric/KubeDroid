@@ -16,6 +16,7 @@ dependencies {
     implementation(project(":core:data"))
     implementation(project(":core:design"))
     implementation(project(":core:sandbox"))
+    implementation(project(":core:terminal"))
     implementation(project(":core:apk-sandbox"))
     implementation(project(":feature:preview"))
 
