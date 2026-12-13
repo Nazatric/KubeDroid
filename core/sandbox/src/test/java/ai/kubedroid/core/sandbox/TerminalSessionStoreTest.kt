@@ -127,11 +127,15 @@ class TerminalSessionStoreTest {
         val id = store.addTab(TerminalTabKind.OPENCODE)
         val attempts = AtomicInteger(0)
 
-        val failed = store.ensureSession(id) {
-            attempts.incrementAndGet()
-            throw IOExceptionish("pty spawn term-1 failed: pty already running: term-1")
-        }
-        assertNull(failed)
+        // Contract: spawn exceptions PROPAGATE (the workspace catch block
+        // runs its retry loop) and the tab is never marked spawned.
+        val thrown = runCatching {
+            store.ensureSession(id) {
+                attempts.incrementAndGet()
+                throw IOExceptionish("pty spawn term-1 failed: pty already running: term-1")
+            }
+        }.exceptionOrNull()
+        assertTrue(thrown is IOExceptionish)
         assertEquals(1, attempts.get())
         assertNull(store.tab(id)?.session)
 
