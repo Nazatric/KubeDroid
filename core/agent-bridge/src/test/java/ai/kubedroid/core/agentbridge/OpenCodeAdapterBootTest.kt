@@ -40,8 +40,10 @@ class OpenCodeAdapterBootTest {
     /** Canned opencode endpoints: health OK, one live model. */
     private class FakeTransport : HttpTransport {
         override suspend fun get(url: String, headers: Map<String, String>): HttpResult = when {
-            url.endsWith("/global/health") ->
-                HttpResult(200, """{"version":"2.5.1"}""")
+            // P1.6: the probe rides real openapi routes — `/api/info`
+            // answers JSON, the unprefixed SPA/404 answers never count.
+            url.endsWith("/api/info") ->
+                HttpResult(200, """{"version":"2.5.1"}""", "application/json")
             url.endsWith("/model") ->
                 HttpResult(
                     200,

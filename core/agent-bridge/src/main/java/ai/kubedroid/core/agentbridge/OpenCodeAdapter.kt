@@ -27,8 +27,9 @@ import kotlinx.serialization.json.jsonObject
  * `opencode serve` over HTTP + SSE (RESEARCH §5a, ARCHITECTURE §5).
  *
  * Boot spawns the server inside the Linux sandbox (never on the Android
- * host), probes the `/global/health` vs `/api/global/health` discrepancy
- * once, and caches the winning prefix. Every failure is a [Result] or an
+ * host), probes the real JSON routes from openapi.json@v2.5.1 (see
+ * [OpenCodeProtocol.healthProbePaths]) under both mounts once, and
+ * caches the winning prefix. Every failure is a [Result] or an
  * [AgentEvent.Failed] with a technical code — nothing is swallowed.
  */
 class OpenCodeAdapter(
@@ -266,22 +267,34 @@ class OpenCodeAdapter(
         var lastStatus = "no response"
         while (true) {
             attempt++
-            val unprefixed = runCatching {
-                transport.get("http://127.0.0.1:$activePort/global/health", headers)
-            }.getOrNull()
-            val prefixed = runCatching {
-                transport.get("http://127.0.0.1:$activePort/api/global/health", headers)
-            }.getOrNull()
-            val picked = OpenCodeProtocol.pickPrefix(unprefixed, prefixed)
+            // P1.6 device (POCO X7 Pro, serve v2.5.1): `/global/health`
+            // does NOT exist in openapi.json — unprefixed it hits the SPA
+            // catch-all (`200 text/html`), prefixed it 404s. Probe only
+            // documented GET routes that verifiably answer
+            // `200 application/json` (OpenCodeProtocol.healthProbePaths)
+            // under BOTH mounts; pickPrefix rejects non-JSON answers.
+            var picked: String? = null
+            val statuses = mutableListOf<String>()
+            for (path in OpenCodeProtocol.healthProbePaths) {
+                val unprefixed = runCatching {
+                    transport.get("http://127.0.0.1:$activePort$path", headers)
+                }.getOrNull()
+                val prefixed = runCatching {
+                    transport.get("http://127.0.0.1:$activePort/api$path", headers)
+                }.getOrNull()
+                statuses += "$path " +
+                    (unprefixed?.let { "${it.status} ${it.contentType}" } ?: "err") + "/" +
+                    (prefixed?.let { "${it.status} ${it.contentType}" } ?: "err")
+                picked = OpenCodeProtocol.pickPrefix(unprefixed, prefixed)
+                if (picked != null) break
+            }
             if (picked != null) {
                 prefix = picked
                 return
             }
             // P1.5-b1: keep the Content-Type in the diagnostic — an HTML
             // SPA `200` is exactly what must NOT count as healthy.
-            lastStatus = "health " +
-                (unprefixed?.let { "${it.status} ${it.contentType}" } ?: "err") + "/" +
-                (prefixed?.let { "${it.status} ${it.contentType}" } ?: "err")
+            lastStatus = "health " + statuses.joinToString(" ")
             val alive = serveProcess?.isAlive == true
             if (!alive) {
                 val log = synchronized(serveLog) { serveLog.toString().take(600) }
@@ -559,14 +572,23 @@ class OpenCodeAdapter(
         }
         if (p == null) return@withContext Health.Down(lastBootError ?: "handshake incomplete")
         val headers = OpenCodeProtocol.authHeaders(password)
-        val result = runCatching {
-            transport.get("http://127.0.0.1:$activePort$p/global/health", headers)
-        }.getOrNull() ?: return@withContext Health.Down("health endpoint unreachable")
-        if (result.status !in 200..299) {
-            return@withContext Health.Down("health HTTP ${result.status}")
+        // P1.6 device: no `/global/health` route exists — status the
+        // real JSON routes under the cached prefix (see healthProbePaths).
+        var result: ai.kubedroid.core.agentbridge.HttpResult? = null
+        var down = "health endpoint unreachable"
+        for (path in OpenCodeProtocol.healthProbePaths) {
+            val r = runCatching {
+                transport.get("http://127.0.0.1:$activePort$p$path", headers)
+            }.getOrNull()
+            if (r != null && r.status in 200..299 && OpenCodeProtocol.isJsonResponse(r)) {
+                result = r
+                break
+            }
+            if (r != null) down = "health $path HTTP ${r.status} ${r.contentType}"
         }
+        val ok = result ?: return@withContext Health.Down(down)
         val version = runCatching {
-            json.parseToJsonElement(result.body).jsonObject.string("version")
+            json.parseToJsonElement(ok.body).jsonObject.string("version")
         }.getOrNull() ?: "unknown"
         val notes = listOfNotNull(providerConfigNote, sharedBrainNote)
             .filter { it.isNotBlank() }

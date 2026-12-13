@@ -64,9 +64,9 @@ class OpenCodeV2WireTest {
         override suspend fun get(url: String, headers: Map<String, String>): HttpResult {
             urls += url
             return when {
-                url.endsWith("/global/health") && !url.contains("/api/") ->
+                url.endsWith("/info") && !url.contains("/api/") ->
                     HttpResult(200, "<!DOCTYPE html><html>spa</html>", "text/html")
-                url.endsWith("/global/health") ->
+                url.endsWith("/api/info") ->
                     HttpResult(200, """{"version":"2.5.1"}""", "application/json")
                 else -> HttpResult(200, "{}", "application/json")
             }

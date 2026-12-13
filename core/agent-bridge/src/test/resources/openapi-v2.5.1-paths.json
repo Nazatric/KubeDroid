@@ -1,0 +1,1103 @@
+{
+ "/api/agent": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/agent/{agentID}": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/command": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/config": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/config/shell": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/credential": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/credential/{credentialID}": {},
+ "/api/credential/{credentialID}/activate": {},
+ "/api/debug/heap-dump": {},
+ "/api/debug/location": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/event": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "text/event-stream"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/artifacts": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/artifacts/providers": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/artifacts/{artifactID}": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/artifacts/{artifactID}/view/*": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/octet-stream"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/automation": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/automation/{automationID}": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/automation/{automationID}/pause": {},
+ "/api/experimental/automation/{automationID}/resume": {},
+ "/api/experimental/automation/{automationID}/run": {},
+ "/api/experimental/blob": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/blob/{blobID}": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/blob/{blobID}/content": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/octet-stream"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/browser/tunnel": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/client-mcp": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/client-mcp/token": {},
+ "/api/experimental/config": {},
+ "/api/experimental/flag": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/fs/watch": {},
+ "/api/experimental/fs/write": {},
+ "/api/experimental/generate": {},
+ "/api/experimental/generate/decisions": {},
+ "/api/experimental/generate/image": {},
+ "/api/experimental/generate/text": {},
+ "/api/experimental/generate/video": {},
+ "/api/experimental/generate/video/{id}": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/integration/wellknown": {},
+ "/api/experimental/job": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/job/{id}/cancel": {},
+ "/api/experimental/machine": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/machine/file/list": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/machine/file/read": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/octet-stream"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/machine/file/ticket": {},
+ "/api/experimental/machine/link": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/machine/{name}": {},
+ "/api/experimental/machine/{name}/update": {},
+ "/api/experimental/mcp/{server}": {},
+ "/api/experimental/mcp/{server}/app/call": {},
+ "/api/experimental/mcp/{server}/app/resource": {},
+ "/api/experimental/mcp/{server}/connect": {},
+ "/api/experimental/mcp/{server}/disconnect": {},
+ "/api/experimental/media/{hash}": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/octet-stream"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/migration/v1": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/persistent-pty/handoff": {},
+ "/api/experimental/persistent-pty/shutdown": {},
+ "/api/experimental/persistent-pty/{ptyID}": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/persistent-pty/{ptyID}/connect": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/persistent-pty/{ptyID}/connect-token": {},
+ "/api/experimental/persistent-pty/{ptyID}/snapshot": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/push": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/push/device/{deviceID}": {},
+ "/api/experimental/push/device/{deviceID}/session/{sessionID}": {},
+ "/api/experimental/push/session/{sessionID}": {},
+ "/api/experimental/push/settings": {},
+ "/api/experimental/secret": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/session/import": {},
+ "/api/experimental/session/stats": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/session/{sessionID}/context/raw": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/session/{sessionID}/context/usage": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/session/{sessionID}/export": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/session/{sessionID}/instructions/entries": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/session/{sessionID}/instructions/entries/{key}": {},
+ "/api/experimental/session/{sessionID}/log": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "text/event-stream"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/session/{sessionID}/skill": {},
+ "/api/experimental/session/{sessionID}/terminal": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/session/{sessionID}/terminal/read": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/session/{sessionID}/wait": {},
+ "/api/experimental/skill/{skillID}/file/*": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/octet-stream"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/space/reset": {},
+ "/api/experimental/space/subscribe": {},
+ "/api/experimental/space/sync": {},
+ "/api/experimental/space/unsubscribe": {},
+ "/api/experimental/space/write": {},
+ "/api/experimental/usage/limits": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/voice/models": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/experimental/voice/session": {},
+ "/api/form": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/fs/find": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/fs/list": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/fs/read/*": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/octet-stream"
+     ]
+    }
+   }
+  }
+ },
+ "/api/info": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/integration": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/integration/{integrationID}": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/integration/{integrationID}/connect/command": {},
+ "/api/integration/{integrationID}/connect/command/{attemptID}": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/integration/{integrationID}/connect/external": {},
+ "/api/integration/{integrationID}/connect/key": {},
+ "/api/integration/{integrationID}/connect/oauth": {},
+ "/api/integration/{integrationID}/connect/oauth/{attemptID}": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/integration/{integrationID}/connect/oauth/{attemptID}/complete": {},
+ "/api/location": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/location/reload": {},
+ "/api/mcp": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/mcp/resource": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/model": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/model/default": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/pair": {},
+ "/api/permission/request": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/permission/saved": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/permission/saved/{id}": {},
+ "/api/plugin": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/plugin/check": {},
+ "/api/plugin/gui": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/plugin/update": {},
+ "/api/project": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/project/{projectID}": {},
+ "/api/provider": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/provider/{providerID}": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/pty": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/pty/{ptyID}": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/pty/{ptyID}/connect": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/pty/{ptyID}/connect-token": {},
+ "/api/reference": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/rpc/{rpcID}/{method}": {},
+ "/api/session": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/session/active": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/session/{sessionID}": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/session/{sessionID}/agent": {},
+ "/api/session/{sessionID}/background": {},
+ "/api/session/{sessionID}/command": {},
+ "/api/session/{sessionID}/compact": {},
+ "/api/session/{sessionID}/context": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/session/{sessionID}/diff": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/session/{sessionID}/environment": {},
+ "/api/session/{sessionID}/fork": {},
+ "/api/session/{sessionID}/form": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/session/{sessionID}/form/{formID}": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/session/{sessionID}/form/{formID}/reply": {},
+ "/api/session/{sessionID}/generate": {},
+ "/api/session/{sessionID}/inbox": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/session/{sessionID}/inbox/{inboxID}": {},
+ "/api/session/{sessionID}/interrupt": {},
+ "/api/session/{sessionID}/message": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/session/{sessionID}/message/{messageID}": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/session/{sessionID}/model": {},
+ "/api/session/{sessionID}/move": {},
+ "/api/session/{sessionID}/permission": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/session/{sessionID}/permission/{requestID}": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/session/{sessionID}/permission/{requestID}/reply": {},
+ "/api/session/{sessionID}/prompt": {},
+ "/api/session/{sessionID}/revert": {},
+ "/api/session/{sessionID}/revert/commit": {},
+ "/api/session/{sessionID}/revert/stage": {},
+ "/api/session/{sessionID}/shell": {},
+ "/api/session/{sessionID}/synthetic": {},
+ "/api/session/{sessionID}/view": {},
+ "/api/shell": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/shell/{id}": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/shell/{id}/output": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/skill": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/vcs": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/vcs/base": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/vcs/branch": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/vcs/diff": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/vcs/init": {},
+ "/api/vcs/status": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/websearch": {},
+ "/api/websearch/provider": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/worktree": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ },
+ "/api/worktree/refresh": {},
+ "/auth/connect/{code}": {
+  "get": {
+   "responses": {
+    "200": {
+     "content": [
+      "application/json"
+     ]
+    }
+   }
+  }
+ }
+}

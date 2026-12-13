@@ -80,7 +80,9 @@ import ai.kubedroid.feature.settings.inspector.McpTab
 import ai.kubedroid.feature.settings.inspector.SkillsTab
 import ai.kubedroid.feature.settings.inspector.StorageTab
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Material 3 Expressive settings hub (device report PART 2): a
@@ -517,25 +519,21 @@ private fun ProvidersContent(
 ) {
     val context = LocalContext.current
     val vault = remember { VaultStore(context).vault }
-    var configured by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     var editing by remember { mutableStateOf<ProviderOption?>(null) }
 
-    suspend fun recomputeConfigured() {
-        val states = mutableMapOf<String, Boolean>()
-        (providerOptions + customProviderOption).forEach { option ->
-            states[option.key] = providerConfigured(vault, option)
+    // P1.6 device (video_2.mp4): the Gemini row flipped Configured →
+    // Not set the millisecond its dialog closed — the badge map had two
+    // racing writers. ONE StateFlow, single writer, every emission a
+    // fresh vault read (ProviderBadgeState) — a close after a landed
+    // save can only re-read reality, so the badge never reverts.
+    val badgeOptions = remember {
+        (providerOptions + customProviderOption).map {
+            ProviderBadgeOption(it.key, it.custom)
         }
-        configured = states
     }
-
-    LaunchedEffect(vault) { recomputeConfigured() }
-
-    // P1.5-b3: profile saves/activations (AuthProfileStore) and key
-    // dialogs emit keysChanged — recompute the row badges LIVE instead
-    // of only once when the screen first composes over `vault`.
-    LaunchedEffect(vault) {
-        ai.kubedroid.core.data.ProviderKeyEvents.events.collect { recomputeConfigured() }
-    }
+    val badges = remember(vault) { ProviderBadgeState(vault, badgeOptions) }
+    LaunchedEffect(badges) { badges.start(this) }
+    val configured by badges.configured.collectAsStateWithLifecycle()
 
     // ---- P0-6 section 1: No-Login Free Mode (ON by default) ----
     SectionHeader(stringResource(R.string.section_free_mode))
@@ -651,13 +649,11 @@ private fun ProvidersContent(
         ProviderKeyDialog(
             option = option,
             vault = vault,
-            onDone = { saved ->
-                if (saved) {
-                    scope.launch {
-                        configured = configured +
-                            (option.key to providerConfigured(vault, option))
-                    }
-                }
+            onDone = { _ ->
+                // Single-writer badge: close ALWAYS re-reads the vault —
+                // after a save the key is there (stays Configured); after
+                // a cancel the previous truth is unchanged. No puts.
+                scope.launch { badges.refresh() }
                 editing = null
             },
         )
@@ -800,17 +796,29 @@ private fun ProviderAuthContent(
         }
     }
 
-    // Sign in — full-width, ≥48dp, immediate ripple + progress feedback.
+    // Sign in — full-width, ≥48dp. P1.6 device: the tap must ALWAYS
+    // produce a visible LoginFlowPanel — set the local pending flag
+    // FIRST (instant panel below), then start the flow; any throw or
+    // flow that never lands becomes an exact error, never a dead tap.
+    var signInPending by remember { mutableStateOf(false) }
     Button(
         onClick = {
-            // P1.5-b5: a null script must never be a silent dead tap.
-            val script = loginScript(providerId)
-            if (script != null) {
-                inspectorVm.startProviderLogin(providerId, script)
-            } else {
+            signInPending = true
+            runCatching {
+                // P1.5-b5: a null script must never be a silent dead tap.
+                val script = loginScript(providerId)
+                if (script != null) {
+                    inspectorVm.startProviderLogin(providerId, script)
+                } else {
+                    inspectorVm.showLoginError(
+                        providerId,
+                        "no sign-in flow for this provider in this build",
+                    )
+                }
+            }.onFailure { error ->
                 inspectorVm.showLoginError(
                     providerId,
-                    "no sign-in flow for this provider in this build",
+                    error.message ?: error::class.java.simpleName,
                 )
             }
         },
@@ -834,7 +842,26 @@ private fun ProviderAuthContent(
     }
 
     val rowLogin = login
-    if (rowLogin != null && rowLogin.provider == providerId) {
+    val realPanel = rowLogin != null && rowLogin.provider == providerId
+    LaunchedEffect(realPanel) {
+        if (realPanel) signInPending = false
+    }
+    // Watchdog: if the VM state never lands (busy executor, dropped
+    // dispatch), surface the exact reason instead of a silent click.
+    LaunchedEffect(signInPending, providerId) {
+        if (signInPending && !realPanel) {
+            val landed = withTimeoutOrNull(4_000L) {
+                inspectorVm.login.first { it?.provider == providerId }
+            }
+            if (landed == null) {
+                inspectorVm.showLoginError(
+                    providerId,
+                    "sign-in did not start (sandbox busy?) — tap Sign in again",
+                )
+            }
+        }
+    }
+    if (realPanel && rowLogin != null) {
         LoginFlowPanel(
             loginState = rowLogin,
             onSaveAccount = {
@@ -851,6 +878,23 @@ private fun ProviderAuthContent(
             onSubmitCode = inspectorVm::submitLoginCode,
             onSignOut = { inspectorVm.signOutProvider(providerId) },
             modifier = Modifier.padding(top = 6.dp),
+        )
+    } else if (signInPending) {
+        // IMMEDIATE visible panel while the VM state lands — the tap is
+        // never a no-op (device: silent Sign in on PROVIDER_AUTH).
+        LoginFlowPanel(
+            loginState = ai.kubedroid.feature.settings.ProviderLoginState(providerId),
+            onSaveAccount = {},
+            onDismiss = { signInPending = false },
+            onSubmitCode = {},
+            onSignOut = {},
+            onInstallCli = null,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+        androidx.compose.material3.LinearProgressIndicator(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp),
         )
     }
 
@@ -1006,16 +1050,6 @@ private fun LoginFlowPanel(
         }
     }
 }
-
-/** Configured = key present (custom endpoint = base URL present). */
-private suspend fun providerConfigured(
-    vault: ai.kubedroid.core.data.SecretVault,
-    option: ProviderOption,
-): Boolean = ai.kubedroid.core.data.ProviderConfigRules.isConfigured(
-    vault = vault,
-    key = option.key,
-    custom = option.custom,
-)
 
 /** One-provider bottom-of-screen dialog: paste / save / clear. */
 @Composable

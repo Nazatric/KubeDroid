@@ -15,6 +15,21 @@ object OpenCodeProtocol {
     const val USERNAME = "opencode"
     const val DEFAULT_PORT = 4096
 
+    /**
+     * P1.6 device root cause (POCO X7 Pro, `opencode serve v2.5.1`):
+     * `/global/health` DOES NOT EXIST — the SPA catch-all answers it
+     * `200 text/html` unprefixed and the API router `404` under `/api`
+     * (device: `health: 200 text/html; 404`). openapi.json@v2.5.1 has
+     * 171 paths, every one `/api/...`, and NO health route anywhere.
+     * Liveness therefore probes documented GET routes that verifiably
+     * answer `200 application/json`: `GET /info` ("Get server info")
+     * first, `GET /provider` (provider registry) second. The trimmed
+     * path-table fixture + `OpenCodeHealthPathContractTest` pin this
+     * list against the real openapi so a CLI bump dropping either
+     * route fails CI instead of the device.
+     */
+    val healthProbePaths: List<String> = listOf("/info", "/provider")
+
     fun basicAuth(password: String): String {
         val token = java.util.Base64.getEncoder()
             .encodeToString("$USERNAME:$password".toByteArray(Charsets.UTF_8))

@@ -1,19 +1,30 @@
 package ai.kubedroid.core.sandbox
 
-import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.sync.withLock
 
 /**
- * One-shot Xvfb framebuffer capture: `scrot` inside the container, PNG
- * read back from the guest filesystem, host-side downscale. Shared by the
- * `linux_gui_screenshot` MCP tool and the Live Preview pane so both read
- * the same pixels through the same code path.
+ * One-shot Xvfb framebuffer capture: `scrot` inside the container, the
+ * frame streamed OUT through the same channel as every other guest op,
+ * host-side downscale. Shared by the `linux_gui_screenshot` MCP tool and
+ * the Live Preview pane so both read the same pixels.
+ *
+ * P1.6 device (POCO X7 Pro): the guest rootfs is a Shroot mount — its
+ * files are INVISIBLE to the Android host, so the old host-side
+ * `File(storeRoot + "/root/.kubedroid/shot.png").readBytes()` always
+ * failed with `shot.png read failed` even though scrot had produced the
+ * frame (`Desktop ready · /tmp/.X11-unix/X1 verified`). The frame now
+ * travels as ONE line of base64 stdout (`base64 -w0`) and is decoded on
+ * the host by the pure [decodeBase64Frame] — unit tested without any
+ * Android/Robolectric dependency.
+ *
+ * NOTE: `ContainerRunner`'s capture guard is pre-append
+ * (`if (output.length < 32 * 1024) appendLine`), so a SINGLE large line
+ * passes through in full — that is why the frame must be one wrapped-
+ * free line (`base64 -w0`), never folded.
  */
 object DesktopCapture {
     private const val SHOT_TIMEOUT_MS = 30_000L
-    private const val PATH_TIMEOUT_MS = 5_000L
 
     /**
      * P1.6-b3: capture WITH the exact failure reason. The Live Preview
@@ -45,31 +56,30 @@ object DesktopCapture {
             )
         }
 
+        // P1.6 device fix: no host-side file read — the guest FS is a
+        // Shroot store the Android host cannot see. scrot writes inside
+        // the guest, base64 streams the bytes out as ONE stdout line
+        // (stderr silenced so the captured output is pure base64).
         val capture = runner.sh(
             engine,
-            buildString {
-                append("mkdir -p /root/.kubedroid && ")
-                append("DISPLAY=:1 scrot -o /root/.kubedroid/shot.png && echo SHOT_OK || ")
-                append("{ echo SHOT_FAIL; }")
-            },
+            "rm -f /tmp/.kd_shot.png && " +
+                "DISPLAY=:1 scrot -o /tmp/.kd_shot.png >/dev/null 2>&1 && " +
+                "base64 -w0 /tmp/.kd_shot.png 2>/dev/null; " +
+                "rm -f /tmp/.kd_shot.png",
             SHOT_TIMEOUT_MS,
         )
-        if (!capture.succeeded || "SHOT_OK" !in capture.output) {
-            // stderr is merged into output (ContainerRunner M4.5) — the
-            // pane shows it verbatim, never a "not running" guess.
+        if (!capture.succeeded) {
             val detail = capture.output.trim().takeLast(400).ifEmpty {
                 "scrot exited ${capture.exitCode} with no output"
             }
             return@withContext CaptureOutcome(null, detail)
         }
 
-        val file = guestFile(paths, engine, "root/.kubedroid/shot.png")
+        val bytes = decodeBase64Frame(capture.output)
             ?: return@withContext CaptureOutcome(
                 null,
-                "shot.png not readable from the guest filesystem",
+                "frame not decodable (base64: ${capture.output.trim().take(40)}…)",
             )
-        val bytes = runCatching { file.readBytes() }.getOrNull()
-            ?: return@withContext CaptureOutcome(null, "shot.png read failed")
         val png = downscalePng(bytes, maxWidth)
             ?: return@withContext CaptureOutcome(null, "PNG decode failed (corrupt frame)")
         CaptureOutcome(png, null)
@@ -81,36 +91,6 @@ object DesktopCapture {
         engine: EngineChoice,
         maxWidth: Int,
     ): ByteArray? = captureDetailed(paths, engine, maxWidth).png
-
-    /** Host-visible path of a guest file (proot rootfs; shroot store via `path`). */
-    private fun guestFile(paths: SandboxPaths, engine: EngineChoice, relative: String): File? =
-        when (engine) {
-            EngineChoice.PROOT -> File(paths.rootfs, relative)
-            EngineChoice.SHROOT -> {
-                // The session captured the store root during its handshake
-                // (the lease makes a live `shroot path` call unsafe); only
-                // pre-session code runs the direct query, lease-serialized.
-                val cached = GuestSession.activeFor(engine)?.storeRoot
-                val root = cached ?: runCatching {
-                    kotlinx.coroutines.runBlocking(Dispatchers.IO) {
-                        GuestLease.mutex.withLock {
-                            val result = execCapture(shrootPathCommand(paths), PATH_TIMEOUT_MS)
-                            result.output.trim().takeIf {
-                                it.isNotEmpty() && result.exitCode == 0
-                            }
-                        }
-                    }
-                }.getOrNull()
-                root?.let { File(it, relative) }
-            }
-        }
-
-    private fun shrootPathCommand(paths: SandboxPaths): List<String> = listOf(
-        paths.shrootCli.absolutePath,
-        "--library", paths.shrootLibrary.absolutePath,
-        "--runtime", paths.shrootRuntimeDir().absolutePath,
-        "path", SandboxCommand.ENV_NAME,
-    )
 
     private fun downscalePng(bytes: ByteArray, maxWidth: Int): ByteArray? {
         val bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
@@ -133,3 +113,34 @@ object DesktopCapture {
         return out.toByteArray()
     }
 }
+
+/**
+ * Decodes the single-line base64 produced by the capture script into
+ * PNG bytes — or null when the payload is not a real PNG (noise-prefixed
+ * output, truncation, empty capture). Pure JVM (`java.util.Base64`) so
+ * `DesktopCaptureDecodeTest` runs without Robolectric.
+ */
+fun decodeBase64Frame(rawOutput: String): ByteArray? {
+    // The captured output may carry stray lines around the payload;
+    // the frame line is the longest base64-looking run.
+    val compact = rawOutput.lineSequence()
+        .map { it.trim() }
+        .filter { it.length >= 64 && it.all { c -> c in BASE64_ALPHABET } }
+        .maxByOrNull { it.length }
+        ?: return null
+    val bytes = try {
+        java.util.Base64.getDecoder().decode(compact)
+    } catch (_: IllegalArgumentException) {
+        return null
+    }
+    if (bytes.size < 8) return null
+    // PNG magic: 89 50 4E 47 0D 0A 1A 0A
+    val magic = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+    for (i in magic.indices) {
+        if (bytes[i] != magic[i]) return null
+    }
+    return bytes
+}
+
+private val BASE64_ALPHABET: Set<Char> =
+    ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=" as String).toSet()

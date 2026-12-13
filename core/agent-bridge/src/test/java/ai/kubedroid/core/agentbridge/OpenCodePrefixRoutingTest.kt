@@ -52,9 +52,12 @@ class OpenCodePrefixRoutingTest {
         override suspend fun get(url: String, headers: Map<String, String>): HttpResult {
             urls += url
             return when {
-                url.endsWith("/global/health") && !url.contains("/api/") ->
+                // P1.6 device shape: the unprefixed route is the SPA
+                // catch-all (200 text/html); `/api/info` is the real
+                // JSON server-info route from openapi.json@v2.5.1.
+                url.endsWith("/info") && !url.contains("/api/") ->
                     HttpResult(200, "<!DOCTYPE html><html>spa</html>", "text/html")
-                url.endsWith("/global/health") ->
+                url.endsWith("/api/info") ->
                     HttpResult(200, """{"version":"2.5.1"}""", "application/json")
                 url.endsWith("/provider") ->
                     HttpResult(
@@ -110,10 +113,12 @@ class OpenCodePrefixRoutingTest {
         adapter.abort(sid)
         adapter.listModels()
 
-        // Business traffic (everything except the two probe GETs) must
-        // be prefixed with /api — a bare "" prefix would have sent
-        // POST /session into the SPA router (HTTP 405 on device).
-        val business = transport.urls.filter { !it.endsWith("/global/health") }
+        // Business traffic (everything except the probe GETs) must be
+        // prefixed with /api — a bare "" prefix would have sent POST
+        // /session into the SPA router (HTTP 405 on device).
+        val business = transport.urls.filter {
+            !(it.endsWith("/info") && !it.contains("/api/"))
+        }
         assertTrue("expected prefixed business calls, got: $transport.urls", business.isNotEmpty())
         for (url in business) {
             assertTrue("escaped the JSON prefix: $url", url.contains("/api/"))
@@ -124,8 +129,8 @@ class OpenCodePrefixRoutingTest {
         assertTrue(transport.urls.any { it.endsWith("/api/session/s1/interrupt") })
         assertTrue(transport.urls.any { it.endsWith("/api/event") })
         assertTrue(transport.urls.any { it.endsWith("/api/provider") })
-        // The probe itself saw BOTH answers (SPA html + API json).
-        assertTrue(transport.urls.any { it.endsWith("/global/health") && !it.contains("/api/") })
-        assertTrue(transport.urls.any { it.endsWith("/api/global/health") })
+        // The probe itself saw BOTH answers (SPA html + real JSON).
+        assertTrue(transport.urls.any { it.endsWith("/info") && !it.contains("/api/") })
+        assertTrue(transport.urls.any { it.endsWith("/api/info") })
     }
 }

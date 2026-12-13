@@ -48,8 +48,9 @@ class OpenCodeAdapterPortTest {
         val gets = mutableListOf<String>()
         override suspend fun get(url: String, headers: Map<String, String>): HttpResult {
             gets += url
-            return if (url.endsWith("/global/health")) {
-                HttpResult(200, """{"version":"2.5.1"}""")
+            // P1.6: the probe rides real openapi routes (`/api/info`).
+            return if (url.endsWith("/api/info")) {
+                HttpResult(200, """{"version":"2.5.1"}""", "application/json")
             } else {
                 HttpResult(404, "{}")
             }
