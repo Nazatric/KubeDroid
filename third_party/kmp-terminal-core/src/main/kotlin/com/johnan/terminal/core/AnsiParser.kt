@@ -3,7 +3,7 @@ package com.johnan.terminal.core
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.math.min
-import kotlin.time.Clock
+import kotlinx.datetime.Clock
 
 /**
  * ANSI / VT100 / xterm escape sequence parser that executes control codes and SGR attributes on [ScreenBuffer].

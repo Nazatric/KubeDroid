@@ -1,6 +1,6 @@
 package com.johnan.terminal.core
 
-import kotlin.time.Clock
+import kotlinx.datetime.Clock
 
 /**
  * Represents attention events emitted by the terminal emulator, such as bells and notifications.
