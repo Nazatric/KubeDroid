@@ -74,7 +74,7 @@ class TerminalSession(
         scope.launch { readLoop() }
     }
 
-    private suspend fun readLoop() {
+    private suspend fun CoroutineScope.readLoop() {
         val buffer = ByteArray(PTY_CHUNK_BYTES)
         while (isActive && !closed) {
             val fd = masterFd
