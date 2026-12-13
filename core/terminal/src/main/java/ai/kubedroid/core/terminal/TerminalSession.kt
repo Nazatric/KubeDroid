@@ -41,7 +41,16 @@ class TerminalSession(
     @Volatile
     private var closed: Boolean = false
 
+    @Volatile
+    private var lastOutputNanos: Long = System.nanoTime()
+
     private var readerScope: CoroutineScope? = null
+
+    /**
+     * Milliseconds since the guest last produced output — the "Agent
+     * waiting for input" idle heuristic behind the notification.
+     */
+    fun idleMs(): Long = (System.nanoTime() - lastOutputNanos) / 1_000_000
 
     /**
      * Spawns [argv] on a fresh PTY sized [rows] x [cols] and starts the
@@ -68,6 +77,7 @@ class TerminalSession(
         masterFd = process.masterFd
         pid = process.pid
         emulator.resizeSync(rows, cols)
+        lastOutputNanos = System.nanoTime()
         _isRunning.value = true
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         readerScope = scope
@@ -81,7 +91,10 @@ class TerminalSession(
             if (fd < 0) break
             val n = runCatching { backend.read(fd, buffer) }.getOrDefault(-1)
             when {
-                n > 0 -> runCatching { emulator.processOutputSync(buffer, n) }
+                n > 0 -> {
+                    lastOutputNanos = System.nanoTime()
+                    runCatching { emulator.processOutputSync(buffer, n) }
+                }
                 n == 0 -> continue // poll timeout — keep pumping
                 else -> break // EOF or backend error: reap below
             }

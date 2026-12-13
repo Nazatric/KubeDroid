@@ -79,4 +79,16 @@
     <string name="terminal_tab_claude">Claude Code</string>
     <string name="terminal_tab_codex">Codex</string>
     <string name="terminal_tab_shell">Ubuntu Shell</string>
+    <string name="terminal_pill_models">Models</string>
+    <string name="terminal_pill_connect">Connect</string>
+    <string name="terminal_pill_build">Build/Plan</string>
+    <string name="terminal_pill_thinking">Thinking</string>
+    <string name="terminal_pill_commands">Commands</string>
+    <string name="terminal_pill_sessions">Sessions</string>
+    <string name="terminal_pill_attach">+Attach</string>
+    <string name="terminal_pill_copy">Copy</string>
+    <string name="terminal_pill_keys">\u2328 Keys</string>
+    <string name="terminal_copy_title">Scrollback</string>
+    <string name="terminal_copy_all">Copy all</string>
+    <string name="terminal_attach_failed">Attach failed: %1$s</string>
 </resources>

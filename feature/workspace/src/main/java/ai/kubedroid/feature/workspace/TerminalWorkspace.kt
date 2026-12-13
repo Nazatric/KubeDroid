@@ -1,5 +1,11 @@
 package ai.kubedroid.feature.workspace
 
+import android.content.ContentResolver
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.util.Base64
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -26,14 +32,23 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ai.kubedroid.core.design.R as DesignR
+import ai.kubedroid.core.sandbox.GuestSession
+import ai.kubedroid.core.sandbox.InboxAttach
 import ai.kubedroid.core.sandbox.SandboxRuntime
 import ai.kubedroid.core.sandbox.TerminalTabKind
 import ai.kubedroid.core.sandbox.TerminalTabs
+import ai.kubedroid.core.terminal.KeysRowState
+import ai.kubedroid.core.terminal.QuickBarKeys
 import ai.kubedroid.core.terminal.TerminalCanvas
 import ai.kubedroid.core.terminal.TerminalSession
+import ai.kubedroid.core.terminal.TerminalSessionService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -49,6 +64,11 @@ private data class TerminalTab(
  * Shell pills over the shared Shroot environment. Tabs stay alive while
  * hidden (the PTY readers keep pumping); opening retries until the guest
  * session is up; first-tap agent installs run visibly in the tab.
+ *
+ * Bottom chrome: quick-bar pills (leader sequences, attach, copy) and the
+ * toggleable ⌨ Keys row. The foreground [TerminalSessionService] tracks
+ * the active tab and flips to the "Agent waiting for input" notification
+ * once the guest goes quiet.
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -57,8 +77,27 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
     val tabs = remember { mutableStateListOf<TerminalTab>() }
     var activeId by remember { mutableLongStateOf(-1L) }
     var pickerOpen by remember { mutableStateOf(false) }
+    var keysVisible by remember { mutableStateOf(false) }
+    var copyOpen by remember { mutableStateOf(false) }
+    var attachError by remember { mutableStateOf<String?>(null) }
+    val keysState = remember { KeysRowState() }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val engine = sandboxState.engine
+
+    val labels = mapOf(
+        TerminalTabKind.OPENCODE to labelFor(TerminalTabKind.OPENCODE),
+        TerminalTabKind.CLAUDE to labelFor(TerminalTabKind.CLAUDE),
+        TerminalTabKind.CODEX to labelFor(TerminalTabKind.CODEX),
+        TerminalTabKind.UBUNTU_SHELL to labelFor(TerminalTabKind.UBUNTU_SHELL),
+    )
+    val icons = mapOf(
+        TerminalTabKind.OPENCODE to DesignR.drawable.brand_opencode,
+        TerminalTabKind.CLAUDE to DesignR.drawable.brand_claude,
+        TerminalTabKind.CODEX to DesignR.drawable.brand_openai,
+        TerminalTabKind.UBUNTU_SHELL to DesignR.drawable.terminal,
+    )
 
     fun openTab(kind: TerminalTabKind) {
         val id = System.nanoTime()
@@ -89,7 +128,7 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
                     return@launch
                 }.onFailure { failure ->
                     if (attempt >= 3) {
-                        val index = tabs.indexOfFirst { it.id == id }
+                        val index = tabs.indexOfFirst { it.id = id }
                         if (index >= 0) {
                             tabs[index] = tabs[index].copy(
                                 error = failure.message ?: "spawn failed",
@@ -112,6 +151,7 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
         if (activeId == id) {
             activeId = tabs.getOrNull(index.coerceAtMost(tabs.lastIndex))?.id ?: -1L
         }
+        if (tabs.isEmpty()) TerminalSessionService.stop(context)
     }
 
     // Default landing tab: OpenCode, once the engine is attached.
@@ -120,6 +160,77 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
     }
 
     val active = tabs.firstOrNull { it.id == activeId }
+
+    // Foreground notification: active-tab title on open/switch, then an
+    // idle flip after 20s without guest output (and teardown once every
+    // session is gone).
+    LaunchedEffect(activeId, active?.session) {
+        val tab = active ?: return@LaunchedEffect
+        val session = tab.session ?: return@LaunchedEffect
+        val title = labels.getValue(tab.kind)
+        val icon = icons.getValue(tab.kind)
+        TerminalSessionService.update(context, title, idle = false, iconRes = icon)
+        var lastIdle: Boolean? = null
+        while (true) {
+            delay(10_000)
+            if (tabs.none { it.session?.isRunning?.value == true }) {
+                TerminalSessionService.stop(context)
+                return@LaunchedEffect
+            }
+            val idle = session.isRunning.value && session.idleMs() >= 20_000
+            if (idle != lastIdle) {
+                lastIdle = idle
+                TerminalSessionService.update(context, title, idle = idle, iconRes = icon)
+            }
+        }
+    }
+
+    LaunchedEffect(attachError) {
+        if (attachError != null) {
+            delay(4_000)
+            attachError = null
+        }
+    }
+
+    fun attachUri(uri: Uri) {
+        scope.launch {
+            runCatching {
+                val path = doAttach(context.contentResolver, uri)
+                val target = tabs.firstOrNull { it.id == activeId }?.session ?: return@runCatching
+                val payload = target.emulator.formatPaste("@$path ")
+                target.writeText(payload)
+            }.onFailure { failure ->
+                attachError = failure.message ?: "attach failed"
+            }
+        }
+    }
+
+    val activeSession = active?.session
+    val attachLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri -> if (uri != null) attachUri(uri) }
+
+    fun onPill(pill: QuickPill) {
+        val session = activeSession
+        when (pill) {
+            QuickPill.KEYS -> keysVisible = !keysVisible
+            QuickPill.ATTACH -> attachLauncher.launch(arrayOf("*/*"))
+            QuickPill.COPY -> if (session != null) copyOpen = true
+            else -> {
+                if (session == null) return
+                val sequence = when (pill) {
+                    QuickPill.MODELS -> QuickBarKeys.MODELS
+                    QuickPill.CONNECT -> QuickBarKeys.slashCommand("connect")
+                    QuickPill.BUILD_PLAN -> QuickBarKeys.TAB
+                    QuickPill.THINKING -> QuickBarKeys.THINKING
+                    QuickPill.COMMANDS -> QuickBarKeys.PALETTE
+                    QuickPill.SESSIONS -> QuickBarKeys.SESSIONS
+                    else -> return
+                }
+                scope.launch { runCatching { session.writeText(sequence) } }
+            }
+        }
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         // Tab pills + add button
@@ -133,7 +244,7 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
         ) {
             tabs.forEach { tab ->
                 TabPill(
-                    label = labelFor(tab.kind),
+                    label = labels.getValue(tab.kind),
                     selected = tab.id == activeId,
                     onClick = { activeId = tab.id },
                     onClose = if (tabs.size > 1) ({ closeTab(tab.id) }) else null,
@@ -144,7 +255,7 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
             }
         }
 
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.weight(1f)) {
             when {
                 active == null -> Text(
                     text = stringResource(R.string.terminal_no_tabs),
@@ -173,6 +284,49 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
                 )
             }
         }
+
+        attachError?.let { message ->
+            Text(
+                text = stringResource(R.string.terminal_attach_failed, message),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+        }
+
+        TerminalQuickBar(onPill = ::onPill, keysVisible = keysVisible)
+
+        if (keysVisible && activeSession != null) {
+            val session = activeSession
+            TerminalKeysRow(
+                state = keysState,
+                applicationCursor = {
+                    session.emulator.screenState.value.applicationCursorKeysEnabled
+                },
+                onSequence = { sequence ->
+                    scope.launch { runCatching { session.writeText(sequence) } }
+                },
+                onPaste = {
+                    val pasted = clipboard.getText()?.text
+                    if (!pasted.isNullOrEmpty()) {
+                        val payload = session.emulator.formatPaste(pasted)
+                        scope.launch { runCatching { session.writeText(payload) } }
+                    }
+                },
+            )
+        }
+    }
+
+    if (copyOpen && activeSession != null) {
+        val session = activeSession
+        TerminalCopySheet(
+            session = session,
+            onCopyAll = { transcript ->
+                clipboard.setText(AnnotatedString(transcript))
+                copyOpen = false
+            },
+            onDismiss = { copyOpen = false },
+        )
     }
 
     if (pickerOpen) {
@@ -194,11 +348,67 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(labelFor(kind), style = MaterialTheme.typography.bodyLarge)
+                        Text(labels.getValue(kind), style = MaterialTheme.typography.bodyLarge)
                     }
                 }
             }
         }
+    }
+}
+
+/**
+ * +Attach transport: read the picked document on the host, land it in the
+ * guest's `/workspace/inbox` over a throwaway `base64 -d` pipe child
+ * (sessiond's OP_WRITE is UTF-8 text — base64 keeps binaries intact), and
+ * return the final guest path for the `@path` mention.
+ */
+private suspend fun doAttach(resolver: ContentResolver, uri: Uri): String {
+    val engine = SandboxRuntime.state.value.engine ?: error("sandbox not up")
+    val guest = GuestSession.activeFor(engine) ?: error("session not up")
+    val safe = InboxAttach.sanitize(queryDisplayName(resolver, uri) ?: "attach")
+    val bytes = readCapped(resolver, uri, InboxAttach.MAX_BYTES)
+    val pathResult = guest.exec(InboxAttach.uniquePathScript(safe), 10_000)
+    if (pathResult.code != 0L) error("inbox not writable")
+    val path = pathResult.output.trim().lines().lastOrNull()?.trim().orEmpty()
+        .ifEmpty { "${InboxAttach.DIR}/$safe" }
+    val child = "attach-${System.nanoTime()}"
+    guest.spawnProcess(child, listOf("sh", "-c", "base64 -d > \"$1\"", "sh", path))
+    val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+    InboxAttach.chunkB64(b64).forEach { chunk ->
+        guest.writeTo(child, chunk.toByteArray(Charsets.UTF_8))
+    }
+    guest.closeChildStdin(child)
+    return path
+}
+
+private fun queryDisplayName(resolver: ContentResolver, uri: Uri): String? =
+    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+        val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+        if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
+    }
+
+private fun querySize(resolver: ContentResolver, uri: Uri): Long? =
+    resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+        val index = cursor.getColumnIndex(OpenableColumns.SIZE)
+        if (index >= 0 && cursor.moveToFirst() && !cursor.isNull(index)) cursor.getLong(index) else null
+    }
+
+private fun readCapped(resolver: ContentResolver, uri: Uri, cap: Long): ByteArray {
+    val known = querySize(resolver, uri)
+    if (known != null && known > cap) error("file too large (8 MB max)")
+    val stream = resolver.openInputStream(uri) ?: error("cannot read file")
+    return stream.use { input ->
+        val buffer = ByteArray(64 * 1024)
+        val out = java.io.ByteArrayOutputStream()
+        var total = 0L
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) break
+            total += n
+            if (total > cap) error("file too large (8 MB max)")
+            out.write(buffer, 0, n)
+        }
+        out.toByteArray()
     }
 }
 

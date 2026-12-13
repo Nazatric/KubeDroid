@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Held by TerminalSessionService while any tab is alive so a build
+         keeps running when the screen turns off. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <application>
+        <!-- specialUse (never dataSync — no 6-hour Android 14+ timeout):
+             the subtype property explains the long-lived PTY to review. -->
+        <service
+            android:name="ai.kubedroid.core.terminal.TerminalSessionService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the coding-agent PTY terminal session alive while the app is backgrounded so long builds and agent turns finish." />
+        </service>
+    </application>
+</manifest>

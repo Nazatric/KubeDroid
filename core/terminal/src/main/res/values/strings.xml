@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="terminal_notif_channel">Terminal sessions</string>
+    <string name="terminal_notif_channel_desc">Coding-agent terminal tabs running inside the Shroot sandbox</string>
+    <string name="terminal_notif_active">Session running in background</string>
+    <string name="terminal_notif_idle">Agent waiting for input</string>
+</resources>
