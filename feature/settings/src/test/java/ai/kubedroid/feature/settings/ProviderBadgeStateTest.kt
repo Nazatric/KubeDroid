@@ -25,7 +25,7 @@ class ProviderBadgeStateTest {
     fun `save then close-dialog refresh keeps the badge configured`() = runTest {
         val vault = InMemorySecretVault()
         val badges = ProviderBadgeState(vault, listOf(gemini))
-        badges.start(this)
+        badges.start(backgroundScope)
         advanceUntilIdle() // collector subscribed + initial read
 
         // Not set before any save.
@@ -50,7 +50,7 @@ class ProviderBadgeStateTest {
     fun `an explicit clear is the only path back to not set`() = runTest {
         val vault = InMemorySecretVault()
         val badges = ProviderBadgeState(vault, listOf(gemini))
-        badges.start(this)
+        badges.start(backgroundScope)
         advanceUntilIdle()
 
         vault.set(VaultKeys.GEMINI_API_KEY, "k")
