@@ -83,11 +83,15 @@ class ProviderBadgeStateTest {
         vault.set(VaultKeys.GEMINI_API_KEY, "device-key-123")
         val badges = ProviderBadgeState(vault, listOf(gemini))
         badges.start(backgroundScope)
-        advanceUntilIdle()
+        // CI-proven wait (same pattern as the sibling test): a plain
+        // advanceUntilIdle did not reliably flush the initial read.
+        val initial = withTimeoutOrNull(5_000L) {
+            badges.configured.first { it[VaultKeys.GEMINI_API_KEY] == true }
+        }
         assertEquals(
             "precondition: badge configured",
             mapOf(VaultKeys.GEMINI_API_KEY to true),
-            badges.configured.value,
+            initial,
         )
 
         // openDialog: the dialog only READS the key — no mutation.
