@@ -21,6 +21,9 @@ subprojects {
     }
 
     tasks.withType<Test>().configureEach {
+        // Hang insurance: a wedged test fails the task (naming the module
+        // in the annotation) instead of stalling the job for hours.
+        timeout.set(java.time.Duration.ofMinutes(8))
         testLogging {
             events("failed")
             exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
