@@ -58,6 +58,7 @@ class P0EngineRoutingTest {
             model: ModelRef?,
             effort: ReasoningEffort?,
             mode: AgentMode,
+            files: List<String>,
         ): Flow<AgentEvent> {
             sentModels += model
             return flowOf(AgentEvent.Started(sessionId))

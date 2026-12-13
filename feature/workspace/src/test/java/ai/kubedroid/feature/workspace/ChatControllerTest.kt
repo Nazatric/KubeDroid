@@ -45,6 +45,7 @@ class ChatControllerTest {
             model: ModelRef?,
             effort: ReasoningEffort?,
             mode: AgentMode,
+            files: List<String>,
         ): Flow<AgentEvent> = flow {
             sent += 1
             lastText = text
