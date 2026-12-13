@@ -89,6 +89,10 @@ jobs:
           # Vendored Bcore builds with ndkBuild and pins this exact NDK.
           "$SDKMANAGER" --install "ndk;29.0.13846066"
 
+      - name: TEMP debug kotlin-stdlib origin
+        run: |
+          ./gradlew :core:sandbox:dependencyInsight --configuration debugCompileClasspath --dependency kotlin-stdlib 2>&1 | tail -n 80 || true
+
       - name: Gradle configuration check
         run: |
           set -o pipefail
