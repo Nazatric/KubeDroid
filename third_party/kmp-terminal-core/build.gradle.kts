@@ -10,6 +10,9 @@ plugins {
 kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+        // Upstream builds on Kotlin 2.4 where kotlin.time marks used here
+        // are stable; on our 2.2 toolchain they still need the opt-in.
+        optIn.add("kotlin.time.ExperimentalTime")
     }
 }
 
