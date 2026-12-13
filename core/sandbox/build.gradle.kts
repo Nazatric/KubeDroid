@@ -11,6 +11,12 @@ android {
 }
 
 dependencies {
+    // The compose plugin (Kotlin 2.4.21 line — see libs.versions.toml)
+    // activates the compose compiler, which requires
+    // androidx.compose.runtime on the classpath even in modules with no
+    // composables. Runtime-only: implementation, not api.
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.runtime)
     implementation(project(":core:common"))
     implementation(project(":core:data"))
     implementation(project(":core:terminal"))

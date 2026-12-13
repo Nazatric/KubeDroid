@@ -12,6 +12,12 @@ android {
 }
 
 dependencies {
+    // The compose plugin (Kotlin 2.4.21 line — see libs.versions.toml)
+    // activates the compose compiler, which requires
+    // androidx.compose.runtime on the classpath even in modules with no
+    // composables. Runtime-only: implementation, not api.
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.runtime)
     implementation(libs.kotlinx.serialization.json)
     // TapBus (P2): tap-coordinate broadcast SharedFlow consumed by the
     // MCP input tools and the Live preview.
