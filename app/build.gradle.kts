@@ -74,7 +74,6 @@ dependencies {
     implementation(project(":core:data"))
     implementation(project(":core:design"))
     implementation(project(":core:sandbox"))
-    implementation(project(":core:agent-bridge"))
     implementation(project(":core:mcp-server"))
     implementation(project(":core:apk-sandbox"))
     implementation(project(":feature:onboarding"))
