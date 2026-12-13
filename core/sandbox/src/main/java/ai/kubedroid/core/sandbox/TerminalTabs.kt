@@ -1,6 +1,5 @@
 package ai.kubedroid.core.sandbox
 
-import ai.kubedroid.core.terminal.SessionPtyBackend
 import ai.kubedroid.core.terminal.TerminalSession
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicLong
