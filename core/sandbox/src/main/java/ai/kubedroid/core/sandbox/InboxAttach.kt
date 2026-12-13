@@ -49,9 +49,11 @@ object InboxAttach {
      */
     fun uniquePathScript(rawName: String): String {
         val name = sanitize(rawName)
-        return "d=$DIR; mkdir -p \"$d\"; n='$name'; f=\"$d/$n\"; i=2; " +
-            "while [ -e \"$f\" ]; do f=\"$d/$i-$n\"; i=$((i+1)); done; " +
-            "printf '%s\\n' \"$f\""
+        // Kotlin interpolates $DIR/$name; the shell's own $d/$n/$i/$f are
+        // escaped so they survive verbatim into the -c script.
+        return "d=$DIR; mkdir -p \"\$d\"; n='$name'; f=\"\$d/\$n\"; i=2; " +
+            "while [ -e \"\$f\" ]; do f=\"\$d/\$i-\$n\"; i=\$((i+1)); done; " +
+            "printf '%s\\n' \"\$f\""
     }
 
     /** Splits a base64 stream into OP_WRITE-sized chunks (concat-stable). */
