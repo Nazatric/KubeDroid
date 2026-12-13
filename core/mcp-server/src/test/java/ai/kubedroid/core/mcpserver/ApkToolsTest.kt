@@ -3,6 +3,7 @@ package ai.kubedroid.core.mcpserver
 import ai.kubedroid.core.apksandbox.SandboxUiAgent
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -145,10 +146,10 @@ class ApkTapContractTest {
     @Test
     fun `apk tap broadcasts its coordinates on TapBus`() = runTest {
         val received = mutableListOf<ai.kubedroid.core.common.TapBus.TapEvent>()
-        backgroundScope.launch {
+        val collector = launch {
             ai.kubedroid.core.common.TapBus.events.collect { received += it }
         }
-        advanceUntilIdle()
+        runCurrent() // subscriber registered before the tap fires
         val spec = registry.snapshot().first { it.name == "apk_tap" }
         // JVM: no agent — the handler still validates and broadcasts
         // before the guard, which is exactly what the preview needs.
@@ -159,10 +160,11 @@ class ApkTapContractTest {
                 put("return_screenshot", false)
             },
         )
-        advanceUntilIdle()
+        runCurrent()
         assertTrue(
             "expected a TapBus event for (12,34), got $received",
             received.any { it.x == 12 && it.y == 34 && it.source == "apk_tap" },
         )
+        collector.cancel()
     }
 }

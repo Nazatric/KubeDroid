@@ -1,13 +1,13 @@
 package ai.kubedroid.core.common
 
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -21,20 +21,25 @@ class TapBusTest {
     @Test
     fun `broadcast delivers coordinates to a subscriber`() = runTest {
         val received = mutableListOf<TapBus.TapEvent>()
-        backgroundScope.launch {
+        val collector = launch {
             TapBus.events.collect { received += it }
         }
-        advanceUntilIdle()
+        runCurrent() // the subscriber must be registered BEFORE the tap
         TapBus.broadcast(12, 34, "apk_tap")
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(listOf(TapBus.TapEvent(12, 34, "apk_tap")), received)
+        collector.cancel()
     }
 
     @Test
-    fun `collector can await the first tap with a timeout`() = runTest {
+    fun `collector can await the first tap`() = runTest {
+        // Subscribe FIRST — a replay-0 SharedFlow drops taps emitted
+        // with no live subscriber, so the awaiter must be waiting.
+        val pending = async { TapBus.events.first() }
+        runCurrent()
         TapBus.broadcast(7, 9, "linux_gui_input")
-        val event = withTimeoutOrNull(1_000) { TapBus.events.first() }
-        assertEquals(TapBus.TapEvent(7, 9, "linux_gui_input"), event)
+        runCurrent()
+        assertEquals(TapBus.TapEvent(7, 9, "linux_gui_input"), pending.await())
     }
 
     @Test
