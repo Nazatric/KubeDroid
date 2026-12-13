@@ -30,8 +30,13 @@ class TapGuardTest {
     fun `tap after the window forwards again`() {
         val guard = TapGuard(windowMs = 300)
         assertTrue(guard.forward(1_000, 5, 10))
+        // Suppressed taps still slide the window (a rapid triple-tap
+        // must collapse to one forwarded click, never two that the TUI
+        // would read as a double-click → copy).
         assertFalse(guard.forward(1_250, 5, 10))
-        assertTrue(guard.forward(1_400, 5, 10))
+        assertFalse(guard.forward(1_400, 5, 10))
+        // A real pause (>= window since the LAST tap) forwards again.
+        assertTrue(guard.forward(1_750, 5, 10))
     }
 
     @Test
