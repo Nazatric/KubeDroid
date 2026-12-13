@@ -128,7 +128,7 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
                     return@launch
                 }.onFailure { failure ->
                     if (attempt >= 3) {
-                        val index = tabs.indexOfFirst { it.id = id }
+                        val index = tabs.indexOfFirst { it.id == id }
                         if (index >= 0) {
                             tabs[index] = tabs[index].copy(
                                 error = failure.message ?: "spawn failed",
@@ -366,7 +366,7 @@ private suspend fun doAttach(resolver: ContentResolver, uri: Uri): String {
     val safe = InboxAttach.sanitize(queryDisplayName(resolver, uri) ?: "attach")
     val bytes = readCapped(resolver, uri, InboxAttach.MAX_BYTES)
     val pathResult = guest.exec(InboxAttach.uniquePathScript(safe), 10_000)
-    if (pathResult.code != 0L) error("inbox not writable")
+    if (!pathResult.succeeded) error("inbox not writable")
     val path = pathResult.output.trim().lines().lastOrNull()?.trim().orEmpty()
         .ifEmpty { "${InboxAttach.DIR}/$safe" }
     val child = "attach-${System.nanoTime()}"
