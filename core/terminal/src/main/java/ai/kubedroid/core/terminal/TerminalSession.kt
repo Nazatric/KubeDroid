@@ -105,8 +105,7 @@ class TerminalSession(
     }
 
     /** Current DECCKM state — the keys-row arrow encoding. */
-    fun applicationCursorKeys(): Boolean =
-        emulator.screenState.value.applicationCursorKeysEnabled
+    fun applicationCursorKeys(): Boolean = emulator.applicationCursorKeysEnabled
 
     /** Bracketed-paste wrapping when the TUI has ?2004h enabled. */
     fun formatPaste(text: String): String = emulator.formatPaste(text)
