@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.johnan.terminal.core.MouseTrackingMode
 import com.johnan.terminal.core.TerminalCell
@@ -180,12 +181,12 @@ fun TerminalCanvas(
                             ?.forEach(::onWheelNotch)
                     },
                     onDragEnd = { encoder?.onTouchUp() },
-                    onCancel = { encoder = null },
+                    onDragCancel = { encoder = null },
                 )
             }
             // Pinch zoom: 8–20sp persisted, feeding the resize effect.
             .pointerInput(Unit) {
-                detectTransformGestures { _, zoom, _, _ ->
+                detectTransformGestures { _, _, zoom, _ ->
                     if (zoom != 1f) {
                         fontSizeSp = TerminalLayout.clampFontSp(fontSizeSp * zoom)
                     }
