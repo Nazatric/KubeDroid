@@ -47,6 +47,7 @@ include(
     ":core:apk-sandbox",
     ":core:terminal",
     ":third_party:bcore",
+    ":third_party:kmp-terminal-core",
     ":third_party:black-reflection",
     ":third_party:compiler",
     ":feature:onboarding",

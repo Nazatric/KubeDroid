@@ -43,7 +43,7 @@ android {
 
 dependencies {
     implementation(libs.kotlinx.coroutines.android)
-    implementation(libs.johnan.terminal.core)
+    implementation(project(":third_party:kmp-terminal-core"))
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
