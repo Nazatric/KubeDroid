@@ -6,7 +6,6 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
-import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.widget.OverScroller
@@ -31,7 +30,7 @@ import ai.kubedroid.core.design.R as DesignR
  *  - taps dispatch **synchronously on `ACTION_UP`** through
  *    [TouchDispatch] — it holds no clock, so the 300 ms double-tap
  *    wait of `detectTapGestures` is gone by construction;
- *  - drags/flings run through `VelocityTracker` + `OverScroller`:
+ *  - drags/flings run through a smoothed [VelocityEstimate] + `OverScroller`:
  *    mouse-reporting mode emits SGR-1006 wheel notches at the fling's
  *    velocity, plain shells scroll the scrollback smoothly per frame.
  */
@@ -83,7 +82,6 @@ class TerminalCanvasView(context: Context) : View(context) {
         .coerceAtLeast(with(resources.displayMetrics) { 8 * density })
     private var dispatch: TouchDispatch? = null
     private var dispatchCellHeight = 0f
-    private var tracker: VelocityTracker? = null
     private val scroller = OverScroller(context)
     private var flingActive = false
     private var flingPrevY = 0
@@ -93,6 +91,13 @@ class TerminalCanvasView(context: Context) : View(context) {
     private var downX = 0f
     private var downY = 0f
     private var dragging = false
+    // Fling velocity: smoothed screen-space px/s (positive = finger
+    // down) sampled from MOVE deltas — no VelocityTracker dependency.
+    private val velocity = VelocityEstimate()
+    private var lastVelY = 0f
+    private var lastVelT = 0L
+    private val minFlingPxPerSec: Float
+        get() = 50f * resources.displayMetrics.density // ≈ ViewConfiguration default
 
     private val scaleDetector = ScaleGestureDetector(
         context,
@@ -136,20 +141,27 @@ class TerminalCanvasView(context: Context) : View(context) {
                 dragging = false
                 dispatch = null
                 dispatchCellHeight = cellHeightPx
-                tracker?.recycle()
-                tracker = VelocityTracker.obtain().also { it.addMovement(event) }
+                velocity.reset()
+                lastVelY = event.y
+                lastVelT = event.eventTime
                 touchDispatch().down(downX, downY)
                 return true
             }
 
             MotionEvent.ACTION_MOVE -> {
-                tracker?.addMovement(event)
                 if (!dragging) {
                     val dx = event.x - downX
                     val dy = event.y - downY
                     if (dx * dx + dy * dy > slopPx * slopPx) dragging = true
                 }
                 if (!dragging) return true
+                val now = event.eventTime
+                val dt = now - lastVelT
+                if (dt >= 8) {
+                    velocity.sample((event.y - lastVelY) / dt * 1000f)
+                    lastVelY = event.y
+                    lastVelT = now
+                }
                 if (mouseReporting) {
                     // Mouse mode: cell-stepped SGR wheel notches.
                     touchDispatch().move(event.x, event.y).forEach { notch ->
@@ -166,7 +178,6 @@ class TerminalCanvasView(context: Context) : View(context) {
             }
 
             MotionEvent.ACTION_UP -> {
-                tracker?.addMovement(event)
                 if (!dragging) {
                     // 0 ms tap: synchronous dispatch, no double-tap timer.
                     val cell = touchDispatch()
@@ -187,20 +198,17 @@ class TerminalCanvasView(context: Context) : View(context) {
                         if (tapped != null) onTapCell?.invoke(tapped.row, tapped.col)
                     }
                 } else {
-                    tracker?.computeVelocity(1000)
-                    val vy = tracker?.yVelocity ?: 0f
-                    if (kotlin.math.abs(vy) >= ViewConfiguration.getScaledMinimumFlingVelocity()) {
-                        startFling((-vy).toInt())
+                    // Screen-space velocity: finger flings up → negative →
+                    // OverScroller moves currY down-negative → computeScroll
+                    // delta (prev - curr) positive = wheel-up/older rows.
+                    if (kotlin.math.abs(velocity.velocity) >= minFlingPxPerSec) {
+                        startFling(velocity.velocity.toInt())
                     }
                 }
-                tracker?.recycle()
-                tracker = null
                 return true
             }
 
             MotionEvent.ACTION_CANCEL -> {
-                tracker?.recycle()
-                tracker = null
                 stopFling()
                 return true
             }

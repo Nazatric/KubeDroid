@@ -59,6 +59,20 @@ class CanvasTouchTest {
     }
 
     @Test
+    fun `velocity estimate smooths samples and resets`() {
+        val estimate = VelocityEstimate(smoothing = 0.5f)
+        estimate.sample(-1000f) // finger up (screen space negative)
+        estimate.sample(-1000f)
+        assertEquals(-1000f, estimate.velocity, 0.01f)
+        estimate.reset()
+        assertEquals(0f, estimate.velocity, 0.01f)
+        // Mixed samples converge toward the new direction — no NaN, no
+        // framework stubs involved (compileSdk 37 removed them).
+        estimate.sample(400f)
+        assertTrue(estimate.velocity < 400f && estimate.velocity > 0f)
+    }
+
+    @Test
     fun `cell feed accumulates smoothly without losing distance`() {
         val feed = CellFeed(cellPx = 16f)
         // 0.6 + 0.6 cells = exactly one notch, remainder carried.

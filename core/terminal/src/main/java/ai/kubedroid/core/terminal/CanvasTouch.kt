@@ -58,6 +58,31 @@ class CellFeed(private val cellPx: Float) {
 }
 
 /**
+ * Exponentially-smoothed single-axis finger velocity in px/s (screen
+ * space: positive = finger moving down).
+ *
+ * The framework `VelocityTracker.computeVelocity` /
+ * `ViewConfiguration.getScaledMinimumFlingVelocity` entry points are
+ * gone from the compileSdk 37 stubs, so the native view estimates the
+ * fling itself — pure and unit-tested instead of stub-hidden.
+ */
+class VelocityEstimate(private val smoothing: Float = 0.7f) {
+
+    private var value = 0f
+
+    /** Current smoothed velocity, px/s (positive = finger down). */
+    val velocity: Float get() = value
+
+    fun sample(pixelsPerSecond: Float) {
+        value = smoothing * value + (1f - smoothing) * pixelsPerSecond
+    }
+
+    fun reset() {
+        value = 0f
+    }
+}
+
+/**
  * Tap/drag arbitration for the native view.
  *
  * Device bug (00:xx sluggish taps): Compose `detectTapGestures` waits
