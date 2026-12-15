@@ -106,43 +106,24 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
     fun openTab(kind: TerminalTabKind) {
         val id = store.addTab(kind)
         scope.launch {
-            // MCP spawn gate (ONCE, bounded): opencode/claude read their
-            // config ONCE at startup — this boot's live port+token must be
-            // on disk first or the TUI toasts `MCP server failed:
-            // kubedroid`. Warm launches return instantly (already marked);
-            // a permanently broken sync costs one timeout, never one per
-            // retry.
-            awaitMcpSynced(kind)
-            // Retry until the bootstrap brings the guest session up —
-            // tabs opened straight after launch must not die on a race.
-            var attempt = 0
-            while (attempt < 120 && store.tab(id) != null) {
-                // Read the live flow: the captured `engine` from the
-                // click composition is stale while bootstrap finishes.
-                val current = SandboxRuntime.state.value.engine
-                if (current == null) {
-                    delay(500)
-                    attempt++
-                    continue
-                }
-                // Single-flight: re-entering the screen re-attaches to
-                // the session this tab already owns (store.ensureSession),
-                // and PtyNames keeps every spawn's daemon name unique.
-                val session = try {
-                    store.ensureSession(id) {
-                        TerminalTabs.open(kind, current, rows = 24, cols = 80)
-                    }
-                } catch (failure: Exception) {
+            // Ordering lives in openTabFlow (unit-tested): MCP config on
+            // disk first, then EVERY attempt ensures the guest session +
+            // Xvfb :1 exist BEFORE the PTY spawn so OpenCode never boots
+            // into `No DISPLAY … set` (device bug 00:00–00:02).
+            openTabFlow(
+                store = store,
+                id = id,
+                kind = kind,
+                ensureReady = { SandboxRuntime.ensureGuestSession() },
+                mcpGate = { awaitMcpSynced(kind) },
+                currentEngine = { SandboxRuntime.state.value.engine },
+                spawn = { engine -> TerminalTabs.open(kind, engine, rows = 24, cols = 80) },
+                onSpawnError = { attempt, failure ->
                     if (attempt >= 3) {
                         store.setError(id, failure.message ?: "spawn failed")
                     }
-                    null
-                }
-                if (session != null) return@launch
-                if (store.tab(id) == null) return@launch
-                delay(500)
-                attempt++
-            }
+                },
+            )
         }
     }
 
@@ -193,12 +174,31 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
     fun attachUri(uri: Uri) {
         scope.launch {
             runCatching {
+                // Cold-launch safety: the guest must exist before the
+                // inbox write (device bug 00:32: picker returned to a
+                // dead session and NOTHING was inserted — silently).
+                SandboxRuntime.ensureGuestSession()
+                val name = queryDisplayName(context.contentResolver, uri) ?: "attach"
                 val path = doAttach(context.contentResolver, uri)
-                val target = tabs.firstOrNull { it.id == activeId }?.session ?: return@runCatching
+                val target = tabs.firstOrNull { it.id == activeId }?.session
+                    ?: error("no active terminal tab")
                 val payload = target.formatPaste("@$path ")
                 target.writeText(payload)
+                android.widget.Toast.makeText(
+                    context,
+                    "Attached $name",
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
             }.onFailure { failure ->
-                chromeError = failure.message ?: "attach failed"
+                // Never fail silently: exact error on the chrome line
+                // AND a toast (device bug 00:32–00:36).
+                val message = failure.message ?: "attach failed"
+                chromeError = message
+                android.widget.Toast.makeText(
+                    context,
+                    message,
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
             }
         }
     }
@@ -229,12 +229,19 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
                 val sequence = when (pill) {
                     QuickPill.MODELS -> QuickBarKeys.MODELS
                     QuickPill.CONNECT -> QuickBarKeys.slashCommand("connect")
-                    QuickPill.BUILD_PLAN -> QuickBarKeys.TAB
+                    // Shift+Tab cycles agents — plain Tab does not
+                    // (RESEARCH: Build/Plan = `\x1b[Z`).
+                    QuickPill.BUILD_PLAN -> QuickBarKeys.SHIFT_TAB
                     QuickPill.THINKING -> QuickBarKeys.THINKING
                     QuickPill.COMMANDS -> QuickBarKeys.PALETTE
                     QuickPill.SESSIONS -> QuickBarKeys.SESSIONS
                     else -> return
                 }
+                // Wipe leftover IME text FIRST — otherwise a stale
+                // buffer flushes after the injection and the TUI gets
+                // the command twice (device bug 00:12: `/connect`
+                // double-typed into the Connect dialog's Search).
+                inputBridge.clearPendingInput()
                 scope.launch { runCatching { session.writeText(sequence) } }
             }
         }
@@ -449,6 +456,12 @@ private suspend fun doAttach(resolver: ContentResolver, uri: Uri): String {
         guest.writeTo(child, chunk.toByteArray(Charsets.UTF_8))
     }
     guest.closeChildStdin(child)
+    // Prove the bytes landed — the picker must never report success on
+    // a missing file (device bug 00:32: silent no-op).
+    val verify = guest.exec("test -f \"$path\" && echo Landed", 10_000)
+    if (!verify.succeeded || "Landed" !in verify.output) {
+        error("file did not land in guest inbox")
+    }
     return path
 }
 

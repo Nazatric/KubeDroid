@@ -14,7 +14,18 @@ class QuickBarKeysTest {
         assertEquals("\u0018n", QuickBarKeys.NEW_SESSION)
         assertEquals("\u0018c", QuickBarKeys.COMPACT)
         assertEquals("\u0018a", QuickBarKeys.AGENT_CYCLE)
-        assertEquals("\u0018t", QuickBarKeys.THINKING)
+    }
+
+    @Test
+    fun `thinking is variant_cycle ctrl+t — never leader+t terminal toggle`() {
+        // Pinned against opencode v2.5.1 packages/tui/src/config/keybind.ts:
+        //   "variant.cycle": keybind("ctrl+t", "Cycle model variants")   (line 180)
+        //   "terminal.toggle": keybind("<leader>t", …)                   (line 100)
+        // Device bug 00:21–00:26: `<leader>t` opened the integrated
+        // `root@localhost:~#` split instead of cycling reasoning variants.
+        assertEquals("\u0014", QuickBarKeys.THINKING)
+        assertEquals("\u0018t", QuickBarKeys.TERMINAL_TOGGLE)
+        org.junit.Assert.assertNotEquals(QuickBarKeys.THINKING, QuickBarKeys.TERMINAL_TOGGLE)
     }
 
     @Test

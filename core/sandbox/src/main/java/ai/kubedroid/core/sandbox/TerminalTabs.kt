@@ -25,9 +25,18 @@ object TerminalTabs {
         "LANG" to "C.UTF-8",
     )
 
-    private val ttyEnv = baseEnv + mapOf(
+    /**
+     * Env for every spawned PTY. `DISPLAY`/`XDG_CURRENT_DESKTOP` ride
+     * along so OpenCode and every agent see the live X11 desktop the
+     * moment they start (device bug 00:00: `No DISPLAY / WAYLAND_DISPLAY
+     * / XDG_CURRENT_DESKTOP set` on a cold boot). Internal so the gate
+     * test can pin the contract.
+     */
+    internal val ttyEnv = baseEnv + mapOf(
         "TERM" to "xterm-256color",
         "COLORTERM" to "truecolor",
+        "DISPLAY" to ":1",
+        "XDG_CURRENT_DESKTOP" to "Openbox",
     )
 
     /** Guest cwd: the mounted project folder when present, else /root. */

@@ -1,13 +1,14 @@
 package ai.kubedroid.core.terminal
 
 /**
- * Quick-bar key sequences for the OpenCode PC TUI (v2.5.x contract).
+ * Quick-bar key sequences for the OpenCode PC TUI (v2.5.1 contract).
  *
  * Leader is `Ctrl+X` (`\x18`); sequences are exactly what the TUI's
- * keybinding table parses, so a pill is one `writeText` away. `Thinking`
- * relies on `session.toggle.thinking` being bound to `ctrl+x t` in
- * `~/.config/opencode/opencode.json` (default is `none`) — the Stage-3
- * config sync installs that binding.
+ * keybinding table parses, so a pill is one `writeText` away. Every
+ * byte below is pinned against `packages/tui/src/config/keybind.ts`
+ * @ v2.5.1 (device bug 00:21: `Thinking` sent `<leader>t`, which is
+ * `terminal.toggle` — it opened OpenCode's integrated root shell instead
+ * of cycling reasoning variants; `variant.cycle` is plain `ctrl+t`).
  */
 object QuickBarKeys {
 
@@ -28,8 +29,16 @@ object QuickBarKeys {
     /** `<leader>a` — cycle Build/Plan agent. */
     const val AGENT_CYCLE: String = LEADER_CTRL_X + "a"
 
-    /** `<leader>t` — toggle thinking blocks (requires config binding). */
-    const val THINKING: String = LEADER_CTRL_X + "t"
+    /**
+     * `Ctrl+T` (`\u0014`) — **`variant.cycle`: Cycle model variants**
+     * (keybind.ts @ v2.5.1 line 180; keybinds.mdx "Models and agents"
+     * table). NOT `<leader>t`: that is `terminal.toggle` (line 100) and
+     * opened the integrated root shell on device (00:21–00:26).
+     */
+    const val THINKING: String = "\u0014"
+
+    /** `<leader>t` — OpenCode `terminal.toggle` (NEVER the Thinking pill). */
+    const val TERMINAL_TOGGLE: String = LEADER_CTRL_X + "t"
 
     /** `Ctrl+P` — command palette ("Commands" pill). */
     const val PALETTE: String = "\u0010"

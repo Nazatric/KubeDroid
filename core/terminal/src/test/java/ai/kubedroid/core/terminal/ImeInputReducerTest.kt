@@ -70,4 +70,16 @@ class ImeInputReducerTest {
         // And the mirror still diffs correctly after trimming.
         assertEquals("y", reducer.onValueChange(reducer.sent + "y", composing = false))
     }
+
+    @Test
+    fun `forget drops the mirror without emitting bytes`() {
+        val reducer = ImeInputReducer()
+        reducer.onValueChange("leftover text", composing = false)
+        reducer.forget()
+        assertEquals("", reducer.sent)
+        // The field is empty too — next keystroke starts clean, no
+        // DEL-flood and no duplicate flush of the wiped text.
+        assertNull(reducer.onValueChange("", composing = false))
+        assertEquals("x", reducer.onValueChange("x", composing = false))
+    }
 }

@@ -50,6 +50,15 @@ class ImeInputReducer(private val maxBuffer: Int = DEFAULT_MAX_BUFFER) {
         return payload.replace("\n", "\r")
     }
 
+    /**
+     * Drops the mirror WITHOUT emitting bytes — the caller wiped the
+     * hidden field (quick-bar command injection, focus loss after a
+     * modal) so nothing may flush later as a stray duplicate.
+     */
+    fun forget() {
+        sent = ""
+    }
+
     companion object {
         const val DEFAULT_MAX_BUFFER = 200
         private const val DEL = "\u007f"
