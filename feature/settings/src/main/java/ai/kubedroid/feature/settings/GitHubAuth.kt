@@ -22,12 +22,12 @@ object GitHubAuth {
         if (output.contains("gh: not found") || output.contains("command not found")) {
             return StatusReport(Status.GH_MISSING)
         }
-        if (exitCode == 0 && output.contains("Logged in to github.com account")) {
+        if (exitCode == 0L && output.contains("Logged in to github.com account")) {
             val account = Regex("""Logged in to github\.com account (\S+)""")
                 .find(output)?.groupValues?.get(1)
             return StatusReport(Status.AUTHED, account)
         }
-        if (exitCode != 0 || output.contains("You are not logged into")) {
+        if (exitCode != 0L || output.contains("You are not logged into")) {
             return StatusReport(Status.SIGNED_OUT)
         }
         return StatusReport(Status.UNKNOWN)
