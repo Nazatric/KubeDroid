@@ -1,5 +1,9 @@
 package ai.kubedroid.core.terminal
 
+/** Alt-screen wheel substitutes: DECCKM-off cursor Up/Down keys. */
+private const val ARROW_UP = "\u001b[A"
+private const val ARROW_DOWN = "\u001b[B"
+
 import android.content.Context
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Paint
@@ -49,6 +53,9 @@ class TerminalCanvasView(context: Context) : View(context) {
     /** True when the TUI asked for SGR mouse reporting (wheel → PTY). */
     var mouseReporting: Boolean = false
 
+    /** True on the alternate screen (?1049h) — wheel becomes arrows. */
+    var altScreen: Boolean = false
+
     // ------------------------------------------------------------- callbacks
     var onTapCell: ((row: Int, col: Int) -> Unit)? = null
     var onWheel: ((sequence: String) -> Unit)? = null
@@ -85,6 +92,12 @@ class TerminalCanvasView(context: Context) : View(context) {
         .coerceAtLeast(with(resources.displayMetrics) { 8 * density })
     private var dispatch: TouchDispatch? = null
     private var dispatchCellHeight = 0f
+    private var dispatchCellWidth = 0f
+    private var dispatchCols = 0
+    // Last touch cell — fling notches keep the pointer position even
+    // after the finger lifted.
+    private var lastTouchCol = 1
+    private var lastTouchRow = 1
     private val scroller = OverScroller(context)
     private var flingActive = false
     private var flingPrevY = 0
@@ -123,12 +136,41 @@ class TerminalCanvasView(context: Context) : View(context) {
 
     private fun touchDispatch(): TouchDispatch {
         val height = cellHeightPx
+        val cols = grid?.cols ?: 0
+        val rows = grid?.rows ?: 0
         val current = dispatch
-        if (current == null || dispatchCellHeight != height) {
+        if (current == null ||
+            dispatchCellHeight != height ||
+            dispatchCellWidth != cellWidthPx ||
+            dispatchCols != cols
+        ) {
             dispatchCellHeight = height
-            dispatch = TouchDispatch(slopPx, height).also { it.down(downX, downY) }
+            dispatchCellWidth = cellWidthPx
+            dispatchCols = cols
+            dispatch = TouchDispatch(
+                slopPx = slopPx,
+                cellHeightPx = height,
+                cellWidthPx = cellWidthPx,
+                cols = cols,
+                rows = rows,
+            ).also { it.down(downX, downY) }
         }
         return requireNotNull(dispatch)
+    }
+
+    /** Remember the cell under ([x], [y]) for wheel/fling position. */
+    private fun trackTouchCell(x: Float, y: Float) {
+        val g = grid ?: return
+        val cell = TerminalLayout.cellAt(
+            x = x,
+            y = y,
+            cellWidthPx = cellWidthPx,
+            cellHeightPx = cellHeightPx,
+            cols = g.cols,
+            rows = g.rows,
+        ) ?: return
+        lastTouchCol = cell.col + 1
+        lastTouchRow = cell.row + 1
     }
 
     // ------------------------------------------------------------- input
@@ -140,6 +182,7 @@ class TerminalCanvasView(context: Context) : View(context) {
                 stopFling()
                 downX = event.x
                 downY = event.y
+                trackTouchCell(event.x, event.y)
                 lastRawY = event.y
                 dragging = false
                 dispatch = null
@@ -165,17 +208,30 @@ class TerminalCanvasView(context: Context) : View(context) {
                     lastVelY = event.y
                     lastVelT = now
                 }
+                trackTouchCell(event.x, event.y)
                 if (mouseReporting) {
                     // Mouse mode: cell-stepped SGR wheel notches.
                     touchDispatch().move(event.x, event.y).forEach { notch ->
                         onWheel?.invoke(notch)
                     }
                 } else {
-                    // Scrollback: raw finger travel, cell-accumulated —
-                    // pixel-smooth, remainder carried (no jitter).
+                    // Raw finger travel, cell-accumulated — pixel-smooth,
+                    // remainder carried (no jitter).
                     val cells = feed().feed(lastRawY - event.y)
                     lastRawY = event.y
-                    if (cells != 0) onScrollCells?.invoke(cells)
+                    if (cells != 0) {
+                        if (altScreen) {
+                            // Alt screen without mouse tracking: the TUI
+                            // scrolls with Up/Down arrows (device gate).
+                            if (cells > 0) {
+                                repeat(cells) { onWheel?.invoke(ARROW_UP) }
+                            } else {
+                                repeat(-cells) { onWheel?.invoke(ARROW_DOWN) }
+                            }
+                        } else {
+                            onScrollCells?.invoke(cells)
+                        }
+                    }
                 }
                 return true
             }
@@ -251,10 +307,31 @@ class TerminalCanvasView(context: Context) : View(context) {
             if (delta != 0) {
                 val cells = feed().feed(delta.toFloat())
                 if (mouseReporting) {
-                    if (cells > 0) repeat(cells) { onWheel?.invoke(TouchInput.encodeWheelUp() ?: return@repeat) }
-                    else if (cells < 0) repeat(-cells) { onWheel?.invoke(TouchInput.encodeWheelDown() ?: return@repeat) }
+                    if (cells > 0) {
+                        repeat(cells) {
+                            onWheel?.invoke(
+                                TouchInput.encodeWheelUp(lastTouchCol, lastTouchRow)
+                                    ?: return@repeat,
+                            )
+                        }
+                    } else if (cells < 0) {
+                        repeat(-cells) {
+                            onWheel?.invoke(
+                                TouchInput.encodeWheelDown(lastTouchCol, lastTouchRow)
+                                    ?: return@repeat,
+                            )
+                        }
+                    }
                 } else if (cells != 0) {
-                    onScrollCells?.invoke(cells)
+                    if (altScreen) {
+                        if (cells > 0) {
+                            repeat(cells) { onWheel?.invoke(ARROW_UP) }
+                        } else {
+                            repeat(-cells) { onWheel?.invoke(ARROW_DOWN) }
+                        }
+                    } else {
+                        onScrollCells?.invoke(cells)
+                    }
                 }
             }
             postInvalidateOnAnimation()

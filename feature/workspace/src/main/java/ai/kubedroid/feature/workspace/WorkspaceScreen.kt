@@ -181,6 +181,10 @@ fun WorkspaceScreen(
 
     ModalNavigationDrawer(
         drawerState = drawerState,
+        // Device (02:20): swipes on the terminal canvas must never drag
+        // the drawer open — gestures only while the drawer is open
+        // (swipe-to-close), otherwise the menu button opens it.
+        gesturesEnabled = drawerState.isOpen,
         drawerContent = {
             WorkspaceDrawer(
                 tabList = tabList,

@@ -29,15 +29,25 @@ object TouchInput {
     fun encodeRelease(row: Float, col: Float, rows: Int, cols: Int): String? =
         encode(MouseEvent.Release, MouseButton.LEFT, row, col, rows, cols)
 
-    /** SGR 1006 wheel-up (`64`) — one notch. */
-    fun encodeWheelUp(): String? = encodeWheel(MouseEvent.WheelUp)
+    /**
+     * SGR 1006 wheel-up (`64`) — one notch at 1-based ([col], [row])
+     * (the cell under the finger; defaults to the origin cell so older
+     * call sites keep their exact `\u001b[<64;1;1M` shape).
+     */
+    fun encodeWheelUp(col: Int = 1, row: Int = 1): String? =
+        encodeWheel(MouseEvent.WheelUp, col, row)
 
-    /** SGR 1006 wheel-down (`65`) — one notch. */
-    fun encodeWheelDown(): String? = encodeWheel(MouseEvent.WheelDown)
+    /** SGR 1006 wheel-down (`65`) — one notch at ([col], [row]). */
+    fun encodeWheelDown(col: Int = 1, row: Int = 1): String? =
+        encodeWheel(MouseEvent.WheelDown, col, row)
 
-    private fun encodeWheel(type: MouseEvent): String? =
-        PointerMouseEvent(type = type, button = MouseButton.NONE, row = 0, col = 0)
-            .encode(sgrMode = true)
+    private fun encodeWheel(type: MouseEvent, col: Int, row: Int): String? =
+        PointerMouseEvent(
+            type = type,
+            button = MouseButton.NONE,
+            row = (row - 1).coerceAtLeast(0),
+            col = (col - 1).coerceAtLeast(0),
+        ).encode(sgrMode = true)
 
     private fun encode(
         type: MouseEvent,
@@ -72,9 +82,14 @@ object TouchInput {
 class SwipeWheelEncoder(
     private val slopPx: Float = TouchInput.DEFAULT_TAP_SLOP_PX,
     private val cellHeightPx: Float,
+    /** Grid metrics for positioned wheel notches (0 = legacy origin). */
+    private val cellWidthPx: Float = 0f,
+    private val cols: Int = 0,
+    private val rows: Int = 0,
 ) {
     private var downX = 0f
     private var downY = 0f
+    private var lastX = 0f
     private var lastY = 0f
     private var travelling = false
     private var distance = 0f
@@ -87,6 +102,7 @@ class SwipeWheelEncoder(
         distance = 0f
         downX = x
         downY = y
+        lastX = x
         lastY = y
     }
 
@@ -103,17 +119,30 @@ class SwipeWheelEncoder(
             travelling = true
         }
         val delta = lastY - y // finger up → content up → wheel-up
+        lastX = x
         lastY = y
         if (cellHeightPx <= 0f) return emptyList()
         distance += delta
+        // Notches carry the cell under the finger — OpenTUI lists
+        // position the hover target from the wheel event coordinates.
+        val col = if (cellWidthPx > 0f && cols > 0) {
+            (lastX / cellWidthPx).toInt().coerceIn(0, cols - 1) + 1
+        } else {
+            1
+        }
+        val row = if (rows > 0) {
+            (lastY / cellHeightPx).toInt().coerceIn(0, rows - 1) + 1
+        } else {
+            1
+        }
         val notches = mutableListOf<String>()
         while (distance >= cellHeightPx) {
             distance -= cellHeightPx
-            TouchInput.encodeWheelUp()?.let(notches::add)
+            TouchInput.encodeWheelUp(col, row)?.let(notches::add)
         }
         while (distance <= -cellHeightPx) {
             distance += cellHeightPx
-            TouchInput.encodeWheelDown()?.let(notches::add)
+            TouchInput.encodeWheelDown(col, row)?.let(notches::add)
         }
         return notches
     }

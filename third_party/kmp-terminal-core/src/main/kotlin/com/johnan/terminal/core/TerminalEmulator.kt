@@ -138,6 +138,15 @@ class TerminalEmulator(
         internal set
 
     var sgrMouseModeEnabled = false
+
+    /** Live SGR-1006 extended mouse reporting (?1006h). */
+    val isSgrMouseEnabled: Boolean get() = sgrMouseModeEnabled
+
+    /** Live mouse tracking — any of ?1000/?1002/?1003h is active. */
+    val isMouseTrackingEnabled: Boolean get() = mouseTrackingMode != MouseTrackingMode.None
+
+    /** Live alternate screen state (?47/?1047/?1049h family). */
+    val isAltScreen: Boolean get() = screenBuffer.alternateScreenActive
         internal set
 
     var synchronizedOutputEnabled: Boolean = false
@@ -623,6 +632,7 @@ class TerminalEmulator(
             progress = _progress.value,
             themeReportingEnabled = themeReportingEnabled,
             pointerShape = pointerShape,
+            isAltScreen = screenBuffer.alternateScreenActive,
         )
     }
 
@@ -965,6 +975,7 @@ data class TerminalScreenState(
     val progress: TerminalProgress? = null,
     val themeReportingEnabled: Boolean = false,
     val pointerShape: TerminalPointerShape? = null,
+    val isAltScreen: Boolean = false,
 ) {
     companion object {
         fun from(
@@ -1032,6 +1043,7 @@ data class TerminalScreenState(
                 progress = progress,
                 themeReportingEnabled = themeReportingEnabled,
                 pointerShape = pointerShape,
+                isAltScreen = buffer.alternateScreenActive,
             )
         }
     }

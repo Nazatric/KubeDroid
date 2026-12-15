@@ -34,12 +34,15 @@ class ImeInputReducerTest {
     }
 
     @Test
-    fun `open composition is held back from the pty`() {
+    fun `open composition streams to the pty immediately`() {
         val reducer = ImeInputReducer()
-        assertNull(reducer.onValueChange("hel", composing = true))
-        assertEquals("", reducer.sent)
-        // The commit delivers the whole word exactly once.
-        assertEquals("hello", reducer.onValueChange("hello", composing = false))
+        // Device03:36: composing must NOT park bytes in the IME bar.
+        assertEquals("h", reducer.onValueChange("h", composing = true))
+        assertEquals("e", reducer.onValueChange("he", composing = true))
+        // The commit only adds the not-yet-typed tail — never a re-send
+        // of what already streamed (no double type).
+        assertEquals("llo", reducer.onValueChange("hello", composing = false))
+        assertEquals("hello", reducer.sent)
     }
 
     @Test

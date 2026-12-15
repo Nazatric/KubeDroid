@@ -146,8 +146,10 @@ fun TerminalCanvas(
         scope.launch { runCatching { session.writeText(text) } }
     }
 
-    val mouseOn = state.sgrMouseModeEnabled &&
-        state.mouseTrackingMode != MouseTrackingMode.None
+    // Any active mouse-tracking mode (?1000/?1002/?1003h) means the TUI
+    // wants pointer events — SGR-1006 press/release + wheel,0 ms.
+    val mouseOn = state.mouseTrackingMode != MouseTrackingMode.None
+    val altOn = state.isAltScreen
 
     Box(
         modifier = modifier
@@ -169,10 +171,8 @@ fun TerminalCanvas(
                 view.defaultBg = theme.defaultBg
                 view.defaultFg = theme.defaultFg
                 view.mouseReporting = mouseOn
+                view.altScreen = altOn
                 view.onTapCell = { row, col ->
-                    // Device bug 01:17: taps must pop the IME FIRST so
-                    // the user can actually type (0 ms, no double-tap wait).
-                    bridge.show()
                     // Tap-to-open: an OSC 8 hyperlink or a printed URL
                     // under the finger wins over SGR reporting (OAuth
                     // device URLs must be tappable inside the TUI).
@@ -181,6 +181,9 @@ fun TerminalCanvas(
                         openUrl?.invoke(url)
                     } else if (tapGuard.forward(System.currentTimeMillis(), row, col)) {
                         if (mouseOn) {
+                            // Device P0:0 ms SGR press+release at the
+                            // exact1-based cell — the TUI (OpenCode
+                            // /models rows) handles the click itself.
                             TouchInput.encodeTap(
                                 row.toFloat(), col.toFloat(), grid.rows, grid.cols,
                             )?.let(::sendInput)
@@ -191,6 +194,13 @@ fun TerminalCanvas(
                             scrollOffset = 0
                         }
                     }
+                    // Smart IME (device03:36): modal-list taps and
+                    // scrolling must NOT force the keyboard open — only
+                    // normal-shell taps and the prompt area (bottom
+                    // quarter, where OpenCode's input box lives) raise
+                    // it. The pinned ⌨ stays the instant toggle.
+                    val promptArea = grid.rows > 0 && row >= grid.rows * 3 / 4
+                    if (!mouseOn || promptArea) bridge.show()
                 }
                 view.onWheel = { sequence -> sendInput(sequence) }
                 view.onScrollCells = { cells ->
@@ -237,7 +247,15 @@ fun TerminalCanvas(
             textStyle = TextStyle(color = Color.Transparent, fontSize = 1.sp),
             cursorBrush = SolidColor(Color.Transparent),
             keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Text,
+                // Termux/Horus standard: visible-password text class ⇒
+                // TYPE_CLASS_TEXT | TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                // with the suggestion strip off — every keystroke hits
+                // the PTY immediately (no composing-bar buffering).
+                // autoCorrect=false keeps the AUTO_CORRECT flag off, and
+                // Compose already ORs IME_FLAG_NO_FULLSCREEN into
+                // single-line EditorInfo (no extract/fullscreen UI).
+                keyboardType = KeyboardType.PasswordVisible,
+                autoCorrect = false,
                 imeAction = ImeAction.None,
             ),
         )

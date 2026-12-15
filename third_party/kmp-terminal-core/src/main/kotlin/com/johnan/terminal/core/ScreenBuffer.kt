@@ -22,6 +22,9 @@ class ScreenBuffer(
     private var buffer: Array<TerminalRow> = primaryBuffer
     private var isAlternateScreen: Boolean = false
 
+    /** True while the alternate screen buffer is active (?47/?1047/?1049h). */
+    val alternateScreenActive: Boolean get() = isAlternateScreen
+
     private val images = LinkedHashMap<Int, TerminalImage>()
     private var totalImageBytes: Int = 0
     private var nextInternalImageId: Int = 0x7FFF_0000

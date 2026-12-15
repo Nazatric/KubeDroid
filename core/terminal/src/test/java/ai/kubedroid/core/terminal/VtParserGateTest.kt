@@ -32,6 +32,37 @@ class VtParserGateTest {
     }
 
     @Test
+    fun `DECSET 1049 + 1000 + 1006 expose live emulator flags`() {
+        val emu = TerminalEmulator()
+        assertFalse(emu.isAltScreen)
+        assertFalse(emu.isMouseTrackingEnabled)
+        assertFalse(emu.isSgrMouseEnabled)
+
+        emu.processOutputSync("\u001b[?1049h\u001b[?1000h\u001b[?1006h")
+        assertTrue("isAltScreen after ?1049h", emu.isAltScreen)
+        assertTrue("isMouseTrackingEnabled after ?1000h", emu.isMouseTrackingEnabled)
+        assertTrue("isSgrMouseEnabled after ?1006h", emu.isSgrMouseEnabled)
+        assertTrue(emu.snapshotScreenState().isAltScreen)
+
+        emu.processOutputSync("\u001b[?1049l\u001b[?1000l\u001b[?1006l")
+        assertFalse(emu.isAltScreen)
+        assertFalse(emu.isMouseTrackingEnabled)
+        assertFalse(emu.isSgrMouseEnabled)
+        assertFalse(emu.snapshotScreenState().isAltScreen)
+    }
+
+    @Test
+    fun `button-event1002 and any-event1003 modes also count as tracking`() {
+        val emu = TerminalEmulator()
+        emu.processOutputSync("\u001b[?1002h")
+        assertTrue(emu.isMouseTrackingEnabled)
+        emu.processOutputSync("\u001b[?1002l\u001b[?1003h")
+        assertTrue(emu.isMouseTrackingEnabled)
+        emu.processOutputSync("\u001b[?1003l")
+        assertFalse(emu.isMouseTrackingEnabled)
+    }
+
+    @Test
     fun `bracketed paste mode is tracked`() {
         val emu = TerminalEmulator()
         assertFalse(emu.snapshotScreenState().bracketedPasteModeEnabled)

@@ -94,8 +94,17 @@ class VelocityEstimate(private val smoothing: Float = 0.7f) {
 class TouchDispatch(
     slopPx: Float,
     cellHeightPx: Float,
+    cellWidthPx: Float = 0f,
+    cols: Int = 0,
+    rows: Int = 0,
 ) {
-    private val swipe = SwipeWheelEncoder(slopPx = slopPx, cellHeightPx = cellHeightPx)
+    private val swipe = SwipeWheelEncoder(
+        slopPx = slopPx,
+        cellHeightPx = cellHeightPx,
+        cellWidthPx = cellWidthPx,
+        cols = cols,
+        rows = rows,
+    )
 
     fun down(x: Float, y: Float) = swipe.onTouchDown(x, y)
 

@@ -8,8 +8,11 @@ package ai.kubedroid.core.terminal
  * forwarded as-is (newlines become `\r` — a terminal Enter), deletions
  * become DEL (`\u007f`), and a same-length replacement (keyboard
  * suggestion picks) repairs via longest-common-prefix so the TUI never
- * sees doubled words. While an IME composition is open the reducer
- * returns null: composing text must never leak into the PTY early.
+ * sees doubled words. Composing text streams IMMEDIATELY (device
+ * 03:36: holding it for the commit parked whole words in Gboard's
+ * suggestion bar for ~4 s) — the mirror tracks the composition, so the
+ * commit itself is a no-op delta and a suggestion pick still repairs
+ * through the same longest-common-prefix path (no double type).
  *
  * The buffer is bounded so backspace keeps working against recent text
  * without growing without limit: past [maxBuffer] the oldest half is
@@ -22,11 +25,11 @@ class ImeInputReducer(private val maxBuffer: Int = DEFAULT_MAX_BUFFER) {
         private set
 
     /**
-     * Bytes to write to the PTY for the field becoming [next], or null
-     * while [composing] (hold — wait for the commit).
+     * Bytes to write to the PTY for the field becoming [next].
+     * [composing] no longer holds bytes back — see the class doc.
      */
+    @Suppress("UNUSED_PARAMETER")
     fun onValueChange(next: String, composing: Boolean): String? {
-        if (composing) return null
         val prev = sent
         val payload = when {
             next.startsWith(prev) -> next.removePrefix(prev)
