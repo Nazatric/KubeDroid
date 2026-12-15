@@ -25,7 +25,8 @@ class NotificationIconTest {
         error("repo root (settings.gradle.kts) not found above ${System.getProperty("user.dir")}")
     }
 
-    /** Every `.kt` source under the app modules (build/.git excluded). */
+    /** Every PRODUCTION `.kt` source (src/main only — test files talk
+     *  about setSmallIcon too and would false-match). */
     private fun kotlinSources(root: File): Sequence<File> {
         val moduleRoots = listOf(
             File(root, "app/src"),
@@ -34,7 +35,23 @@ class NotificationIconTest {
         )
         return moduleRoots.asSequence()
             .filter { it.isDirectory }
-            .flatMap { base -> base.walkTopDown().filter { it.isFile && it.extension == "kt" } }
+            .flatMap { base -> base.walkTopDown() }
+            .filter {
+                it.isFile &&
+                    it.extension == "kt" &&
+                    it.path.replace(File.separatorChar, '/').contains("/src/main/")
+            }
+    }
+
+    /** Content with `<?xml?>` and leading comments removed. */
+    private fun vectorBody(file: File): String {
+        var text = file.readText()
+        text = text.substringAfter("?>", text)
+        text = text.trimStart()
+        while (text.startsWith("<!--")) {
+            text = text.substringAfter("-->", "").trimStart()
+        }
+        return text
     }
 
     private fun drawableFile(root: File, name: String): File? =
@@ -66,10 +83,13 @@ class NotificationIconTest {
             assertTrue("${site.name}: setSmallIcon without a resource ref", refs.isNotEmpty())
             for (ref in refs) {
                 val resName = ref.substringAfterLast('.')
+                assertTrue(
+                    "${site.path}: setSmallIcon must reference a drawable resource, got '$ref'",
+                    resName.isNotEmpty() && resName != ref,
+                )
                 val file = drawableFile(root, resName)
                     ?: error("${site.path}: drawable $resName.xml not found under any res/drawable")
-                val body = file.readText()
-                val content = body.substringAfter("?>").trimStart()
+                val content = vectorBody(file)
                 assertTrue(
                     "${file.path}: notification icon must be a plain <vector>, got " +
                         content.take(40),
@@ -93,7 +113,7 @@ class NotificationIconTest {
         val file = drawableFile(root, "ic_stat_kubedroid")
             ?: error("ic_stat_kubedroid.xml missing")
         val body = file.readText()
-        val content = body.substringAfter("?>").trimStart()
+        val content = vectorBody(file)
         assertTrue(content.startsWith("<vector"))
         assertFalse("adaptive-icon" in content)
         assertTrue("viewportWidth=24 missing", "android:viewportWidth=\"24\"" in body)
