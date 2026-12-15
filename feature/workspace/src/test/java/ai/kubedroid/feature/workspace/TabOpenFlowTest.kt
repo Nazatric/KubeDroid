@@ -7,6 +7,7 @@ import ai.kubedroid.core.sandbox.TerminalTabKind
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -83,12 +84,37 @@ class TabOpenFlowTest {
             },
             ensureReady = { events += "ensure" },
             mcpGate = { events += "mcp" },
-            spawn = { events += "spawn"; throw IOExceptionish() },
+            spawn = { events += "spawn"; TerminalSession("ok", "OpenCode", NeverSpawnBackend()) },
             maxAttempts = 5,
         )
-        // No spawn before the engine landed, and ensure ran on every
-        // attempt including the waiting ones.
-        assertEquals(listOf("mcp", "ensure", "ensure", "ensure", "spawn", "error"), events)
+        // No spawn before the engine landed, ensure ran on every attempt
+        // (including the waiting ones), and the FIRST spawn wins — the
+        // flow returns instead of retrying a success.
+        assertEquals(listOf("mcp", "ensure", "ensure", "ensure", "spawn"), events)
+        assertNotNull(store.tab(id)?.session)
+    }
+
+    /** Never invoked: the flow stores the session without starting it. */
+    private class NeverSpawnBackend : ai.kubedroid.core.terminal.PtyBackend {
+        override suspend fun spawn(
+            argv: Array<String>,
+            cwd: String?,
+            envp: Array<String>,
+            rows: Int,
+            cols: Int,
+        ): ai.kubedroid.core.terminal.PtyProcess = throw IllegalStateException("never")
+
+        override suspend fun resize(masterFd: Int, rows: Int, cols: Int): Boolean = false
+
+        override suspend fun read(masterFd: Int, buffer: ByteArray): Int = -1
+
+        override suspend fun write(masterFd: Int, buffer: ByteArray, offset: Int, count: Int): Int = 0
+
+        override suspend fun close(masterFd: Int) = Unit
+
+        override suspend fun waitFor(pid: Int): Int = 0
+
+        override suspend fun signal(pid: Int, sig: Int) = Unit
     }
 
     @Test
