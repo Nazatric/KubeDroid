@@ -1,14 +1,14 @@
 package ai.kubedroid.feature.settings
 
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
 
 class SettingsNavTest {
 
     @Test
-    fun `sub-pages open from the hub, back returns to hub`() {
+    fun subPagesOpenFromHubBackReturnsToHub() {
         val openAgents = SettingsNavState().open(SettingsRoute.AGENTS)
         assertEquals(SettingsRoute.AGENTS, openAgents.route)
         assertTrue(openAgents.onSubPage)
@@ -19,13 +19,13 @@ class SettingsNavTest {
             .filter { it != SettingsRoute.HUB }
             .forEach { target ->
                 val nav = SettingsNavState().open(target)
-                assertEquals(target, nav.route, "open($target) must work")
-                assertEquals(SettingsRoute.HUB, nav.back().route, "back from $target")
+                assertEquals("open($target) must work", target, nav.route)
+                assertEquals("back from $target", SettingsRoute.HUB, nav.back().route)
             }
     }
 
     @Test
-    fun `nested opens are ignored`() {
+    fun nestedOpensAreIgnored() {
         val nested = SettingsNavState()
             .open(SettingsRoute.APKS)
             .open(SettingsRoute.ABOUT)
@@ -34,7 +34,7 @@ class SettingsNavTest {
     }
 
     @Test
-    fun `hub is the root, back from it is a no-op`() {
+    fun hubIsTheRootBackFromItIsANoOp() {
         val hub = SettingsNavState()
         assertEquals(SettingsRoute.HUB, hub.route)
         assertFalse(hub.onSubPage)
@@ -42,13 +42,16 @@ class SettingsNavTest {
     }
 
     @Test
-    fun `dead providers page is gone, seven sub-pages remain`() {
+    fun deadProvidersPageIsGoneSevenSubPagesRemain() {
         assertFalse(
-            SettingsRoute.entries.any { it.name == "PROVIDERS" },
             "Providers & Auth must stay deleted (Part 2)",
+            SettingsRoute.entries.any { it.name == "PROVIDERS" },
         )
         val subPages = SettingsRoute.entries.filter { it != SettingsRoute.HUB }
-        assertTrue(subPages.size >= 7, "expected 7 sub-pages, got ${'$'}{subPages.size}")
+        assertTrue(
+            "expected 7 sub-pages, got " + subPages.size,
+            subPages.size >= 7,
+        )
         // The two pages the device report asked to ADD by name.
         assertTrue(SettingsRoute.entries.any { it.name == "AGENTS" })
         assertTrue(SettingsRoute.entries.any { it.name == "GITHUB" })

@@ -1,8 +1,8 @@
 package ai.kubedroid.feature.settings
 
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertNull
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
 
 /**
  * Part 2 gate — GitHub auth parsing: the device-code and status lines
@@ -12,31 +12,35 @@ import kotlin.test.assertNull
 class GitHubAuthTest {
 
     @Test
-    fun `device code line parses with a 4-4 group`() {
+    fun deviceCodeLineParsesWithA44Group() {
         val out = """
             ! First copy your one-time code: AB12-CD34
             Press Enter to open github.com in your browser
         """.trimIndent()
-        val (user, host) = parseDeviceCode(out)
-        assertEquals("AB12-CD34", user)
-        assertEquals("github.com", host)
+        assertEquals("AB12-CD34", GitHubAuth.parseDeviceCode(out))
     }
 
     @Test
-    fun `device code without a code is null`() {
-        assertNull(parseDeviceCode("error: something else entirely"))
+    fun deviceCodeWithoutACodeIsNull() {
+        assertNull(GitHubAuth.parseDeviceCode("error: something else entirely"))
     }
 
     @Test
-    fun `logged-in status line parses the account name`() {
+    fun loggedInStatusLineParsesTheAccountName() {
         val line = "Logged in to github.com account kubedroid-dev (GITHUB_TOKEN)"
-        val account = parseStatus(line, exitCode = 0)
-        assertEquals("kubedroid-dev", account)
+        val account = GitHubAuth.parseStatus(line, exitCode = 0L)
+        assertEquals(GitHubAuth.Status.AUTHED, account.status)
+        assertEquals("kubedroid-dev", account.account)
     }
 
     @Test
-    fun `logged-out status is null`() {
-        assertNull(parseStatus("You are not logged into any GitHub hosts. To log in, run: gh auth login", 0))
-        assertNull(parseStatus("Logged in to github.com account someone", 1))
+    fun loggedOutStatusIsSignedOut() {
+        val out = GitHubAuth.parseStatus(
+            "You are not logged into any GitHub hosts. To log in, run: gh auth login",
+            0L,
+        )
+        assertEquals(GitHubAuth.Status.SIGNED_OUT, out.status)
+        val failed = GitHubAuth.parseStatus("Logged in to github.com account someone", 1L)
+        assertEquals(GitHubAuth.Status.SIGNED_OUT, failed.status)
     }
 }
