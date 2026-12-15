@@ -98,6 +98,14 @@ object SandboxAssets {
         "x11-xserver-utils",
         // M4: `zstd` writes snapshots; screenshots run through scrot.
         "zstd",
+        // Device report item 3: a REAL desktop — tint2 taskbar,
+        // pcmanfm desktop icons, lxterminal, feh wallpaper, dbus session
+        // bus, fonts, window/copy helpers, plus the networking/userland
+        // set the report asked to verify (wget/sudo/iproute2/net-tools,
+        // pip for guest tooling).
+        "tint2", "pcmanfm", "lxterminal", "feh", "dbus-x11",
+        "fonts-dejavu-core", "wmctrl", "xclip",
+        "wget", "sudo", "iproute2", "net-tools", "python3-pip",
     )
 
     const val BUILD_PACKAGES = "openjdk-17-jdk"

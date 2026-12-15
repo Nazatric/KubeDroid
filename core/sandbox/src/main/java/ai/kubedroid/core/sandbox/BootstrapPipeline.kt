@@ -623,7 +623,7 @@ class BootstrapPipeline(
      * P1.5: every guard reports WHY it cannot bring the session/desktop
      * up (device: Start Desktop did nothing, no error anywhere).
      */
-    suspend fun ensureRuntimeSession(): Result<Unit> {
+    suspend fun ensureRuntimeSession(withDesktop: Boolean = true): Result<Unit> {
         val engine = _state.value.engine ?: return Result.failure(
             IllegalStateException(
                 "sandbox engine is not decided yet — bootstrap still starting " +
@@ -648,7 +648,11 @@ class BootstrapPipeline(
         }
         return runCatching {
             GuestSession.start(paths, engine)
-            if (!supervisor.desktopAlive()) {
+            // Device report item 5 (startup <5s warm): tab opens ask
+            // for the session ONLY — the desktop comes from the
+            // background keeper (or an explicit Start Desktop), never
+            // inline on the critical path.
+            if (withDesktop && !supervisor.desktopAlive()) {
                 supervisor.startDesktop(engine, runner())
             }
         }

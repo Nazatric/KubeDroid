@@ -3,6 +3,8 @@
     <string name="preview_apk">APK</string>
     <string name="preview_linux">Linux</string>
     <string name="preview_readonly">Read-only</string>
+    <string name="preview_watch">Watch</string>
+    <string name="preview_interact">Interact</string>
     <string name="preview_stop">Emergency Stop</string>
     <string name="preview_stop_content">Emergency Stop: kill agent turn and stop the sandboxed APK</string>
     <string name="preview_hint_apk">No sandboxed APK is in the foreground — launch one with apk_launch.</string>

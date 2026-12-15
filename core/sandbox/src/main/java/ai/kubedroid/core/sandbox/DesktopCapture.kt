@@ -38,10 +38,14 @@ object DesktopCapture {
         override fun hashCode(): Int = (png?.contentHashCode() ?: 0) * 31 + (error?.hashCode() ?: 0)
     }
 
+    /** Wire format for the frame (Live Preview polls JPEG — far fewer bytes at 4 fps). */
+    enum class FrameFormat { PNG, JPEG }
+
     suspend fun captureDetailed(
         paths: SandboxPaths,
         engine: EngineChoice,
         maxWidth: Int,
+        format: FrameFormat = FrameFormat.PNG,
     ): CaptureOutcome = withContext(Dispatchers.IO) {
         val runner = ContainerRunner(paths)
         val up = runner.sh(
@@ -60,12 +64,15 @@ object DesktopCapture {
         // Shroot store the Android host cannot see. scrot writes inside
         // the guest, base64 streams the bytes out as ONE stdout line
         // (stderr silenced so the captured output is pure base64).
+        val jpeg = format == FrameFormat.JPEG
+        val shotPath = if (jpeg) "/tmp/.kd_shot.jpg" else "/tmp/.kd_shot.png"
+        val quality = if (jpeg) "-q 60 " else ""
         val capture = runner.sh(
             engine,
-            "rm -f /tmp/.kd_shot.png && " +
-                "DISPLAY=:1 scrot -o /tmp/.kd_shot.png >/dev/null 2>&1 && " +
-                "base64 -w0 /tmp/.kd_shot.png 2>/dev/null; " +
-                "rm -f /tmp/.kd_shot.png",
+            "rm -f $shotPath && " +
+                "DISPLAY=:1 scrot ${quality}-o $shotPath >/dev/null 2>&1 && " +
+                "base64 -w0 $shotPath 2>/dev/null; " +
+                "rm -f $shotPath",
             SHOT_TIMEOUT_MS,
         )
         if (!capture.succeeded) {
@@ -75,14 +82,14 @@ object DesktopCapture {
             return@withContext CaptureOutcome(null, detail)
         }
 
-        val bytes = decodeBase64Frame(capture.output)
+        val bytes = decodeBase64Frame(capture.output, allowJpeg = jpeg)
             ?: return@withContext CaptureOutcome(
                 null,
                 "frame not decodable (base64: ${capture.output.trim().take(40)}…)",
             )
-        val png = downscalePng(bytes, maxWidth)
-            ?: return@withContext CaptureOutcome(null, "PNG decode failed (corrupt frame)")
-        CaptureOutcome(png, null)
+        val scaled = downscale(bytes, maxWidth, jpeg)
+            ?: return@withContext CaptureOutcome(null, "frame decode failed (corrupt frame)")
+        CaptureOutcome(scaled, null)
     }
 
     /** Downscaled PNG bytes, or null when Xvfb/capture/readback fails. */
@@ -92,7 +99,7 @@ object DesktopCapture {
         maxWidth: Int,
     ): ByteArray? = captureDetailed(paths, engine, maxWidth).png
 
-    private fun downscalePng(bytes: ByteArray, maxWidth: Int): ByteArray? {
+    private fun downscale(bytes: ByteArray, maxWidth: Int, jpeg: Boolean): ByteArray? {
         val bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
             ?: return null
         val scale = (maxWidth.toFloat() / bitmap.width).coerceAtMost(1f)
@@ -107,7 +114,13 @@ object DesktopCapture {
             )
         }
         val out = java.io.ByteArrayOutputStream()
-        scaled.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+        if (jpeg) {
+            // Device item 3: ~4 fps polling — JPEG q70 is a fraction of
+            // PNG bytes for the same perceptual desktop frame.
+            scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, out)
+        } else {
+            scaled.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+        }
         if (scaled !== bitmap) scaled.recycle()
         bitmap.recycle()
         return out.toByteArray()
@@ -120,7 +133,7 @@ object DesktopCapture {
  * output, truncation, empty capture). Pure JVM (`java.util.Base64`) so
  * `DesktopCaptureDecodeTest` runs without Robolectric.
  */
-fun decodeBase64Frame(rawOutput: String): ByteArray? {
+fun decodeBase64Frame(rawOutput: String, allowJpeg: Boolean = false): ByteArray? {
     // The captured output may carry stray lines around the payload;
     // the frame line is the longest base64-looking run.
     val compact = rawOutput.lineSequence()
@@ -135,9 +148,19 @@ fun decodeBase64Frame(rawOutput: String): ByteArray? {
     }
     if (bytes.size < 8) return null
     // PNG magic: 89 50 4E 47 0D 0A 1A 0A
-    val magic = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
-    for (i in magic.indices) {
-        if (bytes[i] != magic[i]) return null
+    val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+    for (i in png.indices) {
+        if (bytes[i] != png[i]) {
+            // JPEG magic: FF D8 FF — only when the caller asked for it
+            // (Live Preview's fast path); PNG-only callers stay strict.
+            if (allowJpeg && bytes.size >= 3 &&
+                bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() &&
+                bytes[2] == 0xFF.toByte()
+            ) {
+                return bytes
+            }
+            return null
+        }
     }
     return bytes
 }

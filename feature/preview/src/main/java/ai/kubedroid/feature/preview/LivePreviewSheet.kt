@@ -8,8 +8,10 @@ import androidx.compose.ui.graphics.Color
 import ai.kubedroid.core.common.TapBus
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,6 +37,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.window.Dialog
@@ -48,9 +54,11 @@ import ai.kubedroid.core.apksandbox.SandboxUiAgent
 import ai.kubedroid.core.apksandbox.SpectatorState
 import ai.kubedroid.core.design.R as DesignR
 import ai.kubedroid.core.sandbox.DesktopCapture
+import ai.kubedroid.core.sandbox.ContainerRunner
 import ai.kubedroid.core.sandbox.SandboxPaths
 import ai.kubedroid.core.sandbox.SandboxRuntime
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -83,12 +91,24 @@ fun LivePreviewSheet(
     // P2 B4: one tap to fullscreen — Exit pill + Emergency Stop over a
     // stretched portrait frame; TapBus indicator stays attached.
     var fullscreen by remember { mutableStateOf(false) }
+    // Device item 3: 1-tap Watch/Interact toggle (Linux only). Watch is
+    // the read-only spectator; Interact forwards taps/drags/wheel to
+    // the real desktop through xdotool.
+    var interact by remember { mutableStateOf(false) }
+    val ioScope = rememberCoroutineScope()
+    var linuxSignature by remember { mutableStateOf<Int?>(null) }
+    var lastLinuxSignature by remember { mutableStateOf<Int?>(null) }
+    var sameFrameCount by remember { mutableStateOf(0) }
 
     LaunchedEffect(state.surface) {
         frame = null
         stale = false
         frameError = null
         frameTimes.clear()
+        interact = false
+        linuxSignature = null
+        lastLinuxSignature = null
+        sameFrameCount = 0
         if (state.surface == SpectatorState.Surface.CLOSED) return@LaunchedEffect
         while (true) {
             var captureError: String? = null
@@ -102,6 +122,7 @@ fun LivePreviewSheet(
                         fetchLinuxFrame(context)
                     } ?: LinuxFrame(null, "frame capture timed out after 10s")
                     captureError = bounded.error
+                    linuxSignature = bounded.signature
                     bounded.bitmap
                 }
                 SpectatorState.Surface.CLOSED -> null
@@ -119,10 +140,24 @@ fun LivePreviewSheet(
                     frameTimes.removeFirst()
                 }
                 onFrame()
+                // Device item 3 cadence: ~4 fps while the desktop
+                // changes, degrade to ~1 fps after 3s of an unchanged
+                // frame (idle desktop / static document).
+                if (linuxSignature != null && linuxSignature == lastLinuxSignature) {
+                    sameFrameCount++
+                } else {
+                    sameFrameCount = 0
+                    lastLinuxSignature = linuxSignature
+                }
             } else {
                 stale = true
             }
-            delay(SpectatorState.MIN_FRAME_INTERVAL_MS)
+            val interval = if (sameFrameCount >= 12) {
+                1_000L
+            } else {
+                SpectatorState.MIN_FRAME_INTERVAL_MS
+            }
+            delay(interval)
         }
     }
 
@@ -172,33 +207,55 @@ fun LivePreviewSheet(
                         )
                     },
                 )
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .background(
-                            MaterialTheme.colorScheme.secondaryContainer,
-                            MaterialTheme.shapes.small,
+                // Device item 3: this pill IS the Watch/Interact
+                // toggle on Linux (1 tap). One line, never wrapped —
+                // the old "Read-only" label clipped to "Read-or".
+                val isLinux = state.surface == SpectatorState.Surface.LINUX
+                val modePill: @Composable () -> Unit = {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .background(
+                                MaterialTheme.colorScheme.secondaryContainer,
+                                MaterialTheme.shapes.small,
+                            )
+                            .then(
+                                if (isLinux) {
+                                    Modifier.clickable { interact = !interact }
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            painter = painterResource(
+                                if (isLinux && interact) {
+                                    DesignR.drawable.command
+                                } else {
+                                    DesignR.drawable.shield_check
+                                },
+                            ),
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        painter = painterResource(DesignR.drawable.shield_check),
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
-                    // Device (01:11): the long label wrapped to two squished
-                    // lines on 360dp — one line, no wrap, compact text.
-                    Text(
-                        text = stringResource(R.string.preview_readonly),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
+                        Text(
+                            text = when {
+                                !isLinux -> stringResource(R.string.preview_readonly)
+                                interact -> stringResource(R.string.preview_interact)
+                                else -> stringResource(R.string.preview_watch)
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
+                modePill()
                 IconButton(onClick = onEmergencyStop) {
                     Icon(
                         painter = painterResource(DesignR.drawable.x),
@@ -260,6 +317,15 @@ fun LivePreviewSheet(
                     // P2: animated AI tap indicator at the coordinates
                     // broadcast by linux_gui_input / apk_tap (TapBus).
                     TapBusOverlay(surface = state.surface, bitmap = current)
+                    // Device item 3: Interact forwards the gesture to
+                    // the real desktop (xdotool) — Watch never does.
+                    if (interact && state.surface == SpectatorState.Surface.LINUX) {
+                        LinuxGestureSurface(
+                            bitmap = current,
+                            ioScope = ioScope,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 } else {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -436,6 +502,121 @@ fun LivePreviewSheet(
  * fullscreen overlay so the AI-tap feedback never disappears.
  */
 @Composable
+/**
+ * Device item 3 — Interact gesture surface: taps, press-drags and
+ * wheel notches map from the fitted frame rectangle to the 1280x720
+ * desktop and run through xdotool (one short guest exec per event,
+ * moves throttled). Watch mode never composes this surface.
+ */
+@Composable
+private fun LinuxGestureSurface(
+    bitmap: ImageBitmap,
+    ioScope: kotlinx.coroutines.CoroutineScope,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val runner = remember(context) { ContainerRunner(SandboxPaths.from(context)) }
+    val displayW = bitmap.width
+    val displayH = bitmap.height
+    fun send(script: String) {
+        ioScope.launch(Dispatchers.IO) {
+            val engine = SandboxRuntime.state.value.engine ?: return@launch
+            runCatching { runner.sh(engine, script, 5_000L) }
+        }
+    }
+    Box(
+        modifier = modifier.pointerInput(bitmap) {
+            // The frame is drawn with ContentScale.Fit inside this
+            // node: recover the fitted rectangle so touches map to the
+            // VISIBLE pixels, not the letterbox.
+            val imgW = displayW.toFloat().coerceAtLeast(1f)
+            val imgH = displayH.toFloat().coerceAtLeast(1f)
+            val boxW = size.width.toFloat().coerceAtLeast(1f)
+            val boxH = size.height.toFloat().coerceAtLeast(1f)
+            val scale = minOf(boxW / imgW, boxH / imgH)
+            val offX = (boxW - imgW * scale) / 2f
+            val offY = (boxH - imgH * scale) / 2f
+            fun toDesktop(x: Float, y: Float): Pair<Int, Int> {
+                val imgX = ((x - offX) / scale).coerceIn(0f, imgW - 1f)
+                val imgY = ((y - offY) / scale).coerceIn(0f, imgH - 1f)
+                return LinuxDesktopInput.mapX(imgX, displayW) to
+                    LinuxDesktopInput.mapY(imgY, displayH)
+            }
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val start = toDesktop(down.position.x, down.position.y)
+                val slop = viewConfiguration.touchSlop
+                var dragging = false
+                var lastSentAt = 0L
+                var lastPos = down.position
+                // Two-finger swipe = wheel (touchscreens never emit
+                // scrollDelta on a plain Box): 16px per notch, swipe-up
+                // = wheel-up (button 4).
+                var wheelY: Float? = null
+                var wheelAccum = 0f
+                var twoFinger = false
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Main)
+                    val change = event.changes.firstOrNull() ?: break
+                    val pressed = event.changes.count { it.pressed }
+                    if (pressed >= 2) {
+                        twoFinger = true
+                        val second = event.changes[1]
+                        val prev = wheelY
+                        wheelY = second.position.y
+                        if (prev != null) {
+                            wheelAccum += second.position.y - prev
+                            val (wx, wy) = toDesktop(change.position.x, change.position.y)
+                            while (wheelAccum <= -16f) {
+                                wheelAccum += 16f
+                                send(LinuxDesktopInput.wheelScript(wx, wy, down = false))
+                            }
+                            while (wheelAccum >= 16f) {
+                                wheelAccum -= 16f
+                                send(LinuxDesktopInput.wheelScript(wx, wy, down = true))
+                            }
+                        }
+                        change.consume()
+                        event.changes.forEach { it.consume() }
+                        continue
+                    }
+                    wheelY = null
+                    wheelAccum = 0f
+                    if (!change.pressed) {
+                        val pos = change.position
+                        if (dragging) {
+                            val (rx, ry) = toDesktop(pos.x, pos.y)
+                            send(LinuxDesktopInput.releaseScript(rx, ry))
+                        } else if (!twoFinger) {
+                            send(LinuxDesktopInput.tapScript(start.first, start.second))
+                        }
+                        break
+                    }
+                    val pos = change.position
+                    val totalX = pos.x - down.position.x
+                    val totalY = pos.y - down.position.y
+                    if (!dragging && totalX * totalX + totalY * totalY > slop * slop) {
+                        dragging = true
+                        send(LinuxDesktopInput.pressScript(start.first, start.second))
+                    }
+                    if (dragging) {
+                        val now = System.currentTimeMillis()
+                        val dx = pos.x - lastPos.x
+                        val dy = pos.y - lastPos.y
+                        if (now - lastSentAt > 80L || dx * dx + dy * dy > 24f * 24f) {
+                            val (mx, my) = toDesktop(pos.x, pos.y)
+                            send(LinuxDesktopInput.moveScript(mx, my))
+                            lastSentAt = now
+                            lastPos = pos
+                        }
+                    }
+                    change.consume()
+                }
+            }
+        },
+    ) {}
+}
+
 private fun TapBusOverlay(
     surface: SpectatorState.Surface,
     bitmap: ImageBitmap,
@@ -498,18 +679,30 @@ private suspend fun fetchApkFrame(): Bitmap? = runCatching {
 }.getOrNull()
 
 /** P1.6-b3: frame plus the EXACT failure reason (never a guess). */
-private data class LinuxFrame(val bitmap: Bitmap?, val error: String?)
+private data class LinuxFrame(
+    val bitmap: Bitmap?,
+    val error: String?,
+    /** Byte-hash of the wire frame — drives the idle cadence. */
+    val signature: Int? = null,
+)
 
 /** Poll source: Xvfb framebuffer through the shared DesktopCapture path. */
 private suspend fun fetchLinuxFrame(context: Context): LinuxFrame = try {
     val engine = SandboxRuntime.state.value.engine
         ?: return LinuxFrame(null, "sandbox engine is not ready yet")
-    val outcome = DesktopCapture.captureDetailed(SandboxPaths.from(context), engine, 800)
+    // Device item 3: JPEG on the wire — a fraction of PNG bytes at
+    // the 4 fps poll (BitmapFactory decodes both).
+    val outcome = DesktopCapture.captureDetailed(
+        SandboxPaths.from(context),
+        engine,
+        800,
+        DesktopCapture.FrameFormat.JPEG,
+    )
     val png = outcome.png
         ?: return LinuxFrame(null, outcome.error ?: "frame capture failed")
     val bitmap = BitmapFactory.decodeByteArray(png, 0, png.size)
         ?: return LinuxFrame(null, "decoded frame was empty")
-    LinuxFrame(bitmap, null)
+    LinuxFrame(bitmap, null, signature = png.contentHashCode())
 } catch (error: Exception) {
     LinuxFrame(null, error.message ?: error::class.java.simpleName)
 }

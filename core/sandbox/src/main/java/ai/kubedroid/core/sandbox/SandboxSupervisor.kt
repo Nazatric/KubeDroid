@@ -250,22 +250,31 @@ class SandboxSupervisor(private val paths: SandboxPaths) {
             stopDesktop()
             throw IOException("Xvfb did not create /tmp/.X11-unix/X1 within 20s")
         }
+        // Device report item 3: a REAL desktop session (dbus + openbox
+        // + tint2 + pcmanfm --desktop + lxterminal + feh). One tracked
+        // shell process — the field stays `openbox` so spawn-name
+        // tracking and desktopAlive are unchanged. Missing packages
+        // (rootfs built before the desktop set existed) install here —
+        // a no-op when already present, best-effort when offline.
+        runner.sh(engine, DesktopSession.aptScript(), 5 * 60_000)
         spawn(
             engine,
-            listOf("openbox"),
+            DesktopSession.command(),
             environment = mapOf("DISPLAY" to ":1"),
             onStarted = { openbox = it },
         )
-        val openboxUp = waitUntil(timeoutMs = 10_000) {
+        val sessionUp = waitUntil(timeoutMs = 30_000) {
             openbox?.isAlive == true && runner.sh(
                 engine,
-                "test -n \"$(ls /tmp/.X11-unix/ 2>/dev/null)\"",
+                "DISPLAY=:1 xdotool getdisplaygeometry >/dev/null 2>&1",
                 5_000,
             ).succeeded
         }
-        if (!openboxUp) {
+        if (!sessionUp) {
             stopDesktop()
-            throw IOException("openbox failed to come up on DISPLAY=:1")
+            throw IOException(
+                "desktop session (openbox/tint2/pcmanfm) failed to come up on DISPLAY=:1",
+            )
         }
         // Device (01:14): the idle desktop rendered pure black because
         // xsetroot was missing from the minimal rootfs. Guarantee a
@@ -292,7 +301,8 @@ class SandboxSupervisor(private val paths: SandboxPaths) {
                 "DISPLAY=:1 xsetroot -solid '#14161B' 2>/dev/null || true",
             10_000,
         )
-        desktopDetail = "Xvfb :1 $DESKTOP_GEOMETRY + openbox (pid ${xvfb?.pid() ?: "?"} / ${openbox?.pid() ?: "?"})"
+        desktopDetail = "Xvfb :1 $DESKTOP_GEOMETRY + desktop session " +
+            "(openbox/tint2/pcmanfm/feh, pid ${xvfb?.pid() ?: "?"} / ${openbox?.pid() ?: "?"})"
     }
 
     private suspend fun spawn(

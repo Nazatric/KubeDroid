@@ -125,7 +125,9 @@ object SandboxRuntime {
     suspend fun ensureGuestSession() {
         if (!initialized) return
         // Best-effort by design (attach flows surface their own errors).
-        withContext(Dispatchers.IO) { pipeline.ensureRuntimeSession() }
+        // NO desktop inline (device: tab open must stay <5s warm) — the
+        // app's desktop keeper brings the session up in the background.
+        withContext(Dispatchers.IO) { pipeline.ensureRuntimeSession(withDesktop = false) }
     }
 
     /**
