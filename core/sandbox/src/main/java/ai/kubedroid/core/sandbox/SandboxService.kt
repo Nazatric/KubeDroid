@@ -1,6 +1,7 @@
 package ai.kubedroid.core.sandbox
 
 import ai.kubedroid.core.common.Format
+import ai.kubedroid.core.design.R as DesignR
 import android.app.Notification
 import android.app.NotificationChannel
 import android.util.Log
@@ -164,7 +165,9 @@ class SandboxService : Service() {
             Notification.Builder(this)
         }
         return builder
-            .setSmallIcon(R.drawable.sandbox_status)
+            // Same dedicated plain vector as TerminalSessionService —
+            // never a brand/mipmap icon (SystemUI rejects those).
+            .setSmallIcon(DesignR.drawable.ic_stat_kubedroid)
             .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(contentIntent)

@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import ai.kubedroid.core.design.R as DesignR
 
 /**
  * Foreground service that keeps the terminal process's PTYs warm while the
@@ -58,20 +59,18 @@ class TerminalSessionService : Service() {
         val title = intent?.getStringExtra(EXTRA_TITLE)
             ?: getString(R.string.terminal_notif_channel)
         val idle = intent?.getBooleanExtra(EXTRA_IDLE, false) ?: false
-        val icon = intent?.getIntExtra(EXTRA_ICON, android.R.drawable.ic_dialog_info)
-            ?: android.R.drawable.ic_dialog_info
-        startForegroundCompat(buildNotification(title, idle, icon))
+        startForegroundCompat(buildNotification(title, idle))
         return START_NOT_STICKY
     }
 
     /** Refreshes the persistent notification without re-entering FGS start. */
-    internal fun refresh(title: String, idle: Boolean, iconRes: Int) {
+    internal fun refresh(title: String, idle: Boolean) {
         if (!alive) return
         getSystemService(NotificationManager::class.java)
-            .notify(NOTIF_ID, buildNotification(title, idle, iconRes))
+            .notify(NOTIF_ID, buildNotification(title, idle))
     }
 
-    private fun buildNotification(title: String, idle: Boolean, iconRes: Int): Notification {
+    private fun buildNotification(title: String, idle: Boolean): Notification {
         val contentTitle = if (idle) getString(R.string.terminal_notif_idle) else title
         val contentText = if (idle) title else getString(R.string.terminal_notif_active)
         val launch = packageManager.getLaunchIntentForPackage(packageName)
@@ -84,7 +83,9 @@ class TerminalSessionService : Service() {
             )
         }
         return Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(iconRes)
+            // Device P0: a dedicated plain vector — brand/mipmap icons
+            // crash SystemUI ("Couldn't create icon", id=4401).
+            .setSmallIcon(DesignR.drawable.ic_stat_kubedroid)
             .setContentTitle(contentTitle)
             .setContentText(contentText)
             .setOngoing(true)
@@ -121,7 +122,6 @@ class TerminalSessionService : Service() {
         private const val NOTIF_ID = 4401
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_IDLE = "idle"
-        private const val EXTRA_ICON = "icon"
 
         @Volatile
         private var instance: TerminalSessionService? = null
@@ -130,16 +130,15 @@ class TerminalSessionService : Service() {
          * Starts (or refreshes) the foreground notification for the active
          * tab. Safe to call every ticker beat from the UI.
          */
-        fun update(context: Context, title: String, idle: Boolean, iconRes: Int) {
+        fun update(context: Context, title: String, idle: Boolean) {
             val running = instance
             if (running != null) {
-                running.refresh(title, idle, iconRes)
+                running.refresh(title, idle)
                 return
             }
             val intent = Intent(context, TerminalSessionService::class.java)
                 .putExtra(EXTRA_TITLE, title)
                 .putExtra(EXTRA_IDLE, idle)
-                .putExtra(EXTRA_ICON, iconRes)
             // Background starts can throw on Android 12+; degrade to no
             // notification (tabs stay alive regardless) and self-heal on
             // the next foreground refresh.

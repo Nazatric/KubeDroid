@@ -105,13 +105,6 @@ internal fun TerminalWorkspace(
         TerminalTabKind.CODEX to labelFor(TerminalTabKind.CODEX),
         TerminalTabKind.UBUNTU_SHELL to labelFor(TerminalTabKind.UBUNTU_SHELL),
     )
-    val icons = mapOf(
-        TerminalTabKind.OPENCODE to DesignR.drawable.brand_opencode,
-        TerminalTabKind.CLAUDE to DesignR.drawable.brand_claude,
-        TerminalTabKind.CODEX to DesignR.drawable.brand_openai,
-        TerminalTabKind.UBUNTU_SHELL to DesignR.drawable.terminal,
-    )
-
     // Default landing tab: OpenCode, once the engine is attached.
     LaunchedEffect(engine) {
         if (engine != null && tabs.isEmpty()) tabsController.open(TerminalTabKind.OPENCODE)
@@ -126,8 +119,7 @@ internal fun TerminalWorkspace(
         val tab = active ?: return@LaunchedEffect
         val session = tab.session ?: return@LaunchedEffect
         val title = labels.getValue(tab.kind)
-        val icon = icons.getValue(tab.kind)
-        TerminalSessionService.update(context, title, idle = false, iconRes = icon)
+        TerminalSessionService.update(context, title, idle = false)
         var lastIdle: Boolean? = null
         while (true) {
             delay(10_000)
@@ -141,9 +133,7 @@ internal fun TerminalWorkspace(
             val effectiveIdle = idle && settings.idleNotification
             if (effectiveIdle != lastIdle) {
                 lastIdle = effectiveIdle
-                TerminalSessionService.update(
-                    context, title, idle = effectiveIdle, iconRes = icon,
-                )
+                TerminalSessionService.update(context, title, idle = effectiveIdle)
             }
         }
     }

@@ -18,6 +18,7 @@ dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.runtime)
     implementation(project(":core:common"))
+    implementation(project(":core:design"))
     implementation(project(":core:data"))
     implementation(project(":core:terminal"))
 
