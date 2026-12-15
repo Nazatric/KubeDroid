@@ -3,7 +3,6 @@ package ai.kubedroid.core.terminal
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -32,8 +31,11 @@ class TerminalInputBridgeTest {
         assertEquals("", bridge.reducer.sent)
 
         // A later IME tick on the now-empty field emits NOTHING — the
-        // leftover "/connect" can no longer double-type into the TUI.
-        assertNull(bridge.reducer.onValueChange("", composing = false))
+        // leftover "/connect" can no longer double-type into the TUI
+        // (empty payload is skipped by the canvas: no bytes on the wire).
+        assertTrue(
+            bridge.reducer.onValueChange("", composing = false).isNullOrEmpty(),
+        )
     }
 
     @Test

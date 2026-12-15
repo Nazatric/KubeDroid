@@ -61,8 +61,8 @@ class CanvasTouchTest {
     @Test
     fun `velocity estimate smooths samples and resets`() {
         val estimate = VelocityEstimate(smoothing = 0.5f)
-        estimate.sample(-1000f) // finger up (screen space negative)
-        estimate.sample(-1000f)
+        // Exponential smoothing converges on a held velocity (0.5^n → 0).
+        repeat(20) { estimate.sample(-1000f) } // finger up = negative
         assertEquals(-1000f, estimate.velocity, 0.01f)
         estimate.reset()
         assertEquals(0f, estimate.velocity, 0.01f)

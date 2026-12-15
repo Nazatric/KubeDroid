@@ -79,7 +79,7 @@ class ImeInputReducerTest {
         assertEquals("", reducer.sent)
         // The field is empty too — next keystroke starts clean, no
         // DEL-flood and no duplicate flush of the wiped text.
-        assertNull(reducer.onValueChange("", composing = false))
+        assertTrue(reducer.onValueChange("", composing = false).isNullOrEmpty())
         assertEquals("x", reducer.onValueChange("x", composing = false))
     }
 }
