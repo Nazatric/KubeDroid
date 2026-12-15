@@ -198,7 +198,7 @@
     <string name="appearance_theme_title">Terminal color theme</string>
     <string name="theme_opoled">Pure OLED</string>
     <string name="theme_opencode">OpenCode Dark</string>
-    <string name="theme_catppuccin">Catppuccin Mocha</string>
+    <string name="theme_catppuccin">Catppuccin</string>
     <string name="appearance_haptics_title">Haptic feedback</string>
     <string name="appearance_haptics_desc">Tactile taps on pills and keys</string>
     <string name="appearance_idle_title">Agent-idle notification</string>

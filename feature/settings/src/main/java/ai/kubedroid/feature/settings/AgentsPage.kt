@@ -156,27 +156,42 @@ private fun AgentRow(
     }
 }
 
-/** One bounded guest exec: `cmd=version` lines for each known CLI. */
-private suspend fun probeCliVersions(): Map<String, String> {
-    val engine = SandboxRuntime.state.value.engine ?: return emptyMap()
-    val guest = GuestSession.activeFor(engine) ?: return emptyMap()
-    val script = listOf(
-        "for c in opencode claude codex agy; do",
-        "  if command -v \"${'$'}c\" >/dev/null 2>&1; then",
-        "    v=${'$'}(${'$'}c --version 2>/dev/null | head -1)",
-        "    echo \"${'$'}c=${'$'}{v:-found}\"",
-        "  else",
-        "    echo \"${'$'}c=missing\"",
-        "  fi",
-        "done",
-    ).joinToString("\n")
-    val result = runCatching { guest.exec(script, 15_000) }.getOrNull() ?: return emptyMap()
-    if (!result.succeeded) return emptyMap()
-    return result.output.lineSequence()
+/**
+ * Device item 5 gate — the probe must see CLIs installed OUTSIDE the
+ * default PATH (`/root/.opencode/bin` is where the pinned opencode
+ * v2.5.1 lands). Pure script builder (JVM-testable).
+ */
+internal fun cliVersionScript(
+    clis: List<String> = listOf("opencode", "claude", "codex", "agy"),
+): String = buildList {
+    add("export PATH=\"/root/.opencode/bin:/usr/local/bin:/root/.local/bin:${'$'}PATH\"")
+    add("for c in ${clis.joinToString(" ")}; do")
+    add("  if command -v \"${'$'}c\" >/dev/null 2>&1; then")
+    add("    v=${'$'}(${'$'}c --version 2>/dev/null | head -1)")
+    add("    echo \"${'$'}c=${'$'}{v:-found}\"")
+    add("  else")
+    add("    echo \"${'$'}c=missing\"")
+    add("  fi")
+    add("done")
+}.joinToString("\n")
+
+/** Pure parser: `cmd=version` lines -> map (missing entries dropped). */
+internal fun parseCliVersions(output: String): Map<String, String> =
+    output.lineSequence()
         .mapNotNull { line ->
             val idx = line.indexOf('=')
             if (idx <= 0) null else line.take(idx) to line.substring(idx + 1).trim()
         }
         .toMap()
         .filterValues { it != "missing" }
+
+/** One bounded guest exec: `cmd=version` lines for each known CLI. */
+private suspend fun probeCliVersions(): Map<String, String> {
+    val engine = SandboxRuntime.state.value.engine ?: return emptyMap()
+    val guest = GuestSession.activeFor(engine) ?: return emptyMap()
+    val result = runCatching {
+        guest.exec(cliVersionScript(), 15_000)
+    }.getOrNull() ?: return emptyMap()
+    if (!result.succeeded) return emptyMap()
+    return parseCliVersions(result.output)
 }

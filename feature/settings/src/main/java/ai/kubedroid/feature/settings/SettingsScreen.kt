@@ -563,7 +563,16 @@ private fun ThemeChip(label: String, selected: Boolean, onClick: () -> Unit) {
     FilterChip(
         selected = selected,
         onClick = onClick,
-        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+        label = {
+            // Device item 5: "Catppuccin Mocha" wrapped/clipped on
+            // 360dp — one line, never wraps.
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                softWrap = false,
+            )
+        },
     )
 }
 
