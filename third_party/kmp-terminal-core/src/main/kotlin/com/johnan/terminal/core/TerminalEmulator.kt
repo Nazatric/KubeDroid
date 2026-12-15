@@ -138,6 +138,7 @@ class TerminalEmulator(
         internal set
 
     var sgrMouseModeEnabled = false
+        internal set
 
     /** Live SGR-1006 extended mouse reporting (?1006h). */
     val isSgrMouseEnabled: Boolean get() = sgrMouseModeEnabled
@@ -147,7 +148,6 @@ class TerminalEmulator(
 
     /** Live alternate screen state (?47/?1047/?1049h family). */
     val isAltScreen: Boolean get() = screenBuffer.alternateScreenActive
-        internal set
 
     var synchronizedOutputEnabled: Boolean = false
         internal set(value) {

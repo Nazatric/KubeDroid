@@ -1,9 +1,5 @@
 package ai.kubedroid.core.terminal
 
-/** Alt-screen wheel substitutes: DECCKM-off cursor Up/Down keys. */
-private const val ARROW_UP = "\u001b[A"
-private const val ARROW_DOWN = "\u001b[B"
-
 import android.content.Context
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Paint
@@ -17,6 +13,10 @@ import com.johnan.terminal.core.TerminalCell
 import com.johnan.terminal.core.TerminalColor
 import com.johnan.terminal.core.TerminalScreenState
 import ai.kubedroid.core.design.R as DesignR
+
+/** Alt-screen wheel substitutes: DECCKM-off cursor Up/Down keys. */
+private const val ARROW_UP = "\u001b[A"
+private const val ARROW_DOWN = "\u001b[B"
 
 /**
  * Native hardware-accelerated terminal renderer (Horus / Termux
