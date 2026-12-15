@@ -18,7 +18,7 @@ object GitHubAuth {
             ?.groupValues?.get(1)
 
     /** `gh auth status` → verified account, or why it is not signed in. */
-    fun parseStatus(output: String, exitCode: Int): StatusReport {
+    fun parseStatus(output: String, exitCode: Long): StatusReport {
         if (output.contains("gh: not found") || output.contains("command not found")) {
             return StatusReport(Status.GH_MISSING)
         }
