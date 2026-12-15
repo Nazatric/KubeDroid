@@ -10,7 +10,6 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.widget.OverScroller
-import androidx.core.content.res.ResourcesCompat
 import com.johnan.terminal.core.TerminalCell
 import com.johnan.terminal.core.TerminalColor
 import com.johnan.terminal.core.TerminalScreenState
@@ -64,8 +63,9 @@ class TerminalCanvasView(context: Context) : View(context) {
 
     // ------------------------------------------------------------- paints
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = ResourcesCompat.getFont(context, DesignR.font.jetbrainsmono_regular)
-            ?: Typeface.MONOSPACE
+        typeface = runCatching {
+            context.resources.getFont(DesignR.font.jetbrainsmono_regular)
+        }.getOrNull() ?: Typeface.MONOSPACE
         isSubpixelText = true
     }
     private val boldPaint = Paint(textPaint).apply {

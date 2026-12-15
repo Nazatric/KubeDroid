@@ -37,8 +37,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.view.AndroidView
-import androidx.core.content.res.ResourcesCompat
+import androidx.compose.ui.viewinterop.AndroidView
 import com.johnan.terminal.core.MouseTrackingMode
 import ai.kubedroid.core.design.R as DesignR
 import kotlinx.coroutines.launch
@@ -94,8 +93,11 @@ fun TerminalCanvas(
     val cellMetrics = remember(fontSizeSp, density, context) {
         val sizePx = with(density) { fontSizeSp.sp.toPx() }
         val regular = Paint().apply {
-            typeface = ResourcesCompat.getFont(context, DesignR.font.jetbrainsmono_regular)
-                ?: Typeface.MONOSPACE
+            // resources.getFont is API 26+ (our minSdk) — no androidx.core
+            // dependency needed for the JetBrains Mono face.
+            typeface = runCatching {
+                context.resources.getFont(DesignR.font.jetbrainsmono_regular)
+            }.getOrNull() ?: Typeface.MONOSPACE
             textSize = sizePx
         }
         val bold = Paint(regular).apply {
