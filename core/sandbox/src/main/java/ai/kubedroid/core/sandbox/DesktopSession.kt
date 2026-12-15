@@ -13,12 +13,15 @@ object DesktopSession {
     /** Desktop geometry shared with Xvfb (kept by SandboxSupervisor). */
     const val GEOMETRY = "1280x720x24"
 
-    /** 1x1 dark PNG (generated on the guest) for feh to fill from. */
+    /**
+     * 1x1 dark PNG (#14161B, CRC-verified) the guest writes for feh
+     * to fill the desktop with.
+     */
     private const val BG_SCRIPT =
         "python3 -c \"open('/root/.kd_bg.png','wb').write(" +
             "bytes.fromhex('89504e470d0a1a0a0000000d4948445200000001" +
-            "0000000108060000001f15c4890000000d4944415478da63f8cf" +
-            "c000000301010018dd8d0000000049454e44ae426082'))\" " +
+            "0000000108060000001f15c4890000000d4944415478da63101193" +
+            "fe0f0001cc01451a14d7210000000049454e44ae426082'))\" " +
             ">/dev/null 2>&1 || true"
 
     /**
