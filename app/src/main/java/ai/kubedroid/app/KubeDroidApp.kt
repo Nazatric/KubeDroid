@@ -1,6 +1,10 @@
 package ai.kubedroid.app
 
 import android.app.Application
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkRequest
 import android.content.Context
 import android.util.Log
 import ai.kubedroid.core.apksandbox.ApkPackageManager
@@ -18,9 +22,12 @@ import ai.kubedroid.core.sandbox.GuestSession
 import ai.kubedroid.core.sandbox.McpEndpoint
 import ai.kubedroid.core.sandbox.SandboxPaths
 import ai.kubedroid.core.sandbox.SandboxRuntime
+import ai.kubedroid.core.sandbox.DnsSync
+import ai.kubedroid.core.sandbox.SandboxCommand
 import ai.kubedroid.feature.onboarding.AndroidSystemInfo
 import ai.kubedroid.feature.onboarding.PermissionChecker
 import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -81,6 +88,74 @@ class KubeDroidApp : Application() {
             .onFailure { recordCrash(Thread.currentThread(), it) }
         runCatching { startSharedBrainSync() }
             .onFailure { recordCrash(Thread.currentThread(), it) }
+        // Device: push Android's DNS into the guest now and on every
+        // network change (M4) — guests used to resolve with stale or
+        // missing nameservers.
+        runCatching { startDnsSync() }
+            .onFailure { Log.w(TAG, "dns sync start failed: ${it.message}") }
+        startDesktopKeeper()
+    }
+
+    /**
+     * Device report item 5: tabs must open warm in <5s, so the desktop
+     * never starts inline — this keeper brings up Xvfb :1 + the desktop
+     * session in the background a few seconds after the guest session
+     * exists (and revives it after a warm restart). Best-effort: every
+     * guard failure is ignored until the next tick.
+     */
+    private fun startDesktopKeeper() {
+        appScope.launch {
+            while (true) {
+                delay(5_000L)
+                runCatching {
+                    val result = SandboxRuntime.ensureDesktop()
+                    if (result.isFailure) {
+                        val why = result.exceptionOrNull()?.message ?: "unknown"
+                        if (!why.contains("not decided") &&
+                            !why.contains("not ready") &&
+                            !why.contains("not initialized") &&
+                            !why.contains("still running")
+                        ) {
+                            Log.w(TAG, "desktop keeper: $why")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var dnsNetworkCallback: ConnectivityManager.NetworkCallback? = null
+
+    /**
+     * Boot + network-change DNS sync (device report item 4): the
+     * active network's [android.net.LinkProperties.dnsServers] are
+     * normalized by [DnsSync] and written to the PRoot bind source and
+     * the guest `/etc/resolv.conf`; [SandboxCommand.dnsServers] feeds
+     * shroot's `--dns` flags for new sessions. Fallback: 8.8.8.8 /
+     * 1.1.1.1 when the device reports nothing.
+     */
+    private fun startDnsSync() {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        fun push(from: LinkProperties?) {
+            val servers = (from?.dnsServers
+                ?: cm.activeNetwork?.let { cm.getLinkProperties(it)?.dnsServers })
+                ?.mapNotNull { it?.hostAddress }
+                ?: emptyList()
+            val applied = DnsSync.write(SandboxPaths.from(this), servers)
+            SandboxCommand.dnsServers = applied
+            Log.d(TAG, "dns sync: $applied")
+        }
+        push(null)
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = push(null)
+
+            override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) =
+                push(lp)
+        }
+        runCatching {
+            cm.registerNetworkCallback(NetworkRequest.Builder().build(), callback)
+        }.onFailure { Log.w(TAG, "dns callback register failed: ${it.message}") }
+        dnsNetworkCallback = callback
     }
 
     /**

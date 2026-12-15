@@ -74,6 +74,12 @@ object McpConfigScan {
             return McpTransport.Stdio(command, args, env)
         }
         if (url != null) {
+            if (url.isBlank()) {
+                // Device: `"url": ""` used to parse as a probeable Http
+                // and curl answered (3) URL rejected.
+                val t = (obj["type"] as? JsonPrimitive)?.contentOrNull ?: "?"
+                return McpTransport.Unsupported("blank url (type=$t)")
+            }
             val headers = obj["headers"] as? JsonObject
             val auth = headers?.entries?.firstNotNullOfOrNull { (k, v) ->
                 if (k.equals("authorization", ignoreCase = true)) {

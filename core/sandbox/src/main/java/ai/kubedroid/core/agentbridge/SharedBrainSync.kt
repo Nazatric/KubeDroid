@@ -85,6 +85,43 @@ object SharedBrainSync {
             ln -s "${'$'}shared" "${'$'}d"
           fi
         done
+        # One-time desktop + MCP guide for the agent CLIs (only when
+        # absent — user edits are never overwritten). Both locations:
+        # OpenCode reads ~/.config/opencode/AGENTS.md, workspace agents
+        # read /workspace/AGENTS.md.
+        for f in "${'$'}HOME/.config/opencode/AGENTS.md" /workspace/AGENTS.md; do
+          if [ ! -e "${'$'}f" ]; then
+            (
+              mkdir -p "${'$'}(dirname "${'$'}f")" 2>/dev/null || exit 0
+              cat > "${'$'}f" <<'AGENTS_EOF'
+# KubeDroid workspace
+
+This Ubuntu guest runs inside KubeDroid on Android (proot/shroot
+container, no full virtualization).
+
+## Linux desktop
+A graphical session runs on DISPLAY :1 at 1280x720x24: openbox
+window manager, tint2 taskbar, pcmanfm as the desktop, feh
+wallpaper, lxterminal. The app's Live Preview shows it (Watch) and
+forwards taps, drags and the scroll wheel with xdotool (Interact).
+xdotool, wmctrl, xclip and scrot are on PATH.
+
+## KubeDroid MCP tools
+The app serves a local MCP endpoint on loopback (entry
+mcp.servers.kubedroid in ~/.config/opencode/opencode.json, Bearer
+token auth). OpenCode loads it automatically. Tools cover the
+sandbox: sandbox_status, linux_gui_screenshot, linux_gui_input,
+plus APK install/uninstall/list/launch/stop/snapshot/tap/swipe/
+type/key/screenshot/logcat helpers.
+
+## Networking
+DNS comes from the Android device (synced into /etc/resolv.conf on
+every network change; fallback 8.8.8.8 and 1.1.1.1). curl, wget,
+git, python3, pip, sudo, iproute2 and net-tools are preinstalled.
+AGENTS_EOF
+            ) 2>/dev/null || true
+          fi
+        done
         echo $SKILLS_MARKER
     """.trimIndent()
 
@@ -178,7 +215,9 @@ object SharedBrainSync {
      * configs stay byte-for-byte untouched instead.
      */
     fun brainPayloads(url: String?, token: String?): Pair<String, String>? {
-        if (url == null || token == null) return null
+        // Blank strings used to serialize as an empty-ish entry that
+        // later probed as curl (3) URL rejected — treat as no endpoint.
+        if (url.isNullOrBlank() || token.isNullOrBlank()) return null
         return opencodeMcpPayload(url, token) to claudeMcpPayload(url, token)
     }
 

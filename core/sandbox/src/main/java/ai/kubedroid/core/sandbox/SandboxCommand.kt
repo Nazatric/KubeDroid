@@ -25,6 +25,14 @@ data class ContainerCommand(
 }
 
 object SandboxCommand {
+
+    /**
+     * Device DNS servers (set by the app from ConnectivityManager on
+     * boot + every network change — see [DnsSync]). Engines read this
+     * at invocation time, so new sessions always get fresh resolvers.
+     */
+    @Volatile
+    var dnsServers: List<String> = DnsSync.FALLBACK
     /** Shroot environment name created by `shroot install --name`. */
     const val ENV_NAME = "kubedroid"
 
@@ -141,8 +149,9 @@ object SandboxCommand {
             add("--cwd"); add("/root")
             add("--env"); add("HOME=/root")
             add("--env"); add("PATH=$GUEST_PATH")
-            add("--dns"); add("8.8.8.8")
-            add("--dns"); add("1.1.1.1")
+            dnsServers.forEach { server ->
+                add("--dns"); add(server)
+            }
             optInBind?.let { (host, guest) ->
                 // shroot exec supports --bind/--bind-create HOST GUEST
                 // (attachment_option.h); CREATE makes the guest path.
@@ -269,11 +278,9 @@ object SandboxCommand {
         return ContainerCommand(args, emptyMap())
     }
 
-    /** Copies a resolvable DNS file the PRoot bind source requires. */
+    /** Writes the device DNS file the PRoot bind source requires. */
     fun writeResolvConf(paths: SandboxPaths): File {
-        val resolv = File(paths.root, "etc/resolv.conf")
-        resolv.parentFile?.mkdirs()
-        resolv.writeText("nameserver 8.8.8.8\nnameserver 1.1.1.1\n")
-        return resolv
+        DnsSync.write(paths, dnsServers)
+        return File(paths.root, "etc/resolv.conf")
     }
 }

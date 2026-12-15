@@ -75,6 +75,25 @@ object McpProbe {
         url: String,
         authHeader: String? = null,
         timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+    ): ProbeResult {
+        // Device: `curl: (3) URL rejected: ...` — a blank or non-http
+        // URL must fail HERE with a readable error, never reach curl.
+        val target = url.trim()
+        if (!target.startsWith("http://") && !target.startsWith("https://")) {
+            return ProbeResult(
+                ok = false,
+                latencyMs = 0L,
+                error = "invalid MCP url (need http/https): ${url.take(120)}",
+            )
+        }
+        return probeHttpValidated(exec, target, authHeader, timeoutMs)
+    }
+
+    private suspend fun probeHttpValidated(
+        exec: Exec,
+        url: String,
+        authHeader: String?,
+        timeoutMs: Long,
     ): ProbeResult = withContext(Dispatchers.IO) {
         val started = System.currentTimeMillis()
         val seconds = timeoutSecondsFor(timeoutMs)
@@ -347,7 +366,7 @@ object McpProbe {
      * The timeout is now a baked ASCII integer literal inside the script
      * — `-m` can never see an empty or locale-formatted value again.
      */
-    internal fun curlScript(timeoutSeconds: Int = DEFAULT_TIMEOUT_SECONDS): String {
+    fun curlScript(timeoutSeconds: Int = DEFAULT_TIMEOUT_SECONDS): String {
         val seconds = timeoutSecondsFor(timeoutMs = timeoutSeconds * 1000L)
         // ONE curl invocation; optional auth/session headers append via
         // POSIX `set --` (no bash arrays — the container shell may be
@@ -356,6 +375,7 @@ object McpProbe {
         // ONLY through env vars, never into the script text.
         return """
         set -e
+        [ -n "${'$'}KUBE_PROBE_URL" ] || exit 64
         set -- -sS -i -m $seconds -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream'
         if [ -n "${'$'}KUBE_PROBE_AUTH" ]; then
           set -- "${'$'}@" -H "${'$'}KUBE_PROBE_AUTH"
