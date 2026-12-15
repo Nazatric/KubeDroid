@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -475,29 +477,30 @@ private fun WorkspaceDrawer(
     onBackSetup: () -> Unit,
 ) {
     ModalDrawerSheet {
-        Column(
+        // Virtualized: open tabs + agent rows can exceed one screen.
+        androidx.compose.foundation.lazy.LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text(
-                text = stringResource(R.string.home_title),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-            )
-
-            DrawerSection(stringResource(R.string.drawer_tabs))
-            if (tabList.isEmpty()) {
+            item {
                 Text(
-                    text = stringResource(R.string.terminal_no_tabs),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 8.dp),
+                    text = stringResource(R.string.home_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                 )
+                DrawerSection(stringResource(R.string.drawer_tabs))
+                if (tabList.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.terminal_no_tabs),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    )
+                }
             }
-            tabList.forEach { tab ->
+            items(tabList, key = { it.id }) { tab ->
                 val selected = tab.id == activeId
                 Surface(
                     onClick = { onTabSelect(tab.id) },
@@ -547,8 +550,10 @@ private fun WorkspaceDrawer(
                 }
             }
 
-            DrawerSection(stringResource(R.string.drawer_agents))
-            TerminalTabKind.entries.forEach { kind ->
+            item {
+                DrawerSection(stringResource(R.string.drawer_agents))
+            }
+            items(TerminalTabKind.entries.toList()) { kind ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -570,35 +575,35 @@ private fun WorkspaceDrawer(
                 }
             }
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-
-            DrawerRow(
-                icon = DesignR.drawable.folder,
-                title = stringResource(R.string.workspace_folder),
-                subtitle = folderPath?.substringAfterLast('/')
-                    ?: stringResource(R.string.workspace_folder_isolated),
-                onClick = onPickFolder,
-            )
-            DrawerRow(
-                icon = DesignR.drawable.monitor,
-                title = stringResource(R.string.workspace_preview),
-                subtitle = if (previewAlive) "live" else null,
-                onClick = onPreview,
-            )
-
-            Spacer(Modifier.height(20.dp))
-            DrawerRow(
-                icon = DesignR.drawable.settings,
-                title = stringResource(R.string.workspace_settings),
-                subtitle = null,
-                onClick = onSettings,
-            )
-            DrawerRow(
-                icon = DesignR.drawable.arrow_left,
-                title = stringResource(R.string.home_back_setup),
-                subtitle = null,
-                onClick = onBackSetup,
-            )
+            item {
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                DrawerRow(
+                    icon = DesignR.drawable.folder,
+                    title = stringResource(R.string.workspace_folder),
+                    subtitle = folderPath?.substringAfterLast('/')
+                        ?: stringResource(R.string.workspace_folder_isolated),
+                    onClick = onPickFolder,
+                )
+                DrawerRow(
+                    icon = DesignR.drawable.monitor,
+                    title = stringResource(R.string.workspace_preview),
+                    subtitle = if (previewAlive) "live" else null,
+                    onClick = onPreview,
+                )
+                Spacer(Modifier.height(20.dp))
+                DrawerRow(
+                    icon = DesignR.drawable.settings,
+                    title = stringResource(R.string.workspace_settings),
+                    subtitle = null,
+                    onClick = onSettings,
+                )
+                DrawerRow(
+                    icon = DesignR.drawable.arrow_left,
+                    title = stringResource(R.string.home_back_setup),
+                    subtitle = null,
+                    onClick = onBackSetup,
+                )
+            }
         }
     }
 }

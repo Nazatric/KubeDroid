@@ -22,6 +22,7 @@ Developers and power users on a phone, one-handed, often on the go or away from 
 
 ## Accepted
 - `LinearWavyProgressIndicator`/`CircularWavyProgressIndicator` wavy shape: it is the brand's "bytes flowing" signature, decided at project start, 2026-12-10.
+- Navigation drawer (hamburger): the Part 2.1 spec mandates a circular drawer menu carrying MANY destinations — live tabs with close, four agent quick-launch rows, workspace folder, Live Preview, Settings — well past the "three to five peer destinations" tab threshold, 2026-12-10.
 - Monospace, dense terminal-style chat feed: the product IS a terminal workspace; density is intentional, not placeholder.
 - Collapsible thinking/tool cards with technical detail (exit codes, stderr): diagnostics are a feature — no friendly-error flattening.
 

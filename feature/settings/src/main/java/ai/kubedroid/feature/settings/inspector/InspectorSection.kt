@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -238,19 +239,21 @@ fun ApksTab(
             onDismissRequest = { showClone = false },
             title = { Text(stringResource(SettingsR.string.inspector_clone_title)) },
             text = {
-                Column(
+                // Virtualized: a phone can carry hundreds of apps.
+                androidx.compose.foundation.lazy.LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 420.dp)
-                        .verticalScroll(rememberScrollState()),
+                        .heightIn(max = 420.dp),
                 ) {
-                    Text(
-                        text = stringResource(SettingsR.string.inspector_clone_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    phoneApps.forEach { (pkg, label, sourceDir) ->
+                    item {
+                        Text(
+                            text = stringResource(SettingsR.string.inspector_clone_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    items(phoneApps) { (pkg, label, sourceDir) ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
