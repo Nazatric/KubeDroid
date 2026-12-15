@@ -211,51 +211,48 @@ fun LivePreviewSheet(
                 // toggle on Linux (1 tap). One line, never wrapped —
                 // the old "Read-only" label clipped to "Read-or".
                 val isLinux = state.surface == SpectatorState.Surface.LINUX
-                val modePill: @Composable () -> Unit = {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .background(
-                                MaterialTheme.colorScheme.secondaryContainer,
-                                MaterialTheme.shapes.small,
-                            )
-                            .then(
-                                if (isLinux) {
-                                    Modifier.clickable { interact = !interact }
-                                } else {
-                                    Modifier
-                                },
-                            )
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            painter = painterResource(
-                                if (isLinux && interact) {
-                                    DesignR.drawable.command
-                                } else {
-                                    DesignR.drawable.shield_check
-                                },
-                            ),
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .background(
+                            MaterialTheme.colorScheme.secondaryContainer,
+                            MaterialTheme.shapes.small,
                         )
-                        Text(
-                            text = when {
-                                !isLinux -> stringResource(R.string.preview_readonly)
-                                interact -> stringResource(R.string.preview_interact)
-                                else -> stringResource(R.string.preview_watch)
+                        .then(
+                            if (isLinux) {
+                                Modifier.clickable { interact = !interact }
+                            } else {
+                                Modifier
                             },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            maxLines = 1,
-                            softWrap = false,
                         )
-                    }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        painter = painterResource(
+                            if (isLinux && interact) {
+                                DesignR.drawable.command
+                            } else {
+                                DesignR.drawable.shield_check
+                            },
+                        ),
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                    Text(
+                        text = when {
+                            !isLinux -> stringResource(R.string.preview_readonly)
+                            interact -> stringResource(R.string.preview_interact)
+                            else -> stringResource(R.string.preview_watch)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
-                modePill()
                 IconButton(onClick = onEmergencyStop) {
                     Icon(
                         painter = painterResource(DesignR.drawable.x),
