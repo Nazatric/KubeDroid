@@ -495,11 +495,6 @@ fun LivePreviewSheet(
 }
 
 /**
- * P2 B4: the TapBus tap indicator — shared by the sheet frame and the
- * fullscreen overlay so the AI-tap feedback never disappears.
- */
-@Composable
-/**
  * Device item 3 — Interact gesture surface: taps, press-drags and
  * wheel notches map from the fitted frame rectangle to the 1280x720
  * desktop and run through xdotool (one short guest exec per event,
@@ -614,6 +609,11 @@ private fun LinuxGestureSurface(
     ) {}
 }
 
+/**
+ * P2 B4: the TapBus tap indicator — shared by the sheet frame and the
+ * fullscreen overlay so the AI-tap feedback never disappears.
+ */
+@Composable
 private fun TapBusOverlay(
     surface: SpectatorState.Surface,
     bitmap: ImageBitmap,
