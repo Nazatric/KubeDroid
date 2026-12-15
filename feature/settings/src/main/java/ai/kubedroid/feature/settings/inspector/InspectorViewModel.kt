@@ -82,6 +82,8 @@ data class InspectorUiState(
     val apks: List<SandboxApk> = emptyList(),
     val apksLoading: Boolean = false,
     val apksError: String? = null,
+    /** Loose APKs under the guest /workspace (AI-built + clones). */
+    val workspaceApks: List<String> = emptyList(),
     val actionBusy: Boolean = false,
     val actionMessage: String? = null,
     val actionError: String? = null,
@@ -414,6 +416,14 @@ class InspectorViewModel(
                                 .map { app ->
                                     SandboxApk(app.packageName, app.versionName, app.label)
                                 },
+                            // Auto-discover AI-built + cloned APKs in
+                            // the guest /workspace (rootfs-backed walk).
+                            workspaceApks = runCatching {
+                                ApkWorkspace.discover(
+                                    ai.kubedroid.core.sandbox.SandboxPaths
+                                        .from(appContext).rootfs,
+                                )
+                            }.getOrDefault(emptyList()),
                         )
                     },
                     onFailure = { error ->
@@ -430,6 +440,47 @@ class InspectorViewModel(
     fun apkClearData(packageName: String) = apkSimpleAction("cleared $packageName") {
         ApkPackageManager.clearData(packageName)
     }
+
+    /**
+     * Part 2 — Clone Installed Phone App: copy the phone app's base
+     * APK from `sourceDir`, land it in the guest's `/workspace/apks/`
+     * (agents can read it), and install the isolated copy in
+     * NewBlackbox so Launch/Clear/Uninstall work immediately.
+     */
+    fun apkClone(sourcePath: String, packageName: String) =
+        apkSimpleAction("cloned $packageName") {
+            val staging = File(appContext.filesDir, "staged-apks").apply { mkdirs() }
+            val target = File(staging, "clone-$packageName.apk")
+            File(sourcePath).copyTo(target, overwrite = true)
+            // Guest-visible copy: <rootfs>/workspace/apks/<name>.apk
+            val guestDir = ai.kubedroid.core.sandbox.SandboxPaths
+                .from(appContext).let { ApkWorkspace.guestApkDir(it.rootfs) }
+                .apply { mkdirs() }
+            target.copyTo(File(guestDir, target.name), overwrite = true)
+            val relative = target.relativeTo(appContext.filesDir).path
+            val outcome = ApkPackageManager.install(appContext, relative)
+            if (!outcome.success) {
+                error(outcome.message.ifBlank { "install failed" })
+            }
+        }
+
+    /** Install a loose APK discovered under the guest /workspace. */
+    fun apkInstallWorkspace(relativePath: String) =
+        apkSimpleAction("installed $relativePath") {
+            val root = ai.kubedroid.core.sandbox.SandboxPaths.from(appContext).rootfs
+            val file = File(root, "workspace/$relativePath")
+            require(file.isFile) { "apk not found in /workspace: $relativePath" }
+            val staging = File(appContext.filesDir, "staged-apks").apply { mkdirs() }
+            val target = File(staging, "ws-${file.name}")
+            file.copyTo(target, overwrite = true)
+            val outcome = ApkPackageManager.install(
+                appContext,
+                target.relativeTo(appContext.filesDir).path,
+            )
+            if (!outcome.success) {
+                error(outcome.message.ifBlank { "install failed" })
+            }
+        }
 
     fun apkUninstall(packageName: String) = apkSimpleAction("uninstalled $packageName") {
         ApkPackageManager.uninstall(packageName)

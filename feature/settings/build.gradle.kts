@@ -16,6 +16,7 @@ dependencies {
     implementation(project(":core:design"))
     // Live AI Ecosystem Inspector: container exec + config scan + MCP probe.
     implementation(project(":core:sandbox"))
+    implementation(project(":core:terminal"))
     implementation(project(":core:mcp-server"))
     implementation(project(":core:apk-sandbox"))
     implementation(project(":feature:preview"))

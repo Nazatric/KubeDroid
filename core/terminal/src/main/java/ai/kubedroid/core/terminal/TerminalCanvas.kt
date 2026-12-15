@@ -81,8 +81,14 @@ fun TerminalCanvas(
     }
 
     var fontSizeSp by remember { mutableFloatStateOf(TerminalLayout.DEFAULT_FONT_SP) }
+    var theme by remember { mutableStateOf(TerminalTheme.OLED) }
     LaunchedEffect(Unit) {
         fontSizeSp = TerminalLayout.clampFontSp(prefs.currentFontSizeSp())
+    }
+    // Live palette: Appearance theme chips write this store, so the
+    // canvas repaints the moment a chip is tapped.
+    LaunchedEffect(Unit) {
+        prefs.themeIdFlow.collect { id -> theme = TerminalTheme.fromId(id) }
     }
     LaunchedEffect(fontSizeSp) {
         runCatching { prefs.setFontSizeSp(fontSizeSp) }
@@ -143,7 +149,11 @@ fun TerminalCanvas(
     val mouseOn = state.sgrMouseModeEnabled &&
         state.mouseTrackingMode != MouseTrackingMode.None
 
-    Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color(theme.defaultBg)),
+    ) {
         AndroidView(
             modifier = Modifier
                 .fillMaxSize()
@@ -156,6 +166,8 @@ fun TerminalCanvas(
                 view.cellHeightPx = cellMetrics.height
                 view.scrollOffset = scrollOffset
                 view.fontSizePx = fontSizePx
+                view.defaultBg = theme.defaultBg
+                view.defaultFg = theme.defaultFg
                 view.mouseReporting = mouseOn
                 view.onTapCell = { row, col ->
                     // Device bug 01:17: taps must pop the IME FIRST so

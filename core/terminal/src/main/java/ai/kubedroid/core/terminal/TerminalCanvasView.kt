@@ -43,6 +43,9 @@ class TerminalCanvasView(context: Context) : View(context) {
     var cellHeightPx: Float = 0f
     var scrollOffset: Int = 0
     var fontSizePx: Float = 0f
+    /** Theme defaults (Part 2): canvas backdrop + fallback text color. */
+    var defaultBg: Int = 0xFF000000.toInt()
+    var defaultFg: Int = 0xFFE0E0E0.toInt()
     /** True when the TUI asked for SGR mouse reporting (wheel → PTY). */
     var mouseReporting: Boolean = false
 
@@ -317,7 +320,7 @@ class TerminalCanvasView(context: Context) : View(context) {
                 )
             }
             var fg = if (fgRgb == TerminalColor.TRANSPARENT_RGB) {
-                0xFFE0E0E0.toInt()
+                defaultFg
             } else {
                 fgRgb or 0xFF000000.toInt()
             }

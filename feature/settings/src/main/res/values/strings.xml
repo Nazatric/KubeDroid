@@ -166,4 +166,50 @@
     <string name="license_jetbrains_mono">JetBrains Mono — SIL Open Font License 1.1 (JetBrains s.r.o.)</string>
     <string name="license_roboto_flex">Roboto Flex — SIL Open Font License 1.1 (Google)</string>
     <string name="license_lucide">Lucide Icons — ISC License (Lucide Contributors)</string>
+    <!-- Part 2: Agents & CLIs -->
+    <string name="settings_agents">Agents &amp; CLIs</string>
+    <string name="settings_agents_sub">Versions, install, restart OpenCode</string>
+    <string name="agents_tip_title">Keys &amp; accounts connect in the terminal</string>
+    <string name="agents_tip_body">API keys and OAuth accounts (Google AI Ultra, Claude, OpenAI, GitHub Copilot, Gemini) connect natively via Connect (/connect) inside OpenCode or each CLI — nothing to configure here.</string>
+    <string name="agents_restart_opencode">Restart</string>
+    <string name="agents_install_update">Install / Update</string>
+    <string name="agents_version_missing">not installed yet</string>
+    <!-- Part 2: GitHub -->
+    <string name="settings_github">GitHub</string>
+    <string name="settings_github_sub">1-tap gh sign-in for agents</string>
+    <string name="gh_title">GitHub CLI</string>
+    <string name="gh_signed_in_as">Verified — signed in as %1$s</string>
+    <string name="gh_signed_out">Not signed in</string>
+    <string name="gh_missing">gh is not installed yet</string>
+    <string name="gh_checking">Checking gh auth status…</string>
+    <string name="gh_sign_in">Sign in with GitHub</string>
+    <string name="gh_install">Install gh &amp; sign in</string>
+    <string name="gh_verifying">Waiting for browser sign-in…</string>
+    <string name="gh_sign_out">Sign Out</string>
+    <string name="gh_code_label">One-time code</string>
+    <string name="gh_copy_code">Copy</string>
+    <string name="gh_code_copied">Code copied</string>
+    <string name="gh_open_browser">Open Browser</string>
+    <string name="gh_browser_failed">Could not open the browser</string>
+    <string name="gh_flow_timeout">Sign-in timed out — tap again</string>
+    <!-- Part 2: Appearance &amp; Terminal -->
+    <string name="appearance_font_title">Terminal font size</string>
+    <string name="appearance_font_desc">8–20sp, live preview below</string>
+    <string name="appearance_theme_title">Terminal color theme</string>
+    <string name="theme_opoled">Pure OLED</string>
+    <string name="theme_opencode">OpenCode Dark</string>
+    <string name="theme_catppuccin">Catppuccin Mocha</string>
+    <string name="appearance_haptics_title">Haptic feedback</string>
+    <string name="appearance_haptics_desc">Tactile taps on pills and keys</string>
+    <string name="appearance_idle_title">Agent-idle notification</string>
+    <string name="appearance_idle_desc">"Agent waiting for input" after 20s of silence</string>
+    <string name="appearance_font_preview">preview: opencode --model free</string>
+    <string name="inspector_clone_apk">Clone installed app</string>
+    <string name="inspector_clone_title">Clone installed phone app</string>
+    <string name="inspector_clone_hint">Copies the app\'s base APK into the sandbox /workspace/apks and installs an isolated copy in NewBlackbox.</string>
+    <string name="inspector_workspace_apks">In /workspace (%1$d)</string>
+    <string name="inspector_install">Install</string>
+    <string name="inspector_xiaomi">Xiaomi/HyperOS autostart \u0026 battery</string>
 </resources>
+
+

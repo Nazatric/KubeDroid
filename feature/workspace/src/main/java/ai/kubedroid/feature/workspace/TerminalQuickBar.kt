@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,24 +49,35 @@ internal fun TerminalQuickBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
             .padding(horizontal = 8.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Pinned far left: soft-keyboard toggle so typing is always one
-        // tap away (device bug 01:17 — the IME never opened on tap).
+        // Pinned far left (never scrolls away): soft-keyboard toggle so
+        // typing is always one tap away (device bug 01:17).
         PillChip(
             label = "\u2328",
+            icon = null,
             selected = keyboardVisible,
             onClick = onToggleKeyboard,
         )
-        QuickPill.entries.forEach { pill ->
-            PillChip(
-                label = stringResource(pill.labelRes()),
-                selected = pill == QuickPill.KEYS && keysVisible,
-                onClick = { onPill(pill) },
-            )
+        // Part 2.1: tactile 40dp tonal pills with Lucide icons, smooth
+        // horizontal scroll for the rest of the bar.
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            QuickPill.entries.forEach { pill ->
+                PillChip(
+                    label = stringResource(pill.labelRes()),
+                    icon = pill.iconRes(),
+                    selected = pill == QuickPill.KEYS && keysVisible,
+                    onClick = { onPill(pill) },
+                )
+            }
         }
     }
 }
@@ -164,6 +176,18 @@ internal fun TerminalCopySheet(
     }
 }
 
+private fun QuickPill.iconRes(): Int = when (this) {
+    QuickPill.MODELS -> ai.kubedroid.core.design.R.drawable.cpu
+    QuickPill.CONNECT -> ai.kubedroid.core.design.R.drawable.link
+    QuickPill.BUILD_PLAN -> ai.kubedroid.core.design.R.drawable.hammer
+    QuickPill.THINKING -> ai.kubedroid.core.design.R.drawable.sparkles
+    QuickPill.COMMANDS -> ai.kubedroid.core.design.R.drawable.command
+    QuickPill.SESSIONS -> ai.kubedroid.core.design.R.drawable.layers
+    QuickPill.ATTACH -> ai.kubedroid.core.design.R.drawable.paperclip
+    QuickPill.COPY -> ai.kubedroid.core.design.R.drawable.copy
+    QuickPill.KEYS -> ai.kubedroid.core.design.R.drawable.keyboard
+}
+
 @Composable
 private fun QuickPill.labelRes(): Int = when (this) {
     QuickPill.MODELS -> R.string.terminal_pill_models
@@ -180,6 +204,7 @@ private fun QuickPill.labelRes(): Int = when (this) {
 @Composable
 private fun PillChip(
     label: String,
+    icon: Int?,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
@@ -189,14 +214,32 @@ private fun PillChip(
         color = if (selected) MaterialTheme.colorScheme.primaryContainer
         else MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        Text(
-            text = label,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            style = MaterialTheme.typography.labelMedium,
-            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-            else MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-        )
+        Row(
+            modifier = Modifier
+                .heightIn(min = 40.dp)
+                .padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (icon != null) {
+                androidx.compose.foundation.Image(
+                    painter = androidx.compose.ui.res.painterResource(icon),
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(
+                        if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
     }
 }
 

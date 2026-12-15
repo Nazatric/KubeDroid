@@ -87,7 +87,7 @@
     <string name="terminal_pill_sessions">Sessions</string>
     <string name="terminal_pill_attach">+Attach</string>
     <string name="terminal_pill_copy">Copy</string>
-    <string name="terminal_pill_keys">\u2328 Keys</string>
+    <string name="terminal_pill_keys">Keys</string>
     <string name="terminal_copy_title">Scrollback</string>
     <string name="terminal_copy_all">Copy all</string>
     <string name="terminal_chrome_error">%1$s</string>
@@ -95,4 +95,13 @@
     <string name="terminal_oauth_paste">Paste Code</string>
     <string name="terminal_url_failed">Could not open link</string>
     <string name="terminal_oauth_dismiss">Close</string>
+    <!-- Part 2: single-row top bar + drawer -->
+    <string name="drawer_tabs">Open tabs</string>
+    <string name="drawer_agents">New tab</string>
+    <string name="workspace_folder">Workspace folder</string>
+    <string name="workspace_folder_isolated">Isolated /workspace</string>
+    <string name="workspace_folder_mounted">Mounted %1$s</string>
+    <string name="workspace_close_tab">Close tab</string>
+    <string name="workspace_tab_add">New tab</string>
 </resources>
+

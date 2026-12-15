@@ -38,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -84,6 +85,7 @@ fun ApksTab(
     val installLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri -> if (uri != null) vm.apkInstall(uri) }
+    var showClone by remember { mutableStateOf(false) }
     Spacer(Modifier.height(10.dp))
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -102,6 +104,17 @@ fun ApksTab(
                 Icon(
                     painter = painterResource(DesignR.drawable.plus),
                     contentDescription = stringResource(SettingsR.string.inspector_apk_install),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            // Clone Installed Phone App → /workspace/apks + isolated install.
+            IconButton(
+                onClick = { showClone = true },
+                enabled = !state.actionBusy,
+            ) {
+                Icon(
+                    painter = painterResource(DesignR.drawable.copy),
+                    contentDescription = stringResource(SettingsR.string.inspector_clone_apk),
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -170,6 +183,112 @@ fun ApksTab(
         }
     }
 
+    // Auto-discovered APKs in the guest /workspace (AI-built or
+    // cloned): install any of them into the sandbox in one tap.
+    if (state.workspaceApks.isNotEmpty()) {
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = stringResource(
+                SettingsR.string.inspector_workspace_apks,
+                state.workspaceApks.size,
+            ),
+            style = MaterialTheme.typography.labelMedium,
+        )
+        state.workspaceApks.forEach { rel ->
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = rel,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                TextButton(
+                    onClick = { vm.apkInstallWorkspace(rel) },
+                    enabled = !state.actionBusy,
+                ) { Text(stringResource(SettingsR.string.inspector_install)) }
+            }
+        }
+    }
+
+    // Clone Installed Phone App: pick any phone app; its base APK is
+    // copied to /workspace/apks AND installed in NewBlackbox.
+    if (showClone) {
+        val localContext = LocalContext.current
+        val pm = localContext.packageManager
+        val phoneApps = remember {
+            pm.getInstalledApplications(android.content.pm.PackageManager.GET_META_DATA)
+                .filter { !it.sourceDir.isNullOrEmpty() }
+                .filter { it.packageName != localContext.packageName }
+                .filter { !it.packageName.startsWith("top.niunaijun.blackbox") }
+                .map { app ->
+                    Triple(
+                        app.packageName,
+                        pm.getApplicationLabel(app).toString(),
+                        app.sourceDir!!,
+                    )
+                }
+                .sortedBy { it.second.lowercase() }
+        }
+        AlertDialog(
+            onDismissRequest = { showClone = false },
+            title = { Text(stringResource(SettingsR.string.inspector_clone_title)) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        text = stringResource(SettingsR.string.inspector_clone_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    phoneApps.forEach { (pkg, label, sourceDir) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    showClone = false
+                                    vm.apkClone(sourceDir, pkg)
+                                }
+                                .padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(label, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                                Text(
+                                    text = pkg,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Icon(
+                                painter = painterResource(DesignR.drawable.chevron_right),
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showClone = false }) {
+                    Text(stringResource(SettingsR.string.inspector_cancel))
+                }
+            },
+        )
+    }
 }
 
 /**
@@ -791,6 +910,42 @@ fun StorageTab(
         return
     }
     WorkspaceFolderSection()
+    // Xiaomi/HyperOS: Auto-start + unrestricted battery are the two
+    // settings that silently kill background sessions — one tap each.
+    val localContext = LocalContext.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable {
+                val autostart = Intent().setComponent(
+                    ComponentName(
+                        "com.miui.securitycenter",
+                        "com.miui.permcenter.autostart.AutoStartManagementActivity",
+                    ),
+                )
+                val battery = Intent(
+                    AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + localContext.packageName),
+                )
+                runCatching { localContext.startActivity(autostart) }
+                    .onFailure { runCatching { localContext.startActivity(battery) } }
+            }
+            .padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource(SettingsR.string.inspector_xiaomi),
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(
+            painter = painterResource(DesignR.drawable.chevron_right),
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
     Spacer(Modifier.height(8.dp))
     Row(
         modifier = Modifier.fillMaxWidth(),

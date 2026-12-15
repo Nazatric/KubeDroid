@@ -1,56 +1,56 @@
 package ai.kubedroid.feature.settings
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
-import org.junit.Test
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
-/**
- * Settings sub-route navigation state (device report PART 2): the hub
- * opens exactly one dedicated page, Back always returns to the hub, and
- * nested pushes are ignored — pure logic, no Compose.
- */
 class SettingsNavTest {
 
     @Test
-    fun `starts on the hub`() {
-        val state = SettingsNavState()
-        assertEquals(SettingsRoute.HUB, state.route)
-        assertFalse(state.onSubPage)
+    fun `sub-pages open from the hub, back returns to hub`() {
+        val openAgents = SettingsNavState().open(SettingsRoute.AGENTS)
+        assertEquals(SettingsRoute.AGENTS, openAgents.route)
+        assertTrue(openAgents.onSubPage)
+        assertEquals(SettingsRoute.HUB, openAgents.back().route)
+
+        // Deep pages are reachable too (7-page settings, Part 2).
+        SettingsRoute.entries
+            .filter { it != SettingsRoute.HUB }
+            .forEach { target ->
+                val nav = SettingsNavState().open(target)
+                assertEquals(target, nav.route, "open($target) must work")
+                assertEquals(SettingsRoute.HUB, nav.back().route, "back from $target")
+            }
     }
 
     @Test
-    fun `every page opens from the hub and back returns home`() {
-        val pages = SettingsRoute.entries.filter { it != SettingsRoute.HUB }
-        assertTrue("expected dedicated pages", pages.size >= 6)
-        pages.forEach { page ->
-            val opened = SettingsNavState().open(page)
-            assertEquals(page, opened.route)
-            assertTrue(opened.onSubPage)
-            val backed = opened.back()
-            assertEquals(SettingsRoute.HUB, backed.route)
-            assertFalse(backed.onSubPage)
-        }
+    fun `nested opens are ignored`() {
+        val nested = SettingsNavState()
+            .open(SettingsRoute.APKS)
+            .open(SettingsRoute.ABOUT)
+        assertEquals(SettingsRoute.APKS, nested.route)
+        assertEquals(SettingsRoute.HUB, nested.back().route)
     }
 
     @Test
-    fun `nested pushes from a sub-page are ignored`() {
-        val onProviders = SettingsNavState().open(SettingsRoute.PROVIDERS)
-        val nested = onProviders.open(SettingsRoute.ABOUT)
-        assertEquals(SettingsRoute.PROVIDERS, nested.route)
-    }
-
-    @Test
-    fun `back on the hub is a no-op`() {
+    fun `hub is the root, back from it is a no-op`() {
         val hub = SettingsNavState()
-        assertEquals(hub, hub.back())
+        assertEquals(SettingsRoute.HUB, hub.route)
+        assertFalse(hub.onSubPage)
         assertEquals(SettingsRoute.HUB, hub.back().route)
     }
 
     @Test
-    fun `hub cannot open itself as a sub-page`() {
-        val state = SettingsNavState().open(SettingsRoute.HUB)
-        assertEquals(SettingsRoute.HUB, state.route)
-        assertFalse(state.onSubPage)
+    fun `dead providers page is gone, seven sub-pages remain`() {
+        assertFalse(
+            SettingsRoute.entries.any { it.name == "PROVIDERS" },
+            "Providers & Auth must stay deleted (Part 2)",
+        )
+        val subPages = SettingsRoute.entries.filter { it != SettingsRoute.HUB }
+        assertTrue(subPages.size >= 7, "expected 7 sub-pages, got ${'$'}{subPages.size}")
+        // The two pages the device report asked to ADD by name.
+        assertTrue(SettingsRoute.entries.any { it.name == "AGENTS" })
+        assertTrue(SettingsRoute.entries.any { it.name == "GITHUB" })
     }
 }

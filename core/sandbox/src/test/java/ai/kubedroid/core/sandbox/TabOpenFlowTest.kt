@@ -1,9 +1,6 @@
-package ai.kubedroid.feature.workspace
+package ai.kubedroid.core.sandbox
 
-import ai.kubedroid.core.sandbox.EngineChoice
 import ai.kubedroid.core.terminal.TerminalSession
-import ai.kubedroid.core.sandbox.TerminalSessionStore
-import ai.kubedroid.core.sandbox.TerminalTabKind
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals

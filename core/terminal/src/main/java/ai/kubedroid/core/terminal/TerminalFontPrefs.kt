@@ -3,6 +3,7 @@ package ai.kubedroid.core.terminal
 import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.firstOrNull
@@ -30,7 +31,20 @@ class TerminalFontPrefs(private val context: Context) {
         }
     }
 
+    /** Part 2 terminal palette id (`oled` | `opencode` | `catppuccin`). */
+    val themeIdFlow: Flow<String> = context.terminalDataStore.data.map { prefs ->
+        prefs[KEY_THEME] ?: TerminalTheme.OLED.id
+    }
+
+    suspend fun currentThemeId(): String =
+        themeIdFlow.firstOrNull() ?: TerminalTheme.OLED.id
+
+    suspend fun setThemeId(id: String) {
+        context.terminalDataStore.edit { prefs -> prefs[KEY_THEME] = id }
+    }
+
     companion object {
         private val KEY_FONT_SP = floatPreferencesKey("font_size_sp")
+        private val KEY_THEME = stringPreferencesKey("terminal_theme_id")
     }
 }

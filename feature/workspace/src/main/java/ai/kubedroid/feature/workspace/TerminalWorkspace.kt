@@ -10,7 +10,6 @@ import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -41,15 +39,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ai.kubedroid.core.data.settingsRepository
 import ai.kubedroid.core.design.R as DesignR
-import ai.kubedroid.core.agentbridge.SharedBrainSync
 import ai.kubedroid.core.sandbox.GuestSession
 import ai.kubedroid.core.sandbox.InboxAttach
-import ai.kubedroid.core.sandbox.McpEndpoint
 import ai.kubedroid.core.sandbox.SandboxRuntime
 import ai.kubedroid.core.sandbox.TerminalSessionStore
 import ai.kubedroid.core.sandbox.TerminalTabKind
-import ai.kubedroid.core.sandbox.TerminalTabs
 import ai.kubedroid.core.terminal.KeysRowState
 import ai.kubedroid.core.terminal.QuickBarKeys
 import ai.kubedroid.core.terminal.TerminalCanvas
@@ -72,7 +68,10 @@ import kotlinx.coroutines.launch
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun TerminalWorkspace(modifier: Modifier = Modifier) {
+internal fun TerminalWorkspace(
+    modifier: Modifier = Modifier,
+    tabsController: TabController,
+) {
     val sandboxState by SandboxRuntime.state.collectAsStateWithLifecycle()
     // Process-scoped: navigation to Settings must re-attach to the live
     // PTYs, never reset ids or re-spawn (`pty already running: term-1`).
@@ -80,13 +79,23 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
     val tabs by store.tabs.collectAsStateWithLifecycle()
     val activeId by store.activeId.collectAsStateWithLifecycle()
     val inputBridge = remember { TerminalInputBridge() }
-    var pickerOpen by remember { mutableStateOf(false) }
     var keysVisible by remember { mutableStateOf(false) }
     var copyOpen by remember { mutableStateOf(false) }
     var chromeError by remember { mutableStateOf<String?>(null) }
     val keysState = remember { KeysRowState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    // Part 2 toggles from Appearance & Terminal.
+    val settingsRepo = remember { context.settingsRepository() }
+    val settings by settingsRepo.settings.collectAsStateWithLifecycle(
+        initialValue = ai.kubedroid.core.data.SettingsDefaults.defaultSettings(),
+    )
+    val hapticView = androidx.compose.ui.platform.LocalView.current
+    fun tapFeedback() {
+        if (settings.hapticsEnabled) {
+            hapticView.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
+        }
+    }
     val clipboard = LocalClipboardManager.current
     val engine = sandboxState.engine
 
@@ -103,39 +112,9 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
         TerminalTabKind.UBUNTU_SHELL to DesignR.drawable.terminal,
     )
 
-    fun openTab(kind: TerminalTabKind) {
-        val id = store.addTab(kind)
-        scope.launch {
-            // Ordering lives in openTabFlow (unit-tested): MCP config on
-            // disk first, then EVERY attempt ensures the guest session +
-            // Xvfb :1 exist BEFORE the PTY spawn so OpenCode never boots
-            // into `No DISPLAY … set` (device bug 00:00–00:02).
-            openTabFlow(
-                store = store,
-                id = id,
-                kind = kind,
-                ensureReady = { SandboxRuntime.ensureGuestSession() },
-                mcpGate = { awaitMcpSynced(kind) },
-                currentEngine = { SandboxRuntime.state.value.engine },
-                spawn = { engine -> TerminalTabs.open(kind, engine, rows = 24, cols = 80) },
-                onSpawnError = { attempt, failure ->
-                    if (attempt >= 3) {
-                        store.setError(id, failure.message ?: "spawn failed")
-                    }
-                },
-            )
-        }
-    }
-
-    fun closeTab(id: Long) {
-        val tab = store.closeTab(id) ?: return
-        scope.launch { runCatching { tab.session?.close() } }
-        if (store.tabs.value.isEmpty()) TerminalSessionService.stop(context)
-    }
-
     // Default landing tab: OpenCode, once the engine is attached.
     LaunchedEffect(engine) {
-        if (engine != null && tabs.isEmpty()) openTab(TerminalTabKind.OPENCODE)
+        if (engine != null && tabs.isEmpty()) tabsController.open(TerminalTabKind.OPENCODE)
     }
 
     val active = tabs.firstOrNull { it.id == activeId }
@@ -143,7 +122,7 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
     // Foreground notification: active-tab title on open/switch, then an
     // idle flip after 20s without guest output (and teardown once every
     // session is gone).
-    LaunchedEffect(activeId, active?.session) {
+    LaunchedEffect(activeId, active?.session, settings.idleNotification) {
         val tab = active ?: return@LaunchedEffect
         val session = tab.session ?: return@LaunchedEffect
         val title = labels.getValue(tab.kind)
@@ -157,9 +136,14 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
                 return@LaunchedEffect
             }
             val idle = session.isRunning.value && session.idleMs() >= 20_000
-            if (idle != lastIdle) {
-                lastIdle = idle
-                TerminalSessionService.update(context, title, idle = idle, iconRes = icon)
+            // Part 2: the "Agent waiting for input" flip is optional
+            // (Appearance & Terminal → Agent-idle notification).
+            val effectiveIdle = idle && settings.idleNotification
+            if (effectiveIdle != lastIdle) {
+                lastIdle = effectiveIdle
+                TerminalSessionService.update(
+                    context, title, idle = effectiveIdle, iconRes = icon,
+                )
             }
         }
     }
@@ -219,6 +203,7 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
     ) { uri -> if (uri != null) attachUri(uri) }
 
     fun onPill(pill: QuickPill) {
+        tapFeedback()
         val session = activeSession
         when (pill) {
             QuickPill.KEYS -> keysVisible = !keysVisible
@@ -255,28 +240,6 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
             .imePadding()
             .navigationBarsPadding(),
     ) {
-        // Tab pills + add button
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            tabs.forEach { tab ->
-                TabPill(
-                    label = labels.getValue(tab.kind),
-                    selected = tab.id == activeId,
-                    onClick = { store.setActive(tab.id) },
-                    onClose = if (tabs.size > 1) ({ closeTab(tab.id) }) else null,
-                )
-            }
-            TextButton(onClick = { pickerOpen = true }) {
-                Text(stringResource(R.string.terminal_tab_new), style = MaterialTheme.typography.labelLarge)
-            }
-        }
-
         Box(modifier = Modifier.weight(1f)) {
             when {
                 active == null -> Text(
@@ -372,7 +335,10 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
         TerminalQuickBar(
             onPill = ::onPill,
             keysVisible = keysVisible,
-            onToggleKeyboard = { inputBridge.toggle() },
+            onToggleKeyboard = {
+                tapFeedback()
+                inputBridge.toggle()
+            },
             keyboardVisible = inputBridge.keyboardVisible,
         )
 
@@ -407,31 +373,6 @@ fun TerminalWorkspace(modifier: Modifier = Modifier) {
         )
     }
 
-    if (pickerOpen) {
-        androidx.compose.material3.ModalBottomSheet(
-            onDismissRequest = { pickerOpen = false },
-            sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                TerminalTabKind.entries.forEach { kind ->
-                    TextButton(
-                        onClick = {
-                            pickerOpen = false
-                            openTab(kind)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(labels.getValue(kind), style = MaterialTheme.typography.bodyLarge)
-                    }
-                }
-            }
-        }
-    }
 }
 
 /**
@@ -497,46 +438,7 @@ private fun readCapped(resolver: ContentResolver, uri: Uri, cap: Long): ByteArra
 }
 
 @Composable
-private fun TabPill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    onClose: (() -> Unit)?,
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(50),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer
-        else MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
-            if (onClose != null) {
-                Text(
-                    text = "\u00d7",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.outline,
-                    modifier = Modifier
-                        .clickable(onClick = onClose)
-                        .padding(start = 2.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun labelFor(kind: TerminalTabKind): String = stringResource(
+internal fun labelFor(kind: TerminalTabKind): String = stringResource(
     when (kind) {
         TerminalTabKind.OPENCODE -> R.string.terminal_tab_opencode
         TerminalTabKind.CLAUDE -> R.string.terminal_tab_claude
@@ -545,24 +447,19 @@ private fun labelFor(kind: TerminalTabKind): String = stringResource(
     },
 )
 
+/** Brand icon per tab kind (top bar pills + drawer rows). */
+internal fun iconFor(kind: TerminalTabKind): Int = when (kind) {
+    TerminalTabKind.OPENCODE -> DesignR.drawable.brand_opencode
+    TerminalTabKind.CLAUDE -> DesignR.drawable.brand_claude
+    TerminalTabKind.CODEX -> DesignR.drawable.brand_openai
+    TerminalTabKind.UBUNTU_SHELL -> DesignR.drawable.terminal
+}
+
 /**
  * Chrome Custom Tabs for tappable URLs (fallback: plain ACTION_VIEW).
  * Returns false only when the device has no browser at all — the caller
  * surfaces that on the chrome error line.
  */
-/**
- * Blocks (bounded) until SharedBrainSync has written THIS boot's live
- * MCP endpoint into both agent configs. Called before spawning the
- * opencode/claude tabs; other kinds pass instantly. No endpoint yet →
- * nothing to wait for.
- */
-internal suspend fun awaitMcpSynced(kind: TerminalTabKind, timeoutMs: Long = 15_000) {
-    if (kind != TerminalTabKind.OPENCODE && kind != TerminalTabKind.CLAUDE) return
-    val url = McpEndpoint.url ?: return
-    val token = McpEndpoint.token ?: return
-    SharedBrainSync.awaitSynced("$url|$token", timeoutMs)
-}
-
 private fun openUrl(context: Context, url: String): Boolean {
     val customTabs = runCatching {
         CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(url))

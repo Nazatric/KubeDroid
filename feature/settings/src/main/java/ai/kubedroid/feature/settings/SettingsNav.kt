@@ -10,10 +10,11 @@ package ai.kubedroid.feature.settings
 enum class SettingsRoute {
     HUB,
     APPEARANCE,
-    PROVIDERS,
+    AGENTS,
     EXTENSIONS,
     SANDBOX,
     APKS,
+    GITHUB,
     ABOUT,
 }
 

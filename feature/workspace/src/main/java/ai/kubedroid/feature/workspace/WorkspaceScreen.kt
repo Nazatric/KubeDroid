@@ -1,9 +1,16 @@
 package ai.kubedroid.feature.workspace
 
+import android.content.Intent
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,17 +19,26 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.background
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,17 +56,22 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ai.kubedroid.core.apksandbox.ApkPackageManager
 import ai.kubedroid.core.apksandbox.SpectatorState
+import ai.kubedroid.core.data.WorkspaceFolderStore
+import ai.kubedroid.core.data.hostPathFromTreeUri
 import ai.kubedroid.core.design.R as DesignR
 import ai.kubedroid.core.sandbox.SandboxRuntime
+import ai.kubedroid.core.sandbox.TerminalTabKind
 import ai.kubedroid.feature.preview.LivePreviewSheet
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Post-pivot workspace shell: the custom HTTP/SSE chat bridge is
- * deleted and the workspace IS the terminal — multi-tab PTY sessions
- * (OpenCode default) over the shared Shroot guest, plus the working
- * Live Desktop/APK Preview spectator and settings/setup navigation.
+ * Post-pivot workspace shell: the workspace IS the terminal — multi-tab
+ * PTY sessions over the shared Shroot guest, the working Live
+ * Desktop/APK Preview spectator, and Part 2 chrome: ONE 52dp top bar
+ * (drawer + brand-icon tab pills + `+` sheet / folder / live-dot
+ * Preview / gear) with zero second row, plus a real navigation drawer
+ * (live tabs with ×, agent quick-launch, folder, Preview, Settings).
  * Every control here does something real; nothing is a placeholder.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -60,9 +81,50 @@ fun WorkspaceScreen(
     onBackToSetup: () -> Unit,
 ) {
     val sandboxState by SandboxRuntime.state.collectAsStateWithLifecycle()
-    var menuOpen by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    // One controller feeds the top bar, drawer and terminal body.
+    val tabsController = remember { TabController(scope, context) }
+    val store = tabsController.store
+    val tabList by store.tabs.collectAsStateWithLifecycle()
+    val activeId by store.activeId.collectAsStateWithLifecycle()
+
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    var pickerOpen by remember { mutableStateOf(false) }
     // Read-only Live Spectator: frames in, nothing injected.
     var spectator by remember { mutableStateOf(SpectatorState()) }
+
+    // Workspace folder (top bar + drawer): same persisted store the
+    // Settings Sandbox page uses; mounting applies on next sandbox start.
+    val folderStore = remember { WorkspaceFolderStore(context) }
+    var folderPath by remember { mutableStateOf(folderStore.hostPath) }
+    val treeLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            }
+            val path = hostPathFromTreeUri(uri.toString())
+            if (path != null) {
+                folderStore.hostPath = path
+                SandboxRuntime.setWorkspaceBind(path)
+                folderPath = path
+                Toast.makeText(
+                    context,
+                    context.getString(
+                        R.string.workspace_folder_mounted,
+                        path.substringAfterLast('/'),
+                    ),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         if (sandboxState.engine == null) onBackToSetup()
@@ -75,98 +137,197 @@ fun WorkspaceScreen(
         }
     }
 
-    Scaffold(
-        topBar = {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = { menuOpen = true }) {
-                    Icon(
-                        painter = painterResource(DesignR.drawable.menu),
-                        contentDescription = stringResource(R.string.workspace_menu),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Text(
-                    text = stringResource(R.string.home_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f).padding(start = 4.dp),
-                )
-                // Desktop/APK preview pill: green dot = a live surface
-                // (Xvfb :1 socket or a running virtual APK), and opening
-                // Linux auto-brings the desktop up when it is down so the
-                // sheet streams frames instead of a dead panel.
-                val previewScope = rememberCoroutineScope()
-                var aliveTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
-                LaunchedEffect(Unit) {
-                    while (true) {
-                        delay(3_000)
-                        aliveTick = System.currentTimeMillis()
+    // Desktop/APK preview tick: green dot = a live surface (Xvfb :1
+    // socket or a running virtual APK), and opening Linux auto-brings
+    // the desktop up when it is down.
+    val previewScope = rememberCoroutineScope()
+    var aliveTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(3_000)
+            aliveTick = System.currentTimeMillis()
+        }
+    }
+    val previewAlive = aliveTick.let {
+        SandboxRuntime.desktopAlive() ||
+            runCatching { ApkPackageManager.runningPackages().isNotEmpty() }
+                .getOrDefault(false)
+    }
+
+    fun togglePreview() {
+        spectator = if (spectator.surface == SpectatorState.Surface.CLOSED) {
+            val pkg = runCatching { ApkPackageManager.runningPackages().firstOrNull() }
+                .getOrNull()
+            val now = System.currentTimeMillis()
+            if (pkg != null) {
+                spectator.openApk(pkg, now)
+            } else {
+                if (!SandboxRuntime.desktopAlive()) {
+                    previewScope.launch {
+                        runCatching {
+                            SandboxRuntime.ensureGuestSession()
+                            SandboxRuntime.ensureDesktop()
+                        }
                     }
                 }
-                val previewAlive = aliveTick.let {
-                    SandboxRuntime.desktopAlive() ||
-                        runCatching { ApkPackageManager.runningPackages().isNotEmpty() }
-                            .getOrDefault(false)
-                }
-                IconButton(
-                    onClick = {
-                        spectator = if (spectator.surface == SpectatorState.Surface.CLOSED) {
-                            val pkg = runCatching { ApkPackageManager.runningPackages().firstOrNull() }
-                                .getOrNull()
-                            val now = System.currentTimeMillis()
-                            if (pkg != null) {
-                                spectator.openApk(pkg, now)
-                            } else {
-                                if (!SandboxRuntime.desktopAlive()) {
-                                    previewScope.launch {
-                                        runCatching {
-                                            SandboxRuntime.ensureGuestSession()
-                                            SandboxRuntime.ensureDesktop()
-                                        }
-                                    }
-                                }
-                                spectator.openLinux(now)
-                            }
-                        } else {
-                            spectator.close()
-                        }
-                    },
+                spectator.openLinux(now)
+            }
+        } else {
+            spectator.close()
+        }
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            WorkspaceDrawer(
+                tabList = tabList,
+                activeId = activeId,
+                folderPath = folderPath,
+                previewAlive = previewAlive,
+                onTabSelect = { id -> store.setActive(id) },
+                onCloseTab = { id -> tabsController.close(id) },
+                onOpenKind = { kind ->
+                    tabsController.open(kind)
+                    scope.launch { drawerState.close() }
+                },
+                onPickFolder = {
+                    scope.launch { drawerState.close() }
+                    treeLauncher.launch(null)
+                },
+                onPreview = {
+                    scope.launch { drawerState.close() }
+                    togglePreview()
+                },
+                onSettings = {
+                    scope.launch { drawerState.close() }
+                    onOpenSettings()
+                },
+                onBackSetup = {
+                    scope.launch { drawerState.close() }
+                    onBackToSetup()
+                },
+            )
+        },
+    ) {
+        Scaffold(
+            topBar = {
+                // Part 2.1: ONE compact 52dp row below the status bar —
+                // drawer + tab pills + `+` on the left, folder / Live
+                // Preview (live green dot) / Settings on the right.
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .height(52.dp)
+                        .padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Box {
+                    IconButton(onClick = { scope.launch { drawerState.open() } }) {
                         Icon(
-                            painter = painterResource(DesignR.drawable.monitor),
-                            contentDescription = stringResource(R.string.workspace_preview),
-                            tint = if (spectator.surface != SpectatorState.Surface.CLOSED) {
+                            painter = painterResource(DesignR.drawable.menu),
+                            contentDescription = stringResource(R.string.workspace_menu),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        tabList.forEach { tab ->
+                            TopTabPill(
+                                label = labelFor(tab.kind),
+                                icon = iconFor(tab.kind),
+                                selected = tab.id == activeId,
+                                onClick = { store.setActive(tab.id) },
+                                onClose = if (tabList.size > 1) {
+                                    { tabsController.close(tab.id) }
+                                } else {
+                                    null
+                                },
+                            )
+                        }
+                        // Compact `+` opens the agent sheet.
+                        Surface(
+                            onClick = { pickerOpen = true },
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    painter = painterResource(DesignR.drawable.plus),
+                                    contentDescription = stringResource(R.string.workspace_tab_add),
+                                    modifier = Modifier.size(14.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = "+",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    IconButton(onClick = { treeLauncher.launch(null) }) {
+                        Icon(
+                            painter = painterResource(DesignR.drawable.folder),
+                            contentDescription = stringResource(R.string.workspace_folder),
+                            tint = if (folderPath != null) {
                                 MaterialTheme.colorScheme.primary
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
                         )
-                        if (previewAlive) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .offset(x = 2.dp, y = (-2).dp)
-                                    .size(8.dp)
-                                    .background(Color(0xFF22C55E), CircleShape),
+                    }
+                    IconButton(onClick = { togglePreview() }) {
+                        Box {
+                            Icon(
+                                painter = painterResource(DesignR.drawable.monitor),
+                                contentDescription = stringResource(R.string.workspace_preview),
+                                tint = if (spectator.surface != SpectatorState.Surface.CLOSED) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                             )
+                            if (previewAlive) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 2.dp, y = (-2).dp)
+                                        .size(8.dp)
+                                        .background(Color(0xFF22C55E), CircleShape),
+                                )
+                            }
                         }
                     }
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(
+                            painter = painterResource(DesignR.drawable.settings),
+                            contentDescription = stringResource(R.string.workspace_settings),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
-            }
-        },
-    ) { padding ->
-        // The terminal IS the workspace now: multi-tab PTY over the
-        // shared Shroot session (OpenCode default, + New for the rest).
-        TerminalWorkspace(
-            modifier = Modifier
-                .padding(padding)
-                .fillMaxSize(),
-        )
+            },
+        ) { padding ->
+            // The terminal IS the workspace: multi-tab PTY over the
+            // shared Shroot session (OpenCode default, `+` for the rest).
+            TerminalWorkspace(
+                modifier = Modifier
+                    .padding(padding)
+                    .fillMaxSize(),
+                tabsController = tabsController,
+            )
+        }
     }
 
     // Live Desktop / APK Preview — the working spectator subsystem.
@@ -197,81 +358,291 @@ fun WorkspaceScreen(
         }
     }
 
-    if (menuOpen) {
+    // `+` sheet: OpenCode / Claude Code / Codex / Ubuntu Shell.
+    if (pickerOpen) {
         ModalBottomSheet(
-            onDismissRequest = { menuOpen = false },
+            onDismissRequest = { pickerOpen = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                TerminalTabKind.entries.forEach { kind ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Image(
+                            painter = painterResource(iconFor(kind)),
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Text(
+                            text = labelFor(kind),
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable {
+                                    pickerOpen = false
+                                    tabsController.open(kind)
+                                },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Top-bar tab pill: brand icon + short label + optional × close. */
+@Composable
+private fun TopTabPill(
+    label: String,
+    icon: Int,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onClose: (() -> Unit)?,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Image(
+                painter = painterResource(icon),
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+            )
+            if (onClose != null) {
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.size(22.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(DesignR.drawable.x),
+                        contentDescription = stringResource(R.string.workspace_close_tab),
+                        modifier = Modifier.size(13.dp),
+                        tint = MaterialTheme.colorScheme.outline,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Part 2.1 drawer: live tabs (active highlight + ×), agent
+ * quick-launch, workspace folder row, Live Preview, Settings pinned at
+ * the bottom (plus Back to setup for parity with the old menu).
+ */
+@Composable
+private fun WorkspaceDrawer(
+    tabList: List<ai.kubedroid.core.sandbox.TerminalTab>,
+    activeId: Long,
+    folderPath: String?,
+    previewAlive: Boolean,
+    onTabSelect: (Long) -> Unit,
+    onCloseTab: (Long) -> Unit,
+    onOpenKind: (TerminalTabKind) -> Unit,
+    onPickFolder: () -> Unit,
+    onPreview: () -> Unit,
+    onSettings: () -> Unit,
+    onBackSetup: () -> Unit,
+) {
+    ModalDrawerSheet {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.home_title),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            )
+
+            DrawerSection(stringResource(R.string.drawer_tabs))
+            if (tabList.isEmpty()) {
                 Text(
-                    text = stringResource(R.string.home_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    text = stringResource(R.string.terminal_no_tabs),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp),
                 )
+            }
+            tabList.forEach { tab ->
+                val selected = tab.id == activeId
+                Surface(
+                    onClick = { onTabSelect(tab.id) },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        Color.Transparent
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Image(
+                            painter = painterResource(iconFor(tab.kind)),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = labelFor(tab.kind),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            maxLines = 1,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (tabList.size > 1) {
+                            IconButton(
+                                onClick = { onCloseTab(tab.id) },
+                                modifier = Modifier.size(30.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(DesignR.drawable.x),
+                                    contentDescription = stringResource(R.string.workspace_close_tab),
+                                    modifier = Modifier.size(15.dp),
+                                    tint = MaterialTheme.colorScheme.outline,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            DrawerSection(stringResource(R.string.drawer_agents))
+            TerminalTabKind.entries.forEach { kind ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .clickable { onOpenKind(kind) }
+                        .padding(horizontal = 8.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Icon(
-                        painter = painterResource(DesignR.drawable.settings),
+                    Image(
+                        painter = painterResource(iconFor(kind)),
                         contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
                     )
                     Text(
-                        text = stringResource(R.string.workspace_settings),
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(vertical = 4.dp),
+                        text = labelFor(kind),
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
                     )
-                    IconButton(onClick = {
-                        menuOpen = false
-                        onOpenSettings()
-                    }) {
-                        Icon(
-                            painter = painterResource(DesignR.drawable.chevron_right),
-                            contentDescription = stringResource(R.string.workspace_settings),
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.outline,
-                        )
-                    }
                 }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Icon(
-                        painter = painterResource(DesignR.drawable.arrow_left),
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = stringResource(R.string.home_back_setup),
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(vertical = 4.dp),
-                    )
-                    IconButton(onClick = {
-                        menuOpen = false
-                        onBackToSetup()
-                    }) {
-                        Icon(
-                            painter = painterResource(DesignR.drawable.chevron_right),
-                            contentDescription = stringResource(R.string.home_back_setup),
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.outline,
-                        )
-                    }
-                }
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+            DrawerRow(
+                icon = DesignR.drawable.folder,
+                title = stringResource(R.string.workspace_folder),
+                subtitle = folderPath?.substringAfterLast('/')
+                    ?: stringResource(R.string.workspace_folder_isolated),
+                onClick = onPickFolder,
+            )
+            DrawerRow(
+                icon = DesignR.drawable.monitor,
+                title = stringResource(R.string.workspace_preview),
+                subtitle = if (previewAlive) "live" else null,
+                onClick = onPreview,
+            )
+
+            Spacer(Modifier.height(20.dp))
+            DrawerRow(
+                icon = DesignR.drawable.settings,
+                title = stringResource(R.string.workspace_settings),
+                subtitle = null,
+                onClick = onSettings,
+            )
+            DrawerRow(
+                icon = DesignR.drawable.arrow_left,
+                title = stringResource(R.string.home_back_setup),
+                subtitle = null,
+                onClick = onBackSetup,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DrawerSection(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 2.dp),
+    )
+}
+
+@Composable
+private fun DrawerRow(
+    icon: Int,
+    title: String,
+    subtitle: String?,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(
+            painter = painterResource(icon),
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
             }
         }
     }

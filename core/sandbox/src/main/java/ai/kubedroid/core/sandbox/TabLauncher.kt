@@ -1,8 +1,5 @@
-package ai.kubedroid.feature.workspace
+package ai.kubedroid.core.sandbox
 
-import ai.kubedroid.core.sandbox.EngineChoice
-import ai.kubedroid.core.sandbox.TerminalSessionStore
-import ai.kubedroid.core.sandbox.TerminalTabKind
 import ai.kubedroid.core.terminal.TerminalSession
 import kotlinx.coroutines.delay
 
@@ -21,7 +18,7 @@ import kotlinx.coroutines.delay
  *     spawn (errors retry with backoff; the UI shows a calm
  *     "Starting Ubuntu environment…" until a session lands).
  */
-internal suspend fun openTabFlow(
+suspend fun openTabFlow(
     store: TerminalSessionStore,
     id: Long,
     kind: TerminalTabKind,
@@ -59,4 +56,18 @@ internal suspend fun openTabFlow(
         sleep(500)
         attempt++
     }
+}
+
+/**
+ * Blocks (bounded) until SharedBrainSync has written THIS boot's live
+ * MCP endpoint into both agent configs. Called before spawning the
+ * opencode/claude tabs; other kinds pass instantly. No endpoint yet ->
+ * nothing to wait for. Lives next to [openTabFlow] so the settings
+ * Agents page can launch visible install tabs through the same gate.
+ */
+suspend fun awaitMcpSynced(kind: TerminalTabKind, timeoutMs: Long = 15_000) {
+    if (kind != TerminalTabKind.OPENCODE && kind != TerminalTabKind.CLAUDE) return
+    val url = McpEndpoint.url ?: return
+    val token = McpEndpoint.token ?: return
+    ai.kubedroid.core.agentbridge.SharedBrainSync.awaitSynced("$url|$token", timeoutMs)
 }

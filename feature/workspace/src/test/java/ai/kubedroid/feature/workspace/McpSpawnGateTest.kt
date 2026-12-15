@@ -1,6 +1,7 @@
 package ai.kubedroid.feature.workspace
 
 import ai.kubedroid.core.sandbox.TerminalTabKind
+import ai.kubedroid.core.sandbox.awaitMcpSynced
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Test

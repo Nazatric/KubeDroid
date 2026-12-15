@@ -38,6 +38,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -62,6 +63,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ai.kubedroid.core.data.CrashLog
 import ai.kubedroid.core.data.SettingsDefaults
@@ -69,6 +71,9 @@ import ai.kubedroid.core.data.SettingsRepository
 import ai.kubedroid.core.data.VaultKeys
 import ai.kubedroid.core.data.VaultStore
 import ai.kubedroid.core.design.R as DesignR
+import ai.kubedroid.core.sandbox.SandboxRuntime
+import ai.kubedroid.core.sandbox.awaitMcpSynced
+import ai.kubedroid.core.sandbox.openTabFlow
 import ai.kubedroid.core.apksandbox.SpectatorState
 import ai.kubedroid.feature.preview.LivePreviewSheet
 import ai.kubedroid.feature.settings.inspector.ApksTab
@@ -89,8 +94,10 @@ import kotlinx.coroutines.withTimeoutOrNull
  * Material 3 Expressive settings hub (device report PART 2): a
  * LazyColumn of grouped navigation rows — each opening a dedicated
  * sub-page with its own TopAppBar + Back. No single scroll wall: the
- * six pages are Appearance, Providers & Auth, Extensions & MCPs,
- * Sandbox & Tools, Sandboxed APKs, and About & Diagnostics.
+ * seven pages are Appearance & Terminal, Agents & CLIs, Extensions &
+ * MCPs, Sandbox & Storage, Sandboxed APKs, GitHub, and About &
+ * Diagnostics (the dead Providers & Auth screen is gone — keys and
+ * OAuth connect natively through each CLI's /connect).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -109,6 +116,8 @@ fun SettingsScreen(
         initialValue = SettingsDefaults.defaultSettings(),
     )
     val scope = rememberCoroutineScope()
+    // Launches visible install/restart tabs from Agents & CLIs.
+    val agentTabScope = rememberCoroutineScope()
     var licensesOpen by remember { mutableStateOf(false) }
     // Read-only Live Spectator preview for a sandboxed APK (APKS page).
     var spectator by remember { mutableStateOf(SpectatorState()) }
@@ -125,6 +134,34 @@ fun SettingsScreen(
         routeName = SettingsRoute.HUB.name
     }
 
+    /**
+     * Agents & CLIs Install/Update/Restart run VISIBLY inside a real
+     * terminal tab — the same single-flight openTabFlow gate the
+     * workspace uses (zero hidden scripts).
+     */
+    fun launchAgentTab(kind: ai.kubedroid.core.sandbox.TerminalTabKind) {
+        val store = ai.kubedroid.core.sandbox.TerminalSessionStore.global
+        val id = store.addTab(kind)
+        agentTabScope.launch {
+            openTabFlow(
+                store = store,
+                id = id,
+                kind = kind,
+                ensureReady = { SandboxRuntime.ensureGuestSession() },
+                mcpGate = { awaitMcpSynced(kind) },
+                currentEngine = { SandboxRuntime.state.value.engine },
+                spawn = { engine ->
+                    ai.kubedroid.core.sandbox.TerminalTabs.open(kind, engine, rows = 24, cols = 80)
+                },
+                onSpawnError = { attempt, failure ->
+                    if (attempt >= 3) {
+                        store.setError(id, failure.message ?: "spawn failed")
+                    }
+                },
+            )
+        }
+    }
+
     when (route) {
         SettingsRoute.HUB -> SettingsHub(onNavigate = ::navigate)
         SettingsRoute.APPEARANCE -> SubPage(
@@ -133,15 +170,11 @@ fun SettingsScreen(
         ) {
             AppearanceContent(settings = settings, repository = settingsRepository, scope = scope)
         }
-        SettingsRoute.PROVIDERS -> SubPage(
-            title = stringResource(R.string.settings_providers),
+        SettingsRoute.AGENTS -> SubPage(
+            title = stringResource(R.string.settings_agents),
             onBack = { routeName = SettingsRoute.HUB.name },
         ) {
-            ProvidersContent(
-                settings = settings,
-                repository = settingsRepository,
-                scope = scope,
-            )
+            AgentsContent(onOpenTab = ::launchAgentTab)
         }
         SettingsRoute.EXTENSIONS -> SubPage(
             title = stringResource(R.string.settings_extensions),
@@ -165,6 +198,12 @@ fun SettingsScreen(
                     spectator = SpectatorState().openApk(pkg, System.currentTimeMillis())
                 },
             )
+        }
+        SettingsRoute.GITHUB -> SubPage(
+            title = stringResource(R.string.settings_github),
+            onBack = { routeName = SettingsRoute.HUB.name },
+        ) {
+            GitHubContent()
         }
         SettingsRoute.ABOUT -> SubPage(
             title = stringResource(R.string.settings_about_diag),
@@ -244,12 +283,12 @@ private fun SettingsHub(onNavigate: (SettingsRoute) -> Unit) {
                     onClick = { onNavigate(SettingsRoute.APPEARANCE) },
                 )
             }
-            item(key = "providers") {
+            item(key = "agents") {
                 SettingsNavRow(
-                    icon = DesignR.drawable.key,
-                    title = stringResource(R.string.settings_providers),
-                    subtitle = stringResource(R.string.settings_providers_sub),
-                    onClick = { onNavigate(SettingsRoute.PROVIDERS) },
+                    icon = DesignR.drawable.terminal,
+                    title = stringResource(R.string.settings_agents),
+                    subtitle = stringResource(R.string.settings_agents_sub),
+                    onClick = { onNavigate(SettingsRoute.AGENTS) },
                 )
             }
             item(key = "extensions") {
@@ -274,6 +313,14 @@ private fun SettingsHub(onNavigate: (SettingsRoute) -> Unit) {
                     title = stringResource(R.string.settings_sandboxed_apks),
                     subtitle = stringResource(R.string.settings_sandboxed_apks_sub),
                     onClick = { onNavigate(SettingsRoute.APKS) },
+                )
+            }
+            item(key = "github") {
+                SettingsNavRow(
+                    icon = DesignR.drawable.brand_github,
+                    title = stringResource(R.string.settings_github),
+                    subtitle = stringResource(R.string.settings_github_sub),
+                    onClick = { onNavigate(SettingsRoute.GITHUB) },
                 )
             }
             item(key = "about") {
@@ -384,6 +431,7 @@ private fun AppearanceContent(
     repository: SettingsRepository,
     scope: kotlinx.coroutines.CoroutineScope,
 ) {
+    val context = LocalContext.current
     ToggleRow(
         title = stringResource(R.string.oled_title),
         description = stringResource(R.string.oled_desc),
@@ -414,6 +462,109 @@ private fun AppearanceContent(
         ColorSwatch(scheme.surface, stringResource(R.string.appearance_swatch_surface))
         ColorSwatch(scheme.primary, stringResource(R.string.appearance_swatch_accent))
     }
+
+    // ---- Part 2: font size (8-20sp, persisted live into the terminal) ----
+    SectionHeader(stringResource(R.string.appearance_font_title))
+    val fontPrefs = remember { ai.kubedroid.core.terminal.TerminalFontPrefs(context) }
+    var fontSp by remember {
+        mutableStateOf(ai.kubedroid.core.terminal.TerminalLayout.DEFAULT_FONT_SP)
+    }
+    LaunchedEffect(Unit) {
+        fontSp = ai.kubedroid.core.terminal.TerminalLayout.clampFontSp(
+            fontPrefs.currentFontSizeSp(),
+        )
+    }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Text(
+                text = stringResource(R.string.appearance_font_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Slider(
+                value = fontSp,
+                onValueChange = { value -> fontSp = value },
+                valueRange = 8f..20f,
+                onValueChangeFinished = {
+                    scope.launch { fontPrefs.setFontSizeSp(fontSp) }
+                },
+            )
+            Text(
+                text = stringResource(R.string.appearance_font_preview),
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = fontSp.sp,
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+            )
+        }
+    }
+
+    // ---- Part 2: terminal color theme (canvas defaults) ----
+    SectionHeader(stringResource(R.string.appearance_theme_title))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ThemeChip(
+            label = stringResource(R.string.theme_opoled),
+            selected = settings.terminalTheme == "oled",
+        ) {
+            scope.launch { repository.setTerminalTheme("oled") }
+            // The canvas reads the terminal module's store — keep both
+            // in sync so the chips drive the live terminal palette.
+            scope.launch { fontPrefs.setThemeId("oled") }
+        }
+        ThemeChip(
+            label = stringResource(R.string.theme_opencode),
+            selected = settings.terminalTheme == "opencode",
+        ) {
+            scope.launch { repository.setTerminalTheme("opencode") }
+            // The canvas reads the terminal module's store — keep both
+            // in sync so the chips drive the live terminal palette.
+            scope.launch { fontPrefs.setThemeId("opencode") }
+        }
+        ThemeChip(
+            label = stringResource(R.string.theme_catppuccin),
+            selected = settings.terminalTheme == "catppuccin",
+        ) {
+            scope.launch { repository.setTerminalTheme("catppuccin") }
+            // The canvas reads the terminal module's store — keep both
+            // in sync so the chips drive the live terminal palette.
+            scope.launch { fontPrefs.setThemeId("catppuccin") }
+        }
+    }
+
+    // ---- Part 2: haptics + agent-idle notification ----
+    ToggleRow(
+        title = stringResource(R.string.appearance_haptics_title),
+        description = stringResource(R.string.appearance_haptics_desc),
+        checked = settings.hapticsEnabled,
+        enabled = true,
+        onCheckedChange = { value ->
+            scope.launch { repository.setHapticsEnabled(value) }
+        },
+    )
+    ToggleRow(
+        title = stringResource(R.string.appearance_idle_title),
+        description = stringResource(R.string.appearance_idle_desc),
+        checked = settings.idleNotification,
+        enabled = true,
+        onCheckedChange = { value ->
+            scope.launch { repository.setIdleNotification(value) }
+        },
+    )
+}
+
+@Composable
+private fun ThemeChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+    )
 }
 
 @Composable
@@ -430,312 +581,6 @@ private fun ColorSwatch(color: androidx.compose.ui.graphics.Color, label: String
         Spacer(Modifier.height(4.dp))
         Text(label, style = MaterialTheme.typography.labelSmall)
     }
-}
-
-// -------------------------------------------------------------- providers
-
-private data class ProviderOption(val titleRes: Int, val key: String, val custom: Boolean = false)
-
-private val providerOptions = listOf(
-    ProviderOption(R.string.key_anthropic, VaultKeys.ANTHROPIC_API_KEY),
-    ProviderOption(R.string.key_deepseek, VaultKeys.DEEPSEEK_API_KEY),
-    ProviderOption(R.string.key_openai, VaultKeys.OPENAI_API_KEY),
-    ProviderOption(R.string.key_openrouter, VaultKeys.OPENROUTER_API_KEY),
-    ProviderOption(R.string.key_gemini, VaultKeys.GEMINI_API_KEY),
-    ProviderOption(R.string.key_github, VaultKeys.GITHUB_API_KEY),
-)
-
-private val customProviderOption = ProviderOption(
-    titleRes = R.string.key_custom_title,
-    key = VaultKeys.CUSTOM_OPENAI_API_KEY,
-    custom = true,
-)
-
-@Composable
-private fun ProvidersContent(
-    settings: ai.kubedroid.core.data.UserSettings,
-    repository: SettingsRepository,
-    scope: kotlinx.coroutines.CoroutineScope,
-) {
-    val context = LocalContext.current
-    val vault = remember { VaultStore(context).vault }
-    var editing by remember { mutableStateOf<ProviderOption?>(null) }
-
-    // ---- No-Login Free Mode (ON by default) ----
-    SectionHeader(stringResource(R.string.section_free_mode))
-    ToggleRow(
-        title = stringResource(R.string.free_mode_title),
-        description = stringResource(R.string.free_mode_desc),
-        checked = settings.freeModeOnly,
-        enabled = true,
-        onCheckedChange = { value ->
-            scope.launch { repository.setFreeModeOnly(value) }
-        },
-    )
-
-    // Auto-Fallback Order — on 429/quota, switch to the first ordered
-    // candidate and continue automatically.
-    var autoFallback by remember {
-        mutableStateOf(ai.kubedroid.core.data.FallbackStore(context).enabled)
-    }
-    ToggleRow(
-        title = stringResource(R.string.fallback_auto_title),
-        description = stringResource(R.string.fallback_auto_desc),
-        checked = autoFallback,
-        enabled = true,
-        onCheckedChange = { value ->
-            autoFallback = value
-            ai.kubedroid.core.data.FallbackStore(context).enabled = value
-        },
-    )
-
-    // ---- API keys (multi-profile vault rows) ----
-    // NOTE (terminal pivot): provider logins are no longer scraped here —
-    // they happen natively through OpenCode's `/connect` inside the
-    // terminal. Keys below feed ProviderConfigSync's opencode.json merge.
-    SectionHeader(stringResource(R.string.section_api_keys))
-    (providerOptions + customProviderOption).forEach { option ->
-        val isConfigured by produceState(initialValue = false, option.key) {
-            value = runCatching { vault.get(option.key) }.getOrNull() != null
-        }
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { editing = option }
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(option.titleRes),
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = if (isConfigured) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    },
-                ) {
-                    Text(
-                        text = stringResource(
-                            if (isConfigured) R.string.badge_configured
-                            else R.string.badge_not_set,
-                        ),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isConfigured) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Icon(
-                    painter = painterResource(DesignR.drawable.chevron_right),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
-    }
-
-    editing?.let { option ->
-        ProviderKeyDialog(
-            option = option,
-            vault = vault,
-            onDone = { editing = null },
-        )
-    }
-}
-
-/** One-provider dialog: paste key / set base URL / save / clear. */
-@Composable
-private fun ProviderKeyDialog(
-    option: ProviderOption,
-    vault: ai.kubedroid.core.data.SecretVault,
-    onDone: (Boolean) -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    val profileStore = remember(option) {
-        ai.kubedroid.core.data.AuthProfileStore(context, vault)
-    }
-    var input by remember { mutableStateOf("") }
-    var baseUrl by remember { mutableStateOf("") }
-    var profileName by remember { mutableStateOf("") }
-    var profiles by remember { mutableStateOf(profileStore.list(option.key)) }
-    AlertDialog(
-        onDismissRequest = { onDone(false) },
-        title = { Text(stringResource(option.titleRes)) },
-        text = {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-            ) {
-                // ---- Phase C1: named profiles for this provider ----
-                if (profiles.isNotEmpty()) {
-                    Text(
-                        text = stringResource(R.string.profiles_title),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    LazyColumn(modifier = Modifier.heightIn(max = 180.dp)) {
-                    items(profiles, key = { it.id }) { profile ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    text = profile.name,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 1,
-                                )
-                                Text(
-                                    text = stringResource(
-                                        if (profile.kind == ai.kubedroid.core.data.AuthProfileKind.ACCOUNT) {
-                                            R.string.profiles_kind_account
-                                        } else {
-                                            R.string.profiles_kind_key
-                                        },
-                                    ),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            TextButton(onClick = {
-                                scope.launch {
-                                    profileStore.activate(profile)
-                                    profiles = profileStore.list(option.key)
-                                }
-                            }) {
-                                Text(
-                                    text = stringResource(
-                                        if (profileStore.activeId(option.key) == profile.id) {
-                                            R.string.profiles_active
-                                        } else {
-                                            R.string.profiles_use
-                                        },
-                                    ),
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
-                            }
-                            IconButton(onClick = {
-                                scope.launch {
-                                    profileStore.remove(profile.id)
-                                    profiles = profileStore.list(option.key)
-                                }
-                            }, modifier = Modifier.size(36.dp)) {
-                                Icon(
-                                    painter = painterResource(ai.kubedroid.core.design.R.drawable.x),
-                                    contentDescription = stringResource(R.string.inspector_cancel),
-                                    modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                    }
-                }
-                if (option.custom) {
-                    OutlinedTextField(
-                        value = baseUrl,
-                        onValueChange = { baseUrl = it },
-                        singleLine = true,
-                        placeholder = { Text(stringResource(R.string.key_custom_base_hint)) },
-                        textStyle = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    placeholder = {
-                        Text(
-                            text = stringResource(
-                                if (option.custom) R.string.key_api_hint
-                                else R.string.key_clear_hint,
-                            ),
-                        )
-                    },
-                    textStyle = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = profileName,
-                    onValueChange = { profileName = it },
-                    singleLine = true,
-                    placeholder = { Text(stringResource(R.string.profile_name_hint)) },
-                    textStyle = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    scope.launch {
-                        val named = profileName.isNotBlank()
-                        if (named && input.isNotBlank()) {
-                            // Phase C1: named multi-profile slot (secret in
-                            // the vault, activated into the canonical key).
-                            profileStore.saveApiKey(
-                                provider = option.key,
-                                name = profileName.trim(),
-                                key = input.trim(),
-                                baseUrl = if (option.custom && baseUrl.isNotBlank()) {
-                                    baseUrl.trim()
-                                } else {
-                                    null
-                                },
-                            )
-                        } else if (option.custom) {
-                            if (baseUrl.isBlank()) {
-                                vault.delete(VaultKeys.CUSTOM_OPENAI_BASE_URL)
-                                vault.delete(VaultKeys.CUSTOM_OPENAI_API_KEY)
-                            } else {
-                                vault.set(VaultKeys.CUSTOM_OPENAI_BASE_URL, baseUrl.trim())
-                                if (input.isNotBlank()) {
-                                    vault.set(VaultKeys.CUSTOM_OPENAI_API_KEY, input.trim())
-                                }
-                            }
-                        } else if (input.isBlank()) {
-                            vault.delete(option.key)
-                        } else {
-                            vault.set(option.key, input.trim())
-                        }
-                        // P1.3: a key only unlocks its provider's models
-                        // if the RUNNING opencode serve is restarted with
-                        // the new env — tell WorkspaceViewModel now.
-                        ai.kubedroid.core.data.ProviderKeyEvents.keysChanged()
-                        onDone(true)
-                    }
-                },
-            ) {
-                Text(stringResource(R.string.key_save))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = { onDone(false) }) {
-                Text(stringResource(R.string.inspector_cancel))
-            }
-        },
-    )
 }
 
 // ------------------------------------------------------------- extensions
