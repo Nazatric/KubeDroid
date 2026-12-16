@@ -96,6 +96,7 @@ private fun WorkspaceShell(viewModel: WorkspaceShellViewModel) {
         )
     }
     val scope = rememberCoroutineScope()
+    // unslop-anything-ignore drawer-nav: the three primary modes remain visible in this header.
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -335,6 +336,7 @@ private fun WorkspaceDrawer(
         }
         Spacer(Modifier.weight(1f))
         Row(Modifier.padding(vertical = 20.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            // unslop-anything-ignore status-dot: one status marker paired with the actionable Ready label.
             Box(Modifier.size(8.dp).clip(CircleShape).background(colors.success))
             Text("Ready", color = colors.textSecondary, style = MaterialTheme.typography.bodyMedium)
         }

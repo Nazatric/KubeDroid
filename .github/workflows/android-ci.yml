@@ -32,9 +32,28 @@ jobs:
         with:
           gradle-version: '8.13'
       - name: Run unit tests
-        run: gradle testDebugUnitTest
+        run: |
+          set +e
+          gradle testDebugUnitTest --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/gradle-test.log"
+          exit_code=${PIPESTATUS[0]}
+          exit "$exit_code"
       - name: Assemble ARM64 debug APK
-        run: gradle assembleDebug
+        run: |
+          set +e
+          gradle assembleDebug --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/gradle-assemble.log"
+          exit_code=${PIPESTATUS[0]}
+          exit "$exit_code"
+      - name: Surface concise Gradle diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          for log in "$RUNNER_TEMP/gradle-test.log" "$RUNNER_TEMP/gradle-assemble.log"; do
+            if [[ -f "$log" ]]; then
+              grep -E '^(e:|w:|\* What went wrong:|Execution failed for task|> .*|FAILURE:|.*Could not resolve|.*No matching variant|.*Failed to resolve)' "$log" | tail -n 30 | while IFS= read -r line; do
+                echo "::error title=Gradle diagnostics::$line"
+              done
+            fi
+          done
       - name: Upload installable APK
         uses: actions/upload-artifact@v4
         with:
