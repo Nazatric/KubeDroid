@@ -8,25 +8,39 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.adamglin.phosphoricons.Regular
+import com.adamglin.phosphoricons.RegularGroup
+import com.adamglin.phosphoricons.regular.ArrowClockwise
+import com.adamglin.phosphoricons.regular.ChatTeardrop
+import com.adamglin.phosphoricons.regular.Check
+import com.adamglin.phosphoricons.regular.FolderSimple
+import com.adamglin.phosphoricons.regular.GearSix
+import com.adamglin.phosphoricons.regular.Monitor
+import com.adamglin.phosphoricons.regular.Moon
+import com.adamglin.phosphoricons.regular.PaperPlaneRight
+import com.adamglin.phosphoricons.regular.Plus
+import com.adamglin.phosphoricons.regular.SidebarSimple
+import com.adamglin.phosphoricons.regular.Sun
+import com.adamglin.phosphoricons.regular.TerminalWindow
+import com.adamglin.phosphoricons.regular.WarningCircle
+import com.adamglin.phosphoricons.regular.X
 
 /** Central Phosphor registry. Keep icon selection and weight consistent across the workspace. */
 @Stable
 object WorkspaceIcons {
-    val SidebarSimple: ImageVector = Regular.SidebarSimple
-    val Plus: ImageVector = Regular.Plus
-    val Sun: ImageVector = Regular.Sun
-    val Moon: ImageVector = Regular.Moon
-    val Check: ImageVector = Regular.Check
-    val X: ImageVector = Regular.X
-    val ChatsTeardrop: ImageVector = Regular.ChatsTeardrop
-    val TerminalWindow: ImageVector = Regular.TerminalWindow
-    val Monitor: ImageVector = Regular.Monitor
-    val PaperPlaneRight: ImageVector = Regular.PaperPlaneRight
-    val ArrowClockwise: ImageVector = Regular.ArrowClockwise
-    val WarningCircle: ImageVector = Regular.WarningCircle
-    val FolderSimple: ImageVector = Regular.FolderSimple
-    val GearSix: ImageVector = Regular.GearSix
+    val SidebarSimple: ImageVector = RegularGroup.SidebarSimple
+    val Plus: ImageVector = RegularGroup.Plus
+    val Sun: ImageVector = RegularGroup.Sun
+    val Moon: ImageVector = RegularGroup.Moon
+    val Check: ImageVector = RegularGroup.Check
+    val X: ImageVector = RegularGroup.X
+    val ChatsTeardrop: ImageVector = RegularGroup.ChatTeardrop
+    val TerminalWindow: ImageVector = RegularGroup.TerminalWindow
+    val Monitor: ImageVector = RegularGroup.Monitor
+    val PaperPlaneRight: ImageVector = RegularGroup.PaperPlaneRight
+    val ArrowClockwise: ImageVector = RegularGroup.ArrowClockwise
+    val WarningCircle: ImageVector = RegularGroup.WarningCircle
+    val FolderSimple: ImageVector = RegularGroup.FolderSimple
+    val GearSix: ImageVector = RegularGroup.GearSix
 }
 
 @Composable
