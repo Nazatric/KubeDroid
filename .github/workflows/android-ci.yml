@@ -49,7 +49,7 @@ jobs:
         run: |
           for log in "$RUNNER_TEMP/gradle-test.log" "$RUNNER_TEMP/gradle-assemble.log"; do
             if [[ -f "$log" ]]; then
-              grep -E '^(e:|w:|\* What went wrong:|Execution failed for task|> .*|FAILURE:|.*Could not resolve|.*No matching variant|.*Failed to resolve)' "$log" | tail -n 30 | while IFS= read -r line; do
+              grep -E '^(e:|w:|\* What went wrong:|Execution failed for task|> .*|FAILURE:|.*Could not resolve|.*Could not (GET|HEAD)|.*No matching variant|.*Failed to resolve|.*repo\.maven|.*UnknownHost|.*timed out|.*Connection refused|.*status code|.*PKIX)' "$log" | tail -n 60 | while IFS= read -r line; do
                 echo "::error title=Gradle diagnostics::$line"
               done
             fi
