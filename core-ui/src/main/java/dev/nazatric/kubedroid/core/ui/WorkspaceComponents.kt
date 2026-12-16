@@ -28,12 +28,12 @@ fun WorkspaceModePill(selected: String, onSelect: (String) -> Unit, modifier: Mo
                 val active = selected == label
                 val bg by animateColorAsState(
                     targetValue = if (active) colors.surface else colors.surfaceRaised,
-                    animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumHigh),
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 5_000f),
                     label = "modeColor",
                 )
                 val pad by animateDpAsState(
                     targetValue = if (active) 5.dp else 4.dp,
-                    animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumHigh),
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 5_000f),
                     label = "modePadding",
                 )
                 Surface(

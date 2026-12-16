@@ -14,7 +14,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 
-val SnappySpring = spring<Float>(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumHigh)
+val SnappySpring = spring<Float>(dampingRatio = 0.72f, stiffness = 5_000f)
 val ExpressiveSpring = spring<Float>(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium)
 
 enum class WorkspaceHaptic { LightTap, ModeTick, Done, Error }
