@@ -38,7 +38,9 @@ class FrameCoalescer(private val schedule: () -> Unit) {
  * drags feed pixel deltas here and receive back the exact number of
  * cells/notches earned (0.6 + 0.6 cells yields exactly ONE notch —
  * smooth, no jitter, no lost distance). Sign-preserving: positive =
- * finger up = wheel-up / scrollback deeper.
+ * finger-up travel — natural direction (device bug 7): SGR wheel-DOWN
+ * (65) in mouse mode, and scrollOffset shrink (toward the live
+ * screen) in scrollback.
  */
 class CellFeed(private val cellPx: Float) {
 

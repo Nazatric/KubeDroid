@@ -94,6 +94,7 @@ class TerminalCanvasView(context: Context) : View(context) {
     private var dispatchCellHeight = 0f
     private var dispatchCellWidth = 0f
     private var dispatchCols = 0
+    private var dispatchRows = 0
     // Last touch cell — fling notches keep the pointer position even
     // after the finger lifted.
     private var lastTouchCol = 1
@@ -142,11 +143,13 @@ class TerminalCanvasView(context: Context) : View(context) {
         if (current == null ||
             dispatchCellHeight != height ||
             dispatchCellWidth != cellWidthPx ||
-            dispatchCols != cols
+            dispatchCols != cols ||
+            dispatchRows != rows
         ) {
             dispatchCellHeight = height
             dispatchCellWidth = cellWidthPx
             dispatchCols = cols
+            dispatchRows = rows
             dispatch = TouchDispatch(
                 slopPx = slopPx,
                 cellHeightPx = height,

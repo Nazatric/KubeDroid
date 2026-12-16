@@ -90,4 +90,23 @@ class CanvasTouchTest {
         val broken = CellFeed(cellPx = 0f)
         assertEquals(0, broken.feed(100f)) // never divides by zero
     }
+
+    @Test
+    fun `touch dispatch rebuilds when grid rows change — wheel position never goes stale`() {
+        // TerminalCanvasView caches TouchDispatch across gestures; a
+        // viewport resize that changes only rows (rotation/fold) must
+        // rebuild it too, or wheel notches keep the old row index.
+        var dir: java.io.File? =
+            java.io.File(System.getProperty("user.dir") ?: ".").absoluteFile
+        while (dir != null && !java.io.File(dir, "settings.gradle.kts").isFile) {
+            dir = dir.parentFile
+        }
+        val root = dir ?: error("repo root (settings.gradle.kts) not found")
+        val src = java.io.File(
+            root,
+            "core/terminal/src/main/java/ai/kubedroid/core/terminal/TerminalCanvasView.kt",
+        ).readText()
+        assertTrue("rows missing from the rebuild condition", src.contains("dispatchRows != rows"))
+        assertTrue("rows missing from the rebuild update", src.contains("dispatchRows = rows"))
+    }
 }
