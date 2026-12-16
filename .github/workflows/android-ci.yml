@@ -1,0 +1,44 @@
+name: Android CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unslop-gate:
+    name: Design and code quality gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check for visual and code slop
+        uses: erkamyaman/unslop-anything@v4.0.0
+        with:
+          path: .
+
+  build-and-test:
+    name: Unit tests and ARM64 debug APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Run unit tests
+        run: gradle testDebugUnitTest
+      - name: Assemble ARM64 debug APK
+        run: gradle assembleDebug
+      - name: Upload installable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: kubedroid-phase01-arm64-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
