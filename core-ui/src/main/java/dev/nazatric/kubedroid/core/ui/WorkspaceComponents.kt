@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -52,7 +53,7 @@ fun WorkspaceModePill(selected: String, onSelect: (String) -> Unit, modifier: Mo
 }
 
 @Composable
-fun WorkspaceEmptyState(icon: WorkspaceIcon, title: String, message: String, modifier: Modifier = Modifier) {
+fun WorkspaceEmptyState(icon: ImageVector, title: String, message: String, modifier: Modifier = Modifier) {
     val colors = WorkspaceThemeColors
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         WorkspaceIconView(icon, contentDescription = null, size = 34.dp)

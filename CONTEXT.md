@@ -31,7 +31,7 @@ Package: `dev.nazatric.kubedroid.core.ui`.
 - Palettes/theme: `WorkspaceColors`, `GraphiteTungsten`, `PaperSlate`, `WorkspaceThemeColors`, `WorkspaceTheme(darkTheme) { ... }`.
 - Typography: `WorkspaceTypography` for everyday UI; `WorkspaceCodeFont` is reserved for actual code/terminal lines. Platform sans/monospace faces are the current offline-safe fallback.
 - Geometry/motion: `WorkspaceShapes` (`pill`, `composer`, `panel`, `sheet`), `SnappySpring`, `ExpressiveSpring`, `WorkspaceHaptic`, and `Modifier.tactileClickable(...)`.
-- Icons: `WorkspaceIcon` and `WorkspaceIconView(icon, contentDescription, ...)` are the centralized line-icon registry.
+- Icons: `WorkspaceIcons` exposes the verified `Regular` Phosphor symbols (`SidebarSimple`, `Plus`, `Sun`, `Moon`, `Check`, `X`, `ChatsTeardrop`, `TerminalWindow`, `Monitor`, `PaperPlaneRight`, `ArrowClockwise`, `WarningCircle`, `FolderSimple`, `GearSix`). `WorkspaceIconView(icon, contentDescription, ...)` applies theme tint and sizing.
 - Components: `WorkspaceModePill(selected, onSelect)`, `WorkspaceEmptyState(icon, title, message)`, `WorkspaceLoading()`, and `WorkspaceError(message, retryLabel, onRetry)`.
 
 Example:
@@ -40,7 +40,7 @@ Example:
 WorkspaceTheme(darkTheme = true) {
     val colors = WorkspaceThemeColors
     WorkspaceEmptyState(
-        icon = WorkspaceIcon.Chat,
+        icon = WorkspaceIcons.ChatsTeardrop,
         title = "Start a session",
         message = "Type below to test the workspace.",
     )
