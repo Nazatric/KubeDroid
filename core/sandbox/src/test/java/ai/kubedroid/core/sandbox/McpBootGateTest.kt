@@ -1,9 +1,14 @@
 package ai.kubedroid.core.sandbox
 
 import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -151,6 +156,80 @@ class McpBootGateTest {
 
     private fun assertNullSession(store: TerminalSessionStore, id: Long) {
         assertEquals(null, store.tab(id)?.session)
+    }
+
+    @Test
+    fun `cancellation during the gate propagates — never recorded as a tab error`() = runBlocking {
+        val store = TerminalSessionStore()
+        val id = store.addTab(TerminalTabKind.OPENCODE)
+        val gateStarted = CompletableDeferred<Unit>()
+        val job = launch {
+            openTabFlow(
+                store = store,
+                id = id,
+                kind = TerminalTabKind.OPENCODE,
+                ensureReady = {},
+                mcpGate = {
+                    gateStarted.complete(Unit)
+                    awaitCancellation()
+                },
+                currentEngine = { EngineChoice.SHROOT },
+                spawn = { throw IllegalStateException("must not spawn") },
+                onSpawnError = { _, _ -> },
+                maxGateAttempts = 1,
+            )
+        }
+        gateStarted.await()
+        job.cancelAndJoin()
+        assertTrue("cancellation must propagate out of the gate retry", job.isCancelled)
+        assertNull(
+            "a cancelled scope is not a gate failure — no tab error",
+            store.tab(id)?.error,
+        )
+        assertNullSession(store, id)
+    }
+
+    @Test
+    fun `tab open flows run on the process-wide scope — composition dispose never cancels them`() {
+        // Workspace + Settings dispose their compositions (opening the
+        // other screen); a composition-typed scope would cancel the
+        // long cold-boot gate mid-flight and strand the tab forever.
+        val root = repoRoot()
+        val launcher = java.io.File(
+            root,
+            "core/sandbox/src/main/java/ai/kubedroid/core/sandbox/TabLauncher.kt",
+        ).readText()
+        assertTrue(launcher.contains("object TabOpenScope"))
+        val workspace = java.io.File(
+            root,
+            "feature/workspace/src/main/java/ai/kubedroid/feature/workspace/WorkspaceScreen.kt",
+        ).readText()
+        assertTrue(
+            "TabController must be built on the process-wide scope",
+            workspace.contains("TabController(TabOpenScope.scope"),
+        )
+        val settings = java.io.File(
+            root,
+            "feature/settings/src/main/java/ai/kubedroid/feature/settings/SettingsScreen.kt",
+        ).readText()
+        assertTrue(
+            "settings agent tabs must launch on the process-wide scope",
+            settings.contains("TabOpenScope.scope.launch"),
+        )
+        assertTrue(
+            "composition-typed agent scope must be gone",
+            !settings.contains("agentTabScope"),
+        )
+    }
+
+    private fun repoRoot(): java.io.File {
+        var dir: java.io.File? =
+            java.io.File(System.getProperty("user.dir") ?: ".").absoluteFile
+        while (dir != null) {
+            if (java.io.File(dir, "settings.gradle.kts").isFile) return dir
+            dir = dir.parentFile
+        }
+        error("repo root (settings.gradle.kts) not found above ${System.getProperty("user.dir")}")
     }
 
     @Test

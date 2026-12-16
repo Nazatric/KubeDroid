@@ -73,6 +73,7 @@ import ai.kubedroid.core.data.VaultKeys
 import ai.kubedroid.core.data.VaultStore
 import ai.kubedroid.core.design.R as DesignR
 import ai.kubedroid.core.sandbox.SandboxRuntime
+import ai.kubedroid.core.sandbox.TabOpenScope
 import ai.kubedroid.core.sandbox.awaitMcpSynced
 import ai.kubedroid.core.sandbox.openTabFlow
 import ai.kubedroid.core.apksandbox.SpectatorState
@@ -117,8 +118,6 @@ fun SettingsScreen(
         initialValue = SettingsDefaults.defaultSettings(),
     )
     val scope = rememberCoroutineScope()
-    // Launches visible install/restart tabs from Agents & CLIs.
-    val agentTabScope = rememberCoroutineScope()
     var licensesOpen by remember { mutableStateOf(false) }
     // Read-only Live Spectator preview for a sandboxed APK (APKS page).
     var spectator by remember { mutableStateOf(SpectatorState()) }
@@ -143,7 +142,10 @@ fun SettingsScreen(
     fun launchAgentTab(kind: ai.kubedroid.core.sandbox.TerminalTabKind) {
         val store = ai.kubedroid.core.sandbox.TerminalSessionStore.global
         val id = store.addTab(kind)
-        agentTabScope.launch {
+        // Process-wide scope (report bug 6): the gate may wait out a
+        // cold boot — closing this overlay must not cancel the flow
+        // mid-flight and strand the tab.
+        TabOpenScope.scope.launch {
             openTabFlow(
                 store = store,
                 id = id,
@@ -161,6 +163,10 @@ fun SettingsScreen(
                 },
             )
         }
+        // Report bug 6: the action must be VISIBLE — close settings so
+        // the fresh tab (progress, output, errors) lands on screen
+        // immediately instead of behind this overlay.
+        onBack()
     }
 
     when (route) {

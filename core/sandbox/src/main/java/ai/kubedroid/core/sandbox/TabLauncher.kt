@@ -5,6 +5,10 @@ import ai.kubedroid.core.terminal.TerminalSession
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 
 /**
@@ -47,6 +51,10 @@ suspend fun openTabFlow(
         try {
             mcpGate()
             break
+        } catch (gate: CancellationException) {
+            // A cancelled scope is not a gate failure: never record it
+            // as a tab error and never burn retries on it.
+            throw gate
         } catch (gate: Exception) {
             if (store.tab(id) == null) return
             gateAttempt++
@@ -80,6 +88,18 @@ suspend fun openTabFlow(
         sleep(500)
         attempt++
     }
+}
+
+/**
+ * Process-wide scope for tab-open flows. The pre-spawn gate can wait
+ * tens of seconds on a cold boot; a composition-typed scope (settings
+ * or workspace disposing mid-wait) would cancel the flow and strand
+ * the tab at "Starting…" forever. Tab close is the cooperative cancel:
+ * [openTabFlow] polls [TerminalSessionStore.tab] at every step and
+ * never spawns for a tab that is gone.
+ */
+object TabOpenScope {
+    val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 }
 
 /** Live loopback MCP endpoint pair the spawn gate waits for. */

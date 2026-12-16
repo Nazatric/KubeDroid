@@ -107,4 +107,29 @@ class SettingsUiSourceGateTest {
         assertTrue(strings.contains(">Update<"))
         assertTrue(strings.contains("name=\"agents_install_update\""))
     }
+
+    @Test
+    fun `agent actions land on a visible tab — settings closes and the flow survives`() {
+        val screen = source(
+            "feature/settings/src/main/java/ai/kubedroid/feature/settings/SettingsScreen.kt",
+        )
+        val body = screen.after("fun launchAgentTab", window = 2_500)
+        assertTrue("tab must open through the shared gate", body.contains("openTabFlow("))
+        // Report bug 6: Install / Update / Restart must be VISIBLE —
+        // the overlay closes so the fresh tab is on screen at once.
+        assertTrue(
+            "launchAgentTab must return to the workspace (close settings)",
+            body.contains("onBack()"),
+        )
+        // The flow must outlive this composition: a rememberCoroutineScope
+        // here would cancel the gate mid-flight when onBack disposes it.
+        assertTrue(
+            "tab flows run on the process-wide scope",
+            body.contains("TabOpenScope.scope.launch"),
+        )
+        assertTrue(
+            "no composition-typed agent scope may remain",
+            !body.contains("agentTabScope"),
+        )
+    }
 }

@@ -64,6 +64,7 @@ import ai.kubedroid.core.data.WorkspaceFolderStore
 import ai.kubedroid.core.data.hostPathFromTreeUri
 import ai.kubedroid.core.design.R as DesignR
 import ai.kubedroid.core.sandbox.SandboxRuntime
+import ai.kubedroid.core.sandbox.TabOpenScope
 import ai.kubedroid.core.sandbox.TerminalTabKind
 import ai.kubedroid.feature.preview.LivePreviewSheet
 import kotlinx.coroutines.delay
@@ -88,7 +89,11 @@ fun WorkspaceScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     // One controller feeds the top bar, drawer and terminal body.
-    val tabsController = remember { TabController(scope, context) }
+    // Its open-flow runs on the PROCESS-WIDE scope: the MCP gate can
+    // wait out a cold boot, and opening Settings disposes this
+    // composition — a composition scope would cancel the flow mid-gate
+    // and strand the tab at "Starting…" forever.
+    val tabsController = remember { TabController(TabOpenScope.scope, context) }
     val store = tabsController.store
     val tabList by store.tabs.collectAsStateWithLifecycle()
     val activeId by store.activeId.collectAsStateWithLifecycle()
