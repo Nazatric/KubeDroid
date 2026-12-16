@@ -65,7 +65,7 @@ class SharedBrainSyncTest {
         // v2 marker missing); files we never generated stay untouched.
         assertTrue(script.contains("grep -q '# KubeDroid workspace'"))
         assertTrue(script.contains("! grep -q 'kubedroid-agents v2'"))
-        assertTrue(script.contains('if [ ! -e "${'$'}f" ]'))
+        assertTrue(script.contains("if [ ! -e \"\$f\" ]"))
         // Both agent locations still covered.
         assertTrue(script.contains("/workspace/AGENTS.md"))
         assertTrue(script.contains("${'$'}HOME/.config/opencode/AGENTS.md"))
