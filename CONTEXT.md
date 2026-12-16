@@ -3,13 +3,13 @@
 ## Current handoff
 
 - **Phase:** 1 of 15 — repository constitution, module skeleton, design system, shell, unit tests, and CI.
-- **Implementation status:** source and workflow scaffolding are present. **Not yet verified green**: this environment has no Java or local Gradle executable, so compilation and tests must be confirmed by the first GitHub Actions run.
+- **Implementation status:** verified green by GitHub Actions on `arena/6c825fae-kubedroid` at commit `14f42f0` (run `49891566449`). `unslop-gate`, all unit tests, ARM64 `assembleDebug`, and APK upload passed. Local Java/Gradle are unavailable, so GitHub Actions remains the verification gate.
 - **Application ID / package:** `dev.nazatric.kubedroid`.
 - **Root project:** `KubeDroid`.
 - **Signing:** no existing signing workflow or secrets were present; debug APK is used. No release signing configuration was added.
 - **SDK / toolchain:** AGP 8.9.2, Kotlin 2.1.20 + Compose compiler Gradle plugin, Gradle 8.13, Java 17, compile/target SDK 36, min SDK 26.
 - **Compose:** Compose BOM 2026.03.01, Material 3, Activity Compose 1.10.1, Core KTX 1.16.0, Lifecycle Runtime Compose 2.9.0, Coroutines 1.10.2.
-- **Design dependencies:** Phosphor icon artifact 1.0.0, Haze 1.7.1 (`haze` + `haze-materials`, the Kotlin/Compose compatibility fallback), Squircle Shape 4.0.0, JUnit 4.13.2. Resolution/compatibility is pending CI because local Gradle/Java are unavailable.
+- **Design dependencies:** Phosphor icon artifact 1.0.0, Haze 1.7.1 (`haze` + `haze-materials`, the Kotlin/Compose compatibility fallback), Squircle Shape 4.0.0, JUnit 4.13.2. Dependency resolution and compatibility were verified by the green CI run above.
 - **APK ABI:** `arm64-v8a` only, debug signing. Artifact name: `kubedroid-phase01-arm64-apk`.
 
 ## Module graph
@@ -55,11 +55,11 @@ WorkspaceTheme(darkTheme = true) {
 - Shell: `app/src/main/java/dev/nazatric/kubedroid/MainActivity.kt`, `WorkspaceShellViewModel.kt`, manifest and vector/adaptive launcher resources.
 - Contracts: `core-runtime/.../RuntimeContracts.kt`, `core-terminal/.../TerminalContracts.kt`, `core-agent/.../WorkspaceSession.kt`, and minimal feature module placeholders.
 - Tests: `WorkspaceColorsContrastTest`, `WorkspaceShellViewModelTest`, `WorkspaceSessionModelTest`.
-- CI job names: `unslop-gate`, `build-and-test`; both must pass before Phase 1 is called verified complete.
+- CI job names: `unslop-gate`, `build-and-test`; both passed in [run 49891566449](https://github.com/Nazatric/KubeDroid/actions/runs/49891566449). Unit tests and the ARM64 debug APK assembly/upload are green.
 
 ## Phase checklist
 
-- [x] Phase 1 — Constitution, multi-module skeleton, shared UI foundation, shell, unit tests, CI workflow (CI result pending).
+- [x] Phase 1 — Constitution, multi-module skeleton, shared UI foundation, shell, unit tests, and green CI (run 49891566449).
 - [ ] Phase 2 — Foreground service and process lifecycle.
 - [ ] Phase 3 — Terminal session and terminal interaction.
 - [ ] Phase 4 — Linux runtime integration.
