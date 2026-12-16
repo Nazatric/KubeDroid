@@ -44,7 +44,7 @@ The shell uses a local-only session model to exercise input, scrolling, mode sel
 ### Key Phase 1 files
 
 - Governance: `AGENTS.md`, `CONTEXT.md`, `.unslop-anything/chart.md`, `LICENSE`, `README.md`, `.gitignore`.
-- Gradle: `settings.gradle.kts`, root `build.gradle.kts`, `gradle/libs.versions.toml`, and `gradle/wrapper/gradle-wrapper.properties`.
+- Gradle: `settings.gradle.kts`, root `build.gradle.kts`, `gradle.properties`, `gradle/libs.versions.toml`, and `gradle/wrapper/gradle-wrapper.properties`.
 - CI: `.github/workflows/android-ci.yml`.
 - App configuration/resources: `app/build.gradle.kts`, `app/src/main/AndroidManifest.xml`, `app/src/main/res/values/styles.xml`, `app/src/main/res/values/colors.xml`, `app/src/main/res/drawable/ic_launcher_foreground.xml`, and `app/src/main/res/mipmap-anydpi[-v26]/ic_launcher.xml`.
 - App code/tests: `app/src/main/java/dev/nazatric/kubedroid/app/MainActivity.kt`, `app/src/main/java/dev/nazatric/kubedroid/app/WorkspaceShellViewModel.kt`, and `app/src/test/java/dev/nazatric/kubedroid/app/WorkspaceShellViewModelTest.kt`.
