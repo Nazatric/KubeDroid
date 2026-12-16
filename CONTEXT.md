@@ -2,7 +2,7 @@
 
 ## Phase 1 — Repo Constitution and Shell
 
-**Status:** Implementation is in place; GitHub Actions verification is pending. Mark Phase 1 complete only after `unslop-gate`, unit tests, and ARM64 `assembleDebug` are green.
+**Status:** Complete. GitHub Actions run `49889540773` passed the `unslop-gate`, all module unit tests, and ARM64 `assembleDebug`; the pull-request run passed as well.
 
 - Application ID: `dev.nazatric.kubedroid`
 - Root project: `KubeDroid`
@@ -55,7 +55,7 @@ Verified icon symbols against the Phosphor Compose source registry: `SidebarSimp
 
 ### Phase checklist
 
-- [ ] Phase 1 — Constitution, modular skeleton, design system, shell, tests, CI (pending green GitHub Actions)
+- [x] Phase 1 — Constitution, modular skeleton, design system, shell, tests, CI
 - [ ] Phase 2 — Foreground services and process management
 - [ ] Phase 3 — Terminal session foundations
 - [ ] Phase 4 — Linux runtime foundations
