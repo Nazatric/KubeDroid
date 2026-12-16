@@ -1,35 +1,47 @@
 package ai.kubedroid.feature.workspace
 
+import ai.kubedroid.core.sandbox.McpGateException
 import ai.kubedroid.core.sandbox.TerminalTabKind
 import ai.kubedroid.core.sandbox.awaitMcpSynced
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 /**
- * Spawn-gate contract: opencode/claude tabs wait for this boot's MCP
- * sync (stale `opencode.json` → `MCP server failed: kubedroid` on
- * device), but the gate must NEVER block kinds that don't read those
- * configs, and must return immediately while no endpoint is published
- * (fresh process, host not bound) — proven by the timeout below.
+ * Spawn-gate contract (device report bug 3: opencode launched with 0
+ * MCP servers on every cold start): opencode/claude tabs strictly
+ * await THIS boot's host bind + HTTP self-check + config write — a
+ * missing endpoint now FAILS BOUNDED with [McpGateException] instead
+ * of silently passing (the old early-return bug). Kinds that don't
+ * read those configs must still never block.
  */
 class McpSpawnGateTest {
 
     @Test
-    fun `gate never blocks shell and codex kinds`() = runBlocking {
+    fun `gate never blocks shell, codex and antigravity kinds`() = runBlocking {
         withTimeout(1_000) {
             awaitMcpSynced(TerminalTabKind.UBUNTU_SHELL)
             awaitMcpSynced(TerminalTabKind.CODEX)
+            awaitMcpSynced(TerminalTabKind.ANTIGRAVITY)
         }
     }
 
     @Test
-    fun `gate returns immediately when no endpoint is published`() = runBlocking {
-        // Tests never start the MCP host: url/token are null, so even the
-        // opencode path must fall through instead of waiting 15s.
-        withTimeout(1_000) {
-            awaitMcpSynced(TerminalTabKind.OPENCODE)
-            awaitMcpSynced(TerminalTabKind.CLAUDE)
+    fun `gate fails bounded when no endpoint is published — never passes silently`() = runBlocking {
+        // Tests never start the MCP host: url/token stay null. The gate
+        // must WAIT (bounded) and then throw — the old behavior returned
+        // instantly and let opencode spawn without MCP.
+        val started = System.currentTimeMillis()
+        try {
+            withTimeout(5_000) {
+                awaitMcpSynced(TerminalTabKind.OPENCODE, timeoutMs = 300)
+            }
+            fail("must throw McpGateException instead of passing blind")
+        } catch (gate: McpGateException) {
+            assertTrue(gate.message!!.contains("not bound"))
         }
+        assertTrue(System.currentTimeMillis() - started < 4_000)
     }
 }
