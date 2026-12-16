@@ -367,6 +367,17 @@ fun LivePreviewSheet(
                             // render identically to idle (no progress, no
                             // error, no state change).
                             var desktopStatus by remember { mutableStateOf<String?>(null) }
+                            // Report bug 1: stream live desktop-start
+                            // progress ("Installing Linux desktop
+                            // packages (tint2, pcmanfm, lxterminal)...")
+                            // into the banner while Start runs.
+                            LaunchedEffect(starting) {
+                                if (starting) {
+                                    SandboxRuntime.desktopStatus.collect { line ->
+                                        if (line != null) desktopStatus = line
+                                    }
+                                }
+                            }
                             desktopStatus?.let { status ->
                                 Text(
                                     text = status,

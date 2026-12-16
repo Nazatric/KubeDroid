@@ -105,8 +105,19 @@ class KubeDroidApp : Application() {
      */
     private fun startDesktopKeeper() {
         appScope.launch {
+            // Report bug 1: first check ~2s after process start so the
+            // cold-launch desktop (Xvfb + session) is up within ~2–3s —
+            // no "Linux desktop is not running" on an early sheet open.
+            var first = true
             while (true) {
-                delay(5_000L)
+                delay(
+                    if (first) {
+                        first = false
+                        ai.kubedroid.core.sandbox.DesktopKeeper.FIRST_TICK_MS
+                    } else {
+                        ai.kubedroid.core.sandbox.DesktopKeeper.TICK_MS
+                    },
+                )
                 runCatching {
                     val result = SandboxRuntime.ensureDesktop()
                     if (result.isFailure) {

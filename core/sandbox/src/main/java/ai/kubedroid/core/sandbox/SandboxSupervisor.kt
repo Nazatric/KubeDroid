@@ -5,6 +5,9 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withLock
 
@@ -222,9 +225,23 @@ class SandboxSupervisor(private val paths: SandboxPaths) {
     @Volatile
     private var openbox: Process? = null
 
+    /** Tail of the last spawned desktop process output (never discarded). */
+    @Volatile
+    private var lastSpawnOutput: String = ""
+
     @Volatile
     var desktopDetail: String = ""
         private set
+
+    private val _desktopStatus = MutableStateFlow<String?>(null)
+
+    /**
+     * Live desktop-start progress (report bug 1): apt install lines
+     * like "Installing Linux desktop packages (tint2, pcmanfm,
+     * lxterminal)..." stream here and the LivePreviewSheet banner
+     * shows them while Start Desktop runs.
+     */
+    val desktopStatus: StateFlow<String?> = _desktopStatus.asStateFlow()
 
     /** True while both desktop children are alive. */
     fun desktopAlive(): Boolean =
@@ -250,13 +267,29 @@ class SandboxSupervisor(private val paths: SandboxPaths) {
             stopDesktop()
             throw IOException("Xvfb did not create /tmp/.X11-unix/X1 within 20s")
         }
-        // Device report item 3: a REAL desktop session (dbus + openbox
-        // + tint2 + pcmanfm --desktop + lxterminal + feh). One tracked
-        // shell process — the field stays `openbox` so spawn-name
-        // tracking and desktopAlive are unchanged. Missing packages
-        // (rootfs built before the desktop set existed) install here —
-        // a no-op when already present, best-effort when offline.
-        runner.sh(engine, DesktopSession.aptScript(), 5 * 60_000)
+        _desktopStatus.value = "Starting Linux desktop (openbox, tint2, pcmanfm)..."
+        // Device report item 3 + report bug 1: a REAL desktop session
+        // (dbus + openbox + tint2 + pcmanfm --desktop + lxterminal +
+        // feh). One tracked shell process — the field stays `openbox`
+        // so spawn-name tracking and desktopAlive are unchanged. The
+        // pre-launch package gate streams its progress lines into the
+        // sheet status flow (never discarded; apt's own output appends
+        // to /tmp/kubedroid-desktop.log).
+        runner.sh(
+            engine,
+            DesktopSession.aptScript(),
+            5 * 60_000,
+            onLine = { line -> _desktopStatus.value = line },
+        )
+        // Report bug 1: a real left_ptr cursor BEFORE the session
+        // spawns (never Xvfb `-nocursor`; the X server is already up
+        // because the socket check passed).
+        runner.sh(
+            engine,
+            "command -v xsetroot >/dev/null 2>&1 && " +
+                "DISPLAY=:1 xsetroot -cursor_name left_ptr || true",
+            10_000,
+        )
         spawn(
             engine,
             DesktopSession.command(),
@@ -271,9 +304,28 @@ class SandboxSupervisor(private val paths: SandboxPaths) {
             ).succeeded
         }
         if (!sessionUp) {
+            // Report bug 1: an honest footer — the last lines of the
+            // session log (daemon stderr included) travel with the
+            // failure instead of a generic "did not come up".
+            val tail = runner.sh(
+                engine,
+                "tail -n 3 ${DesktopSession.LOG} 2>/dev/null || true",
+                5_000,
+            ).output.trim()
+            val spawnTail = lastSpawnOutput.trim()
             stopDesktop()
             throw IOException(
-                "desktop session (openbox/tint2/pcmanfm) failed to come up on DISPLAY=:1",
+                buildString {
+                    append("desktop session (openbox/tint2/pcmanfm) failed to come up on DISPLAY=:1")
+                    if (tail.isNotBlank()) {
+                        append("\nlast lines of ${DesktopSession.LOG}:\n")
+                        append(tail)
+                    }
+                    if (spawnTail.isNotBlank()) {
+                        append("\nprocess output:\n")
+                        append(spawnTail.takeLast(600))
+                    }
+                },
             )
         }
         // Device (01:14): the idle desktop rendered pure black because
@@ -328,10 +380,13 @@ class SandboxSupervisor(private val paths: SandboxPaths) {
             builder.start()
         }
         onStarted(process)
-        // Drain output on a daemon thread so the pipe never blocks the child.
+        // Drain output on a daemon thread so the pipe never blocks the
+        // child — and KEEP the tail (report bug 1: never discard
+        // stderr; the failure message appends it).
         Thread {
             try {
-                process.inputStream.bufferedReader().use { it.readText() }
+                val text = process.inputStream.bufferedReader().use { it.readText() }
+                if (text.isNotBlank()) lastSpawnOutput = text
             } catch (_: IOException) {
                 // Process was destroyed; nothing to drain.
             }
@@ -357,6 +412,8 @@ class SandboxSupervisor(private val paths: SandboxPaths) {
         xvfb = null
         openbox = null
         desktopDetail = ""
+        _desktopStatus.value = null
+        lastSpawnOutput = ""
     }
 
     /** Kills every tracked process (desktop children are the long-lived ones). */

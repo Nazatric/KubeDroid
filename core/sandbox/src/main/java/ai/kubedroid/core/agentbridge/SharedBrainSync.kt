@@ -85,15 +85,24 @@ object SharedBrainSync {
             ln -s "${'$'}shared" "${'$'}d"
           fi
         done
-        # One-time desktop + MCP guide for the agent CLIs (only when
-        # absent — user edits are never overwritten). Both locations:
-        # OpenCode reads ~/.config/opencode/AGENTS.md, workspace agents
-        # read /workspace/AGENTS.md.
+        # Desktop + MCP guide for the agent CLIs. Written when absent,
+        # and refreshed when an OLDER KubeDroid-generated copy still
+        # carries the false "everything is preinstalled" desktop claim
+        # (report bug 1) — files we never generated are never touched.
+        # Both locations: OpenCode reads ~/.config/opencode/AGENTS.md,
+        # workspace agents read /workspace/AGENTS.md.
         for f in "${'$'}HOME/.config/opencode/AGENTS.md" /workspace/AGENTS.md; do
-          if [ ! -e "${'$'}f" ]; then
+          needs=0
+          if [ ! -e "${'$'}f" ]; then needs=1; fi
+          if [ -e "${'$'}f" ] && grep -q '# KubeDroid workspace' "${'$'}f" 2>/dev/null &&
+             ! grep -q 'kubedroid-agents v2' "${'$'}f" 2>/dev/null; then
+            needs=1
+          fi
+          if [ "${'$'}needs" = 1 ]; then
             (
               mkdir -p "${'$'}(dirname "${'$'}f")" 2>/dev/null || exit 0
               cat > "${'$'}f" <<'AGENTS_EOF'
+<!-- kubedroid-agents v2 -->
 # KubeDroid workspace
 
 This Ubuntu guest runs inside KubeDroid on Android (proot/shroot
@@ -102,9 +111,12 @@ container, no full virtualization).
 ## Linux desktop
 A graphical session runs on DISPLAY :1 at 1280x720x24: openbox
 window manager, tint2 taskbar, pcmanfm as the desktop, feh
-wallpaper, lxterminal. The app's Live Preview shows it (Watch) and
-forwards taps, drags and the scroll wheel with xdotool (Interact).
-xdotool, wmctrl, xclip and scrot are on PATH.
+wallpaper, lxterminal. KubeDroid auto-installs any missing desktop
+packages on the first desktop start (apt, output logged to
+/tmp/kubedroid-desktop.log) — the session never silently skips
+components. The app's Live Preview shows it (Watch) and forwards
+taps, drags and the scroll wheel with xdotool (Interact). xdotool,
+wmctrl, xclip and scrot are on PATH once installed.
 
 ## KubeDroid MCP tools
 The app serves a local MCP endpoint on loopback (entry

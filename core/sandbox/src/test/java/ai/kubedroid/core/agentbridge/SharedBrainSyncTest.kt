@@ -49,6 +49,29 @@ class SharedBrainSyncTest {
     }
 
     @Test
+    fun `agents md tells the honest desktop truth and refreshes stale copies`() {
+        val script = SharedBrainSync.skillsScript()
+        // Report bug 1: the old guide claimed a desktop that the rootfs
+        // did not actually ship — the guide must say packages are
+        // auto-installed and point at the session log.
+        assertTrue(script.contains("kubedroid-agents v2"))
+        assertTrue(script.contains("auto-installs any missing desktop"))
+        assertTrue(script.contains("/tmp/kubedroid-desktop.log"))
+        assertFalse(
+            "the false preinstalled claim must be gone from v2",
+            script.contains("scrot are on PATH.\n\n## KubeDroid MCP"),
+        )
+        // Rewrite rule: absent file OR our old v1 copy (header present,
+        // v2 marker missing); files we never generated stay untouched.
+        assertTrue(script.contains("grep -q '# KubeDroid workspace'"))
+        assertTrue(script.contains("! grep -q 'kubedroid-agents v2'"))
+        assertTrue(script.contains('if [ ! -e "${'$'}f" ]'))
+        // Both agent locations still covered.
+        assertTrue(script.contains("/workspace/AGENTS.md"))
+        assertTrue(script.contains("${'$'}HOME/.config/opencode/AGENTS.md"))
+    }
+
+    @Test
     fun `payloads carry the kubedroid entry only when url and token exist`() {
         val full = SharedBrainSync.opencodeMcpPayload("http://127.0.0.1:8787/mcp", "tok")
         assertTrue(full.contains("\"kubedroid\""))

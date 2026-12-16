@@ -36,6 +36,7 @@ object SandboxRuntime {
     // of an UninitializedPropertyAccessException mid-composition.
     private val unstartedState = kotlinx.coroutines.flow.MutableStateFlow(SandboxUiState())
     private val unstartedShell = kotlinx.coroutines.flow.MutableStateFlow<List<ShellLine>>(emptyList())
+    private val unstartedDesktopStatus = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
 
     val state: StateFlow<SandboxUiState>
         get() = if (initialized) pipeline.state else unstartedState
@@ -112,6 +113,15 @@ object SandboxRuntime {
     /** Host-side liveness of Xvfb + openbox (MCP `sandbox_status`). */
     fun desktopAlive(): Boolean =
         initialized && pipeline.supervisor.desktopAlive()
+
+    /**
+     * Live desktop-start progress (report bug 1): apt install lines
+     * stream here while the desktop comes up; LivePreviewSheet shows
+     * them under Start Desktop ("Installing Linux desktop packages
+     * (tint2, pcmanfm, lxterminal)...").
+     */
+    val desktopStatus: StateFlow<String?>
+        get() = if (initialized) pipeline.supervisor.desktopStatus else unstartedDesktopStatus
 
     fun setShellOpen(open: Boolean) = requirePipeline().setShellOpen(open)
 
