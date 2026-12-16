@@ -51,7 +51,7 @@ The shell uses a local-only session model to exercise input, scrolling, mode sel
 - UI module files: `core-ui/build.gradle.kts`, `core-ui/src/main/res/values/font_certs.xml`, `core-ui/src/main/java/dev/nazatric/kubedroid/core/ui/WorkspaceColors.kt`, `WorkspaceContrast.kt`, `WorkspaceIcons.kt`, `WorkspaceMotion.kt`, `WorkspaceShapes.kt`, `WorkspaceStates.kt`, `WorkspaceTypography.kt`, and `core-ui/src/test/java/dev/nazatric/kubedroid/core/ui/WorkspaceColorsContrastTest.kt`.
 - Contracts and module configuration: `core-agent/build.gradle.kts`, `core-agent/src/main/java/dev/nazatric/kubedroid/core/agent/WorkspaceSession.kt`, `core-agent/src/test/java/dev/nazatric/kubedroid/core/agent/WorkspaceSessionModelTest.kt`, `core-runtime/build.gradle.kts`, `core-runtime/src/main/java/dev/nazatric/kubedroid/core/runtime/RuntimeEngine.kt`, `core-terminal/build.gradle.kts`, `core-terminal/src/main/java/dev/nazatric/kubedroid/core/terminal/TerminalSessionState.kt`, `feature-gui/build.gradle.kts`, and `feature-sandbox/build.gradle.kts`.
 
-Verified icon property spellings against the Phosphor Compose source registry: `SidebarSimple`, `Plus`, `Sun`, `Moon`, `Check`, `X`, `ChatTeardrop`, `TerminalWindow`, `Monitor`, `PaperPlaneRight`, `ArrowClockwise`, `WarningCircle`, `FolderSimple`, and `GearSix` on `RegularGroup`.
+Verified icon symbols against the Phosphor Compose source registry: `SidebarSimple`, `Plus`, `Sun`, `Moon`, `Check`, `X`, `ChatTeardrop`, `TerminalWindow`, `Monitor`, `PaperPlaneRight`, `ArrowClockwise`, `WarningCircle`, `FolderSimple`, and `GearSix`. These are imported as extensions from `com.adamglin.phosphoricons.regular` and accessed on `RegularGroup`.
 
 ### Phase checklist
 
