@@ -73,45 +73,65 @@ internal fun AgentsContent(onOpenTab: (TerminalTabKind) -> Unit) {
         }
     }
 
+    // Real restart: tear down every live OpenCode tab, then open a
+    // fresh one through the same spawn gate (report bug 6c keeps this
+    // next to a separate, visible Update action).
+    val restartOpenCode: () -> Unit = {
+        store.tabs.value
+            .filter { it.kind == TerminalTabKind.OPENCODE }
+            .forEach { tab ->
+                store.closeTab(tab.id)
+                tab.session?.let { session ->
+                    scope.launch { runCatching { session.close() } }
+                }
+            }
+        onOpenTab(TerminalTabKind.OPENCODE)
+    }
     AgentRow(
         icon = DesignR.drawable.brand_opencode,
         name = "OpenCode",
         version = versions["opencode"],
-        actionLabel = stringResource(R.string.agents_restart_opencode),
-        onAction = {
-            // Real restart: tear down every live OpenCode tab, then open
-            // a fresh one through the same spawn gate.
-            store.tabs.value
-                .filter { it.kind == TerminalTabKind.OPENCODE }
-                .forEach { tab ->
-                    store.closeTab(tab.id)
-                    tab.session?.let { session ->
-                        scope.launch { runCatching { session.close() } }
-                    }
-                }
-            onOpenTab(TerminalTabKind.OPENCODE)
-        },
+        // Report bug 6c: BOTH actions — Update runs `opencode upgrade`
+        // visibly in a real terminal tab; Restart relaunches the TUI.
+        actions = listOf(
+            stringResource(R.string.agents_update) to {
+                onOpenTab(TerminalTabKind.OPENCODE_UPDATE)
+            },
+            stringResource(R.string.agents_restart_opencode) to restartOpenCode,
+        ),
     )
     AgentRow(
         icon = DesignR.drawable.brand_claude,
         name = "Claude Code",
         version = versions["claude"],
-        actionLabel = stringResource(R.string.agents_install_update),
-        onAction = { onOpenTab(TerminalTabKind.CLAUDE) },
+        actions = listOf(
+            stringResource(R.string.agents_install_update) to {
+                onOpenTab(TerminalTabKind.CLAUDE)
+            },
+        ),
     )
     AgentRow(
         icon = DesignR.drawable.brand_openai,
         name = "Codex",
         version = versions["codex"],
-        actionLabel = stringResource(R.string.agents_install_update),
-        onAction = { onOpenTab(TerminalTabKind.CODEX) },
+        actions = listOf(
+            stringResource(R.string.agents_install_update) to {
+                onOpenTab(TerminalTabKind.CODEX)
+            },
+        ),
     )
     AgentRow(
         icon = DesignR.drawable.brand_antigravity,
         name = "Antigravity",
         version = versions["agy"],
-        actionLabel = null,
-        onAction = null,
+        // Report bug 6b: a WORKING Install / Update button — the pinned
+        // upstream installer runs VISIBLY in a real terminal tab (the
+        // shared openTabFlow gate, never a hidden ViewModel script).
+        actions = listOf(
+            stringResource(R.string.agents_install_update) to {
+                onOpenTab(TerminalTabKind.ANTIGRAVITY)
+            },
+        ),
     )
 }
 
@@ -120,8 +140,7 @@ private fun AgentRow(
     icon: Int,
     name: String,
     version: String?,
-    actionLabel: String?,
-    onAction: (() -> Unit)?,
+    actions: List<Pair<String, () -> Unit>>,
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -147,9 +166,13 @@ private fun AgentRow(
                     maxLines = 1,
                 )
             }
-            if (actionLabel != null && onAction != null) {
-                TextButton(onClick = onAction) {
-                    Text(actionLabel, style = MaterialTheme.typography.labelMedium)
+            if (actions.isNotEmpty()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    actions.forEach { (label, onClick) ->
+                        TextButton(onClick = onClick) {
+                            Text(label, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                 }
             }
         }

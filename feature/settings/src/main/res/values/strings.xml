@@ -172,6 +172,7 @@
     <string name="agents_tip_title">Keys &amp; accounts connect in the terminal</string>
     <string name="agents_tip_body">API keys and OAuth accounts (Google AI Ultra, Claude, OpenAI, GitHub Copilot, Gemini) connect natively via Connect (/connect) inside OpenCode or each CLI — nothing to configure here.</string>
     <string name="agents_restart_opencode">Restart</string>
+    <string name="agents_update">Update</string>
     <string name="agents_install_update">Install / Update</string>
     <string name="agents_version_missing">not installed yet</string>
     <!-- Part 2: GitHub -->

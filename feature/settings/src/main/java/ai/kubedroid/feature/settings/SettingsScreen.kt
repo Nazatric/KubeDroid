@@ -6,6 +6,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,9 +21,9 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -507,7 +508,15 @@ private fun AppearanceContent(
 
     // ---- Part 2: terminal color theme (canvas defaults) ----
     SectionHeader(stringResource(R.string.appearance_theme_title))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    // Report bug 6a: at 360dp the three chips (Pure OLED / OpenCode
+    // Dark / Catppuccin) overflow a plain Row and clip — make the chip
+    // row horizontally scrollable so every label stays fully readable.
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         ThemeChip(
             label = stringResource(R.string.theme_opoled),
             selected = settings.terminalTheme == "oled",
