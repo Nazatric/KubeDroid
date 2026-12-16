@@ -123,6 +123,16 @@ class DesktopSessionTest {
         // line itself is asserted in the aptScript test above).
         assertTrue(text.contains("DesktopSession.aptScript()"))
         assertTrue(text.contains("onLine = { line -> _desktopStatus.value = line }"))
+        // The apt RESULT is checked: a failed install aborts start
+        // with the log tail — never a silent spawn of a broken desktop.
+        assertTrue(
+            "startDesktop must check the apt exit code",
+            text.contains("if (!apt.succeeded)"),
+        )
+        assertTrue(
+            "apt failure must surface as an honest error",
+            text.contains("desktop package install failed"),
+        )
     }
 
     @Test
@@ -185,6 +195,29 @@ class DesktopSessionTest {
             apt.contains("desktop package install FAILED"),
         )
         assertFalse("no silent swallow", apt.trimEnd().endsWith("|| true"))
+        // apt's OWN progress must reach the sheet: the install runs
+        // through tee (stdout → onLine → banner) while the rc file
+        // hands back the real exit code (POSIX sh has no pipefail).
+        assertTrue(
+            "apt output must tee to the caller, not just the log",
+            apt.contains("2>&1 | tee -a \"${'$'}LOG\""),
+        )
+        assertTrue(
+            "inner sh must record apt's exit code",
+            apt.contains("echo \\${'$'}? > /tmp/kubedroid-apt.rc"),
+        )
+        assertTrue(
+            "outer sh must READ the recorded exit code",
+            apt.contains(
+                "\"${'$'}(cat /tmp/kubedroid-apt.rc 2>/dev/null)\" = \"0\"",
+            ),
+        )
+        // xsetroot itself is detected: the pre-spawn left_ptr step is
+        // pointless when the binary is the only thing missing.
+        assertTrue(
+            "xsetroot must be a detected required binary",
+            DesktopSession.REQUIRED_BINARIES.contains("xsetroot"),
+        )
     }
 
     @Test

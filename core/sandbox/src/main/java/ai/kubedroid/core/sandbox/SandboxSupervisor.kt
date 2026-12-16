@@ -275,12 +275,29 @@ class SandboxSupervisor(private val paths: SandboxPaths) {
         // pre-launch package gate streams its progress lines into the
         // sheet status flow (never discarded; apt's own output appends
         // to /tmp/kubedroid-desktop.log).
-        runner.sh(
+        val apt = runner.sh(
             engine,
             DesktopSession.aptScript(),
             5 * 60_000,
             onLine = { line -> _desktopStatus.value = line },
         )
+        if (!apt.succeeded) {
+            // Report bug 1: an apt failure must surface HERE — never
+            // silently spawn a desktop that is missing its packages.
+            // diagnostics() carries the tail (apt's own error lines +
+            // the script's FAILED marker).
+            val aptTail = apt.diagnostics()
+            stopDesktop()
+            throw IOException(
+                buildString {
+                    append("desktop package install failed — see ${DesktopSession.LOG}")
+                    if (aptTail.isNotBlank()) {
+                        append("\n")
+                        append(aptTail)
+                    }
+                },
+            )
+        }
         // Report bug 1: a real left_ptr cursor BEFORE the session
         // spawns (never Xvfb `-nocursor`; the X server is already up
         // because the socket check passed).

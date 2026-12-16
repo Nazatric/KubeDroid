@@ -114,7 +114,10 @@ object DesktopSession {
             "else exec sh -c " + shellQuote(script()) + "; fi",
     )
 
-    /** Single-quote for the POSIX shell (the script contains none). */
+    /**
+     * Single-quote for the POSIX shell — escapes any embedded quotes
+     * (the feh fallback line carries `'#14161B'`).
+     */
     internal fun shellQuote(text: String): String = "'" + text.replace("'", "'\\''") + "'"
 
     /**
@@ -124,6 +127,10 @@ object DesktopSession {
     val REQUIRED_BINARIES = listOf(
         "openbox", "tint2", "pcmanfm", "lxterminal", "feh",
         "xdotool", "scrot", "dbus-run-session",
+        // The pre-spawn left_ptr cursor step needs xsetroot — without
+        // it in the detector, a rootfs missing only x11-xserver-utils
+        // would skip the install AND silently skip the cursor.
+        "xsetroot",
     )
 
     /** apt packages the session needs on top of CORE_PACKAGES. */
@@ -149,8 +156,12 @@ object DesktopSession {
         done
         if [ -n "${'$'}missing" ]; then
           echo "Installing Linux desktop packages (tint2, pcmanfm, lxterminal)..." | tee -a "${'$'}LOG"
-          if DEBIAN_FRONTEND=noninteractive apt-get update >> "${'$'}LOG" 2>&1 &&
-             DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ${'$'}PACKAGES >> "${'$'}LOG" 2>&1; then
+          # POSIX sh has no pipefail: apt's exit code comes back through
+          # a file while its progress lines stream LIVE to the caller
+          # (the sheet banner) and tee keeps the log copy honest.
+          rm -f /tmp/kubedroid-apt.rc
+          sh -c "DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ${'$'}PACKAGES; echo \${'$'}? > /tmp/kubedroid-apt.rc" 2>&1 | tee -a "${'$'}LOG"
+          if [ "${'$'}(cat /tmp/kubedroid-apt.rc 2>/dev/null)" = "0" ]; then
             echo "Linux desktop packages ready." | tee -a "${'$'}LOG"
           else
             echo "desktop package install FAILED (see ${'$'}LOG)" | tee -a "${'$'}LOG"
