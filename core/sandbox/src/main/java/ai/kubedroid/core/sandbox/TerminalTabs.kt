@@ -87,7 +87,7 @@ object TerminalTabs {
             "command -v codex >/dev/null 2>&1 || " +
                 "{ echo \"Installing Codex CLI (first run)...\"; npm install -g @openai/codex; }; " +
                 "exec codex",
-        ),
+        )
 
         // Report bug 6c: the OpenCode card's Update button — runs the
         // self-update VISIBLY in a real terminal tab, then relaunches.
@@ -96,12 +96,12 @@ object TerminalTabs {
             "echo \"Updating OpenCode...\"; " +
                 "opencode upgrade || echo \"opencode upgrade failed (kept current version)\"; " +
                 "exec opencode",
-        ),
+        )
 
         // Report bug 6b: Antigravity Install / Update — the exact
         // upstream installer runs visibly in this tab (no hidden
         // ViewModel script), then the CLI takes over the PTY.
-        TerminalTabKind.ANTIGRAVITY -> listOf("sh", "-lc", antigravityScript()),
+        TerminalTabKind.ANTIGRAVITY -> listOf("sh", "-lc", antigravityScript())
     }
 
     /**
