@@ -39,7 +39,7 @@ jobs:
           gradle testDebugUnitTest --stacktrace --console=plain > "$RUNNER_TEMP/gradle-tests.log" 2>&1
           status=$?
           if [ "$status" -ne 0 ]; then
-            detail="$( { grep -E '(^e:|^FAILURE:|^\* What went wrong:|^Execution failed|^> Task|^Could not|error:)' "$RUNNER_TEMP/gradle-tests.log" || true; tail -n 20 "$RUNNER_TEMP/gradle-tests.log"; } | tr '\n' ' ' | cut -c1-12000)"
+            detail="$( { grep -Ei '(^e:|^FAILURE:|^\* What went wrong:|^Execution failed|^> Task|^Could not|requires|minimum|compile.?sdk|aar metadata|error:|issue)' "$RUNNER_TEMP/gradle-tests.log" || true; tail -n 20 "$RUNNER_TEMP/gradle-tests.log"; } | tr '\n' ' ' | cut -c1-12000)"
             echo "::error title=Gradle unit tests failed::$detail"
           fi
           exit "$status"
