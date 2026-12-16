@@ -140,7 +140,7 @@ class DesktopSessionTest {
     @Test
     fun `shell quote survives embedded single quotes`() {
         val quoted = DesktopSession.shellQuote("echo 'hi'")
-        assertEquals("'echo '\\\\''hi'\\\\'''", quoted)
+        assertEquals("'echo '\\''hi'\\'''", quoted)
     }
 
     @Test
