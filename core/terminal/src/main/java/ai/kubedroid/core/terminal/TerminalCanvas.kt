@@ -194,18 +194,31 @@ fun TerminalCanvas(
                             scrollOffset = 0
                         }
                     }
-                    // Smart IME (device03:36): modal-list taps and
-                    // scrolling must NOT force the keyboard open — only
-                    // normal-shell taps and the prompt area (bottom
-                    // quarter, where OpenCode's input box lives) raise
-                    // it. The pinned ⌨ stays the instant toggle.
-                    val promptArea = grid.rows > 0 && row >= grid.rows * 3 / 4
-                    if (!mouseOn || promptArea) bridge.show()
+                    // Smart IME (device bugs 03:36 + report bug 2):
+                    // modal-list taps and scrolling must NOT force the
+                    // keyboard open. The policy: mouse tracking OFF, a
+                    // tap within 2 rows of the live cursor (OpenCode's
+                    // "Ask anything…" prompt sits ~48–65% height, right
+                    // at the cursor), or the strict bottom quarter.
+                    // Away-from-cursor list taps keep it closed; the
+                    // pinned ⌨ stays the instant toggle.
+                    if (TerminalLayout.shouldOpenIme(
+                            cursorRow = state.cursorRow,
+                            tappedRow = row,
+                            rows = grid.rows,
+                            mouseTrackingOn = mouseOn,
+                        )
+                    ) {
+                        bridge.show()
+                    }
                 }
                 view.onWheel = { sequence -> sendInput(sequence) }
                 view.onScrollCells = { cells ->
+                    // Natural mobile direction (device bug 7): positive
+                    // cells = finger UP = the view follows the content up
+                    // → scrollOffset (rows above the bottom) SHRINKS.
                     scrollOffset = TerminalLayout.clampScroll(
-                        scrollOffset + cells,
+                        scrollOffset - cells,
                         scrollbackRows,
                     )
                 }

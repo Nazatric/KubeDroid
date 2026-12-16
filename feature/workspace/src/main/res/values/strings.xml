@@ -79,10 +79,12 @@
     <string name="terminal_tab_claude">Claude Code</string>
     <string name="terminal_tab_codex">Codex</string>
     <string name="terminal_tab_shell">Ubuntu Shell</string>
+    <string name="terminal_tab_antigravity">Antigravity</string>
     <string name="terminal_pill_models">Models</string>
     <string name="terminal_pill_connect">Connect</string>
     <string name="terminal_pill_build">Build/Plan</string>
     <string name="terminal_pill_thinking">Thinking</string>
+    <string name="terminal_pill_thinking_hint">Cycled reasoning variant — single-variant models won\'t change</string>
     <string name="terminal_pill_commands">Commands</string>
     <string name="terminal_pill_sessions">Sessions</string>
     <string name="terminal_pill_attach">+Attach</string>

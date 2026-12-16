@@ -367,7 +367,11 @@ fun WorkspaceScreen(
                     .padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                TerminalTabKind.entries.forEach { kind ->
+                // OPENCODE_UPDATE is an action (visible upgrade run),
+                // not a launcher — keep it out of the quick-add picker.
+                TerminalTabKind.entries
+                    .filter { it != TerminalTabKind.OPENCODE_UPDATE }
+                    .forEach { kind ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -552,7 +556,11 @@ private fun WorkspaceDrawer(
             item {
                 DrawerSection(stringResource(R.string.drawer_agents))
             }
-            items(TerminalTabKind.entries.toList()) { kind ->
+            // Action-only kind: never a drawer launcher entry.
+            items(
+                TerminalTabKind.entries
+                    .filter { it != TerminalTabKind.OPENCODE_UPDATE },
+            ) { kind ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

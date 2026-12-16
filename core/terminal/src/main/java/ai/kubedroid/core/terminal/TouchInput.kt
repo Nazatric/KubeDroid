@@ -75,9 +75,12 @@ object TouchInput {
  *
  * A touch that never leaves [slopPx] is a tap (caller sends
  * [TouchInput.encodeTap]); once it leaves the slop circle, every
- * [cellHeightPx] of vertical travel emits one wheel notch in the travel
- * direction — momentum flings keep producing notches from residual velocity
- * until [onTouchUp].
+ * [cellHeightPx]/2 of vertical travel emits one wheel notch — 2–3
+ * notches per cell of finger travel (device bug 7: one notch per cell
+ * felt laggy). Direction is NATURAL mobile scrolling: finger UP emits
+ * wheel-down (`\x1b[<65;…M`), finger DOWN emits wheel-up (`\x1b[<64;…M`).
+ * Momentum flings keep producing notches from residual velocity until
+ * [onTouchUp].
  */
 class SwipeWheelEncoder(
     private val slopPx: Float = TouchInput.DEFAULT_TAP_SLOP_PX,
@@ -118,7 +121,7 @@ class SwipeWheelEncoder(
             if (dx * dx + dy * dy < slopPx * slopPx) return emptyList()
             travelling = true
         }
-        val delta = lastY - y // finger up → content up → wheel-up
+        val delta = lastY - y // finger up → natural scroll: content follows up → wheel-down
         lastX = x
         lastY = y
         if (cellHeightPx <= 0f) return emptyList()
@@ -135,14 +138,18 @@ class SwipeWheelEncoder(
         } else {
             1
         }
+        // Natural direction (device bug 7): finger UP = scroll down =
+        // SGR wheel-down (65); finger DOWN = scroll up = wheel-up (64).
+        // Threshold = half a cell → 2 notches per cell height.
+        val notch = cellHeightPx / 2f
         val notches = mutableListOf<String>()
-        while (distance >= cellHeightPx) {
-            distance -= cellHeightPx
-            TouchInput.encodeWheelUp(col, row)?.let(notches::add)
-        }
-        while (distance <= -cellHeightPx) {
-            distance += cellHeightPx
+        while (distance >= notch) {
+            distance -= notch
             TouchInput.encodeWheelDown(col, row)?.let(notches::add)
+        }
+        while (distance <= -notch) {
+            distance += notch
+            TouchInput.encodeWheelUp(col, row)?.let(notches::add)
         }
         return notches
     }

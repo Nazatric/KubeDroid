@@ -9,9 +9,10 @@ import org.junit.Test
  * Device P0 gate - real-touch click + scroll inside OpenCode:
  *  - a single tap at pixel (x, y) emits the EXACT 1-based SGR-1006
  *    press + release (\u001b [ <0;col;rowM then m) with zero delay;
- *  - a vertical drag past ~8 dp slop earns positioned wheel notches
- *    (\u001b [ <64;col;rowM up / \u001b [ <65;col;rowM down) in
- *    cellHeight increments at the cell under the finger.
+ *  - a vertical drag past ~8 dp slop earns positioned wheel notches at
+ *    half-cell increments (NATURAL direction, device bug 7: finger UP
+ *    = \u001b [ <65;col;rowM wheel-down, finger DOWN = \u001b [ <64;col;rowM
+ *    wheel-up) at the cell under the finger.
  * \u001b = kotlin unicode escape for the terminal control character.
  */
 class TouchGestureTest {
@@ -52,21 +53,22 @@ class TouchGestureTest {
     }
 
     @Test
-    fun `vertical drag past slop earns positioned wheel up and down`() {
+    fun `vertical drag past slop earns positioned natural wheel down and up`() {
         val d = dispatch()
         d.down(35f, 100f) // cell col4 / row6 (1-based)
 
         // Below slop: no notches yet.
         assertTrue(d.move(35f, 96f).isEmpty())
 
-        // Finger UP: delta +28 -> one wheel-up notch at the cell under
-        // the finger at emission time (y=72 -> row4, col4).
+        // Finger UP (natural scroll = wheel-DOWN, device bug 7): delta
+        // +28 at half-cell threshold (10px) -> TWO wheel-down notches at
+        // the cell under the finger (y=72 -> row4, col4).
         val up = d.move(35f, 72f)
-        assertEquals(listOf("\u001b[<64;4;4M"), up)
+        assertEquals(listOf("\u001b[<65;4;4M", "\u001b[<65;4;4M"), up)
 
-        // Finger DOWN from there: -28 -> one wheel-down at y=100 -> row6.
+        // Finger DOWN from there: -28 -> two wheel-UP notches at y=100 -> row6.
         val down = d.move(35f, 100f)
-        assertEquals(listOf("\u001b[<65;4;6M"), down)
+        assertEquals(listOf("\u001b[<64;4;6M", "\u001b[<64;4;6M"), down)
 
         // After the gesture the touch is no longer a tap.
         assertFalse(d.up())
@@ -76,8 +78,15 @@ class TouchGestureTest {
     fun `legacy dispatch without grid metrics keeps the origin cell`() {
         val d = TouchDispatch(slopPx = 8f, cellHeightPx = cellH)
         d.down(50f, 100f)
-        val notches = d.move(50f, 60f) // -40px = -2 cells
-        assertEquals(listOf("\u001b[<64;1;1M", "\u001b[<64;1;1M"), notches)
+        val notches = d.move(50f, 60f) // finger up -40px -> 4 half-cell notches
+        // Natural direction: finger UP -> wheel-down (65).
+        assertEquals(
+            listOf(
+                "\u001b[<65;1;1M", "\u001b[<65;1;1M",
+                "\u001b[<65;1;1M", "\u001b[<65;1;1M",
+            ),
+            notches,
+        )
     }
 
     @Test

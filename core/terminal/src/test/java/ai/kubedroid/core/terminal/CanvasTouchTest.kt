@@ -40,9 +40,10 @@ class CanvasTouchTest {
         dispatch.down(100f, 100f)
         val notches = dispatch.move(100f, 60f) // 40px up > slop
         assertFalse(dispatch.up())
-        // Wheel-up notches for the SGR path (encodeWheelUp = \x1b[<64;…M).
+        // Natural direction (device bug 7): finger UP = wheel-down
+        // notches for the SGR path (encodeWheelDown = \x1b[<65;…M).
         assertTrue(notches.isNotEmpty())
-        assertTrue(notches.all { it.contains("<64;") })
+        assertTrue(notches.all { it.contains("<65;") })
     }
 
     @Test
@@ -78,7 +79,8 @@ class CanvasTouchTest {
         // 0.6 + 0.6 cells = exactly one notch, remainder carried.
         assertEquals(0, feed.feed(9.6f))
         assertEquals(1, feed.feed(9.6f))
-        // Sign-preserving: finger down → negative cells (wheel-down).
+        // Sign-preserving: finger down -> negative cells (encoder maps
+        // negative travel to wheel-UP, natural direction).
         assertEquals(-1, feed.feed(-32f))
         // Partial travel past the carried remainder stays carried (no loss).
         assertEquals(0, feed.feed(7.9f))

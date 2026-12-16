@@ -35,35 +35,37 @@ class SwipeWheelEncoderTest {
     }
 
     @Test
-    fun `vertical swipe emits one wheel-up notch per cell travelled up`() {
+    fun `finger-up swipe emits natural wheel-down notches at half-cell steps`() {
         val e = encoder(cellHeight = 20f, slop = 16f)
         e.onTouchDown(0f, 100f)
-        val notches = e.onTouchMove(0f, 0f) // finger up 100px → 5 cells
-        assertEquals(5, notches.size)
-        assertTrue(notches.all { it == "\u001b[<64;1;1M" })
+        val notches = e.onTouchMove(0f, 0f) // finger up 100px -> 10 half-cells
+        assertEquals(10, notches.size)
+        // Natural mobile direction (device bug 7): finger UP = wheel-down.
+        assertTrue(notches.all { it == "\u001b[<65;1;1M" })
         assertNull(e.onTouchUp())
     }
 
     @Test
-    fun `swipe downward emits wheel-down notches`() {
+    fun `finger-down swipe emits wheel-up notches at half-cell steps`() {
         val e = encoder(cellHeight = 20f, slop = 16f)
         e.onTouchDown(0f, 0f)
-        val notches = e.onTouchMove(0f, 60f) // finger down 60px → 3 cells
-        assertEquals(3, notches.size)
-        assertTrue(notches.all { it == "\u001b[<65;1;1M" })
+        val notches = e.onTouchMove(0f, 60f) // finger down 60px -> 6 half-cells
+        assertEquals(6, notches.size)
+        assertTrue(notches.all { it == "\u001b[<64;1;1M" })
     }
 
     @Test
     fun `partial cells accumulate across moves until the next notch`() {
         val e = encoder(cellHeight = 20f, slop = 16f)
         e.onTouchDown(0f, 100f)
-        // 15px from down-point: inside the 16px slop → no notches yet
+        // 15px from down-point: inside the 16px slop -> no notches yet
         assertTrue(e.onTouchMove(0f, 85f).isEmpty())
-        // Break the slop circle: the whole 40px of travel counts → 2 notches
-        assertEquals(2, e.onTouchMove(0f, 60f).size)
-        // +10px → below one cell → nothing
-        assertTrue(e.onTouchMove(0f, 50f).isEmpty())
-        // +10px more → exactly one cell → one notch
+        // Break the slop circle: the whole 40px of travel counts ->
+        // half-cell threshold (10px) = 4 wheel-down notches (finger up)
+        assertEquals(4, e.onTouchMove(0f, 60f).size)
+        // +10px more -> exactly one half-cell -> one notch
+        assertEquals(1, e.onTouchMove(0f, 50f).size)
+        // +10px more -> one more notch (no distance is ever lost)
         assertEquals(1, e.onTouchMove(0f, 40f).size)
     }
 

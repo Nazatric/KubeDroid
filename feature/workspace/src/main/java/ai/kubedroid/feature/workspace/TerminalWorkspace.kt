@@ -101,8 +101,10 @@ internal fun TerminalWorkspace(
 
     val labels = mapOf(
         TerminalTabKind.OPENCODE to labelFor(TerminalTabKind.OPENCODE),
+        TerminalTabKind.OPENCODE_UPDATE to labelFor(TerminalTabKind.OPENCODE),
         TerminalTabKind.CLAUDE to labelFor(TerminalTabKind.CLAUDE),
         TerminalTabKind.CODEX to labelFor(TerminalTabKind.CODEX),
+        TerminalTabKind.ANTIGRAVITY to labelFor(TerminalTabKind.ANTIGRAVITY),
         TerminalTabKind.UBUNTU_SHELL to labelFor(TerminalTabKind.UBUNTU_SHELL),
     )
     // Default landing tab: OpenCode, once the engine is attached.
@@ -212,12 +214,37 @@ internal fun TerminalWorkspace(
                     QuickPill.SESSIONS -> QuickBarKeys.SESSIONS
                     else -> return
                 }
-                // Wipe leftover IME text FIRST — otherwise a stale
-                // buffer flushes after the injection and the TUI gets
-                // the command twice (device bug 00:12: `/connect`
-                // double-typed into the Connect dialog's Search).
-                inputBridge.clearPendingInput()
-                scope.launch { runCatching { session.writeText(sequence) } }
+                // Modal guard (device bug 4): Connect / Models /
+                // Sessions clear the IME buffer, send Esc first with a
+                // ~40ms pause, then the real sequence — a literal
+                // `/connect` can never land inside an already-open
+                // modal. Every pill still wipes stale IME text first
+                // (device bug 00:12: `/connect` double-typed into the
+                // Connect dialog's Search).
+                val guard = pill == QuickPill.MODELS ||
+                    pill == QuickPill.CONNECT ||
+                    pill == QuickPill.SESSIONS
+                scope.launch {
+                    runCatching {
+                        QuickBarKeys.dispatch(
+                            sequence = sequence,
+                            guard = guard,
+                            clearIme = { inputBridge.clearPendingInput() },
+                            write = { session.writeText(it) },
+                            pause = { delay(it) },
+                        )
+                    }
+                }
+                if (pill == QuickPill.THINKING) {
+                    // `variant.cycle` (Ctrl+T) is a silent no-op when
+                    // the model ships a single variant — say so out
+                    // loud instead of a dead button (device bug 5).
+                    android.widget.Toast.makeText(
+                        context,
+                        context.getString(R.string.terminal_pill_thinking_hint),
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }
             }
         }
     }
@@ -430,18 +457,22 @@ private fun readCapped(resolver: ContentResolver, uri: Uri, cap: Long): ByteArra
 @Composable
 internal fun labelFor(kind: TerminalTabKind): String = stringResource(
     when (kind) {
-        TerminalTabKind.OPENCODE -> R.string.terminal_tab_opencode
+        TerminalTabKind.OPENCODE,
+        TerminalTabKind.OPENCODE_UPDATE -> R.string.terminal_tab_opencode
         TerminalTabKind.CLAUDE -> R.string.terminal_tab_claude
         TerminalTabKind.CODEX -> R.string.terminal_tab_codex
+        TerminalTabKind.ANTIGRAVITY -> R.string.terminal_tab_antigravity
         TerminalTabKind.UBUNTU_SHELL -> R.string.terminal_tab_shell
     },
 )
 
 /** Brand icon per tab kind (top bar pills + drawer rows). */
 internal fun iconFor(kind: TerminalTabKind): Int = when (kind) {
-    TerminalTabKind.OPENCODE -> DesignR.drawable.brand_opencode
+    TerminalTabKind.OPENCODE,
+    TerminalTabKind.OPENCODE_UPDATE -> DesignR.drawable.brand_opencode
     TerminalTabKind.CLAUDE -> DesignR.drawable.brand_claude
     TerminalTabKind.CODEX -> DesignR.drawable.brand_openai
+    TerminalTabKind.ANTIGRAVITY -> DesignR.drawable.brand_antigravity
     TerminalTabKind.UBUNTU_SHELL -> DesignR.drawable.terminal
 }
 

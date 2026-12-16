@@ -77,6 +77,39 @@ object QuickBarKeys {
     fun slashCommand(command: String): String =
         if (command.startsWith("/")) command + ENTER else "/$command$ENTER"
 
+    /** Pause between the modal-guard Esc and the real sequence. */
+    const val MODAL_GUARD_PAUSE_MS = 40L
+
+    /**
+     * Quick-bar pill dispatch (device bug 4: Connect typed a literal
+     * `/connect` into the already-open modal's Search box):
+     *
+     *  1. the IME bridge buffer is ALWAYS cleared first (stale text
+     *     must never flush after the injection), then
+     *  2. guarded sequences (Connect / Models / Sessions — slash and
+     *     leader chords alike) send [ESC], pause [MODAL_GUARD_PAUSE_MS]
+     *     ms so the TUI can close any open modal, and only then write
+     *     the real sequence — a modal can never receive the raw
+     *     `/connect` text itself;
+     *  3. unguarded sequences go straight through.
+     */
+    suspend fun dispatch(
+        sequence: String,
+        guard: Boolean,
+        clearIme: () -> Unit,
+        write: suspend (String) -> Unit,
+        pause: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) },
+    ) {
+        clearIme()
+        if (!guard) {
+            write(sequence)
+            return
+        }
+        write(ESC)
+        pause(MODAL_GUARD_PAUSE_MS)
+        write(sequence)
+    }
+
     /** Picks the arrow encoding for the emulator's cursor-key mode. */
     fun arrow(direction: Char, applicationMode: Boolean): String? = when (direction) {
         'u' -> if (applicationMode) APP_ARROW_UP else ARROW_UP

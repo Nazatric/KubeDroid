@@ -221,12 +221,13 @@ class TerminalCanvasView(context: Context) : View(context) {
                     lastRawY = event.y
                     if (cells != 0) {
                         if (altScreen) {
-                            // Alt screen without mouse tracking: the TUI
-                            // scrolls with Up/Down arrows (device gate).
+                            // Natural direction (device bug 7): positive
+                            // cells = finger UP = view later content →
+                            // Down arrow; finger DOWN → Up arrow.
                             if (cells > 0) {
-                                repeat(cells) { onWheel?.invoke(ARROW_UP) }
+                                repeat(cells) { onWheel?.invoke(ARROW_DOWN) }
                             } else {
-                                repeat(-cells) { onWheel?.invoke(ARROW_DOWN) }
+                                repeat(-cells) { onWheel?.invoke(ARROW_UP) }
                             }
                         } else {
                             onScrollCells?.invoke(cells)
@@ -259,7 +260,8 @@ class TerminalCanvasView(context: Context) : View(context) {
                 } else {
                     // Screen-space velocity: finger flings up → negative →
                     // OverScroller moves currY down-negative → computeScroll
-                    // delta (prev - curr) positive = wheel-up/older rows.
+                    // delta (prev - curr) positive = finger-up momentum
+                    // (natural: view later content, device bug 7).
                     if (kotlin.math.abs(velocity.velocity) >= minFlingPxPerSec) {
                         startFling(velocity.velocity.toInt())
                     }
@@ -307,17 +309,20 @@ class TerminalCanvasView(context: Context) : View(context) {
             if (delta != 0) {
                 val cells = feed().feed(delta.toFloat())
                 if (mouseReporting) {
+                    // Natural direction (device bug 7): positive cells =
+                    // finger-up momentum → wheel-down (65), and the
+                    // mirror for finger-down → wheel-up (64).
                     if (cells > 0) {
                         repeat(cells) {
                             onWheel?.invoke(
-                                TouchInput.encodeWheelUp(lastTouchCol, lastTouchRow)
+                                TouchInput.encodeWheelDown(lastTouchCol, lastTouchRow)
                                     ?: return@repeat,
                             )
                         }
                     } else if (cells < 0) {
                         repeat(-cells) {
                             onWheel?.invoke(
-                                TouchInput.encodeWheelDown(lastTouchCol, lastTouchRow)
+                                TouchInput.encodeWheelUp(lastTouchCol, lastTouchRow)
                                     ?: return@repeat,
                             )
                         }
@@ -325,9 +330,9 @@ class TerminalCanvasView(context: Context) : View(context) {
                 } else if (cells != 0) {
                     if (altScreen) {
                         if (cells > 0) {
-                            repeat(cells) { onWheel?.invoke(ARROW_UP) }
+                            repeat(cells) { onWheel?.invoke(ARROW_DOWN) }
                         } else {
-                            repeat(-cells) { onWheel?.invoke(ARROW_DOWN) }
+                            repeat(-cells) { onWheel?.invoke(ARROW_UP) }
                         }
                     } else {
                         onScrollCells?.invoke(cells)

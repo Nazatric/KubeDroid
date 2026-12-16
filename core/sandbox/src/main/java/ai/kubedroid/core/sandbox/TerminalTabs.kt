@@ -4,8 +4,15 @@ import ai.kubedroid.core.terminal.TerminalSession
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicLong
 
-/** Kinds of terminal tab the quick-add menu can open. */
-enum class TerminalTabKind { OPENCODE, CLAUDE, CODEX, UBUNTU_SHELL }
+/**
+ * Kinds of terminal tab the quick-add menu can open.
+ *
+ * [OPENCODE_UPDATE] is an ACTION tab (visible `opencode upgrade` run),
+ * never a launcher — the picker and drawer filter it out. [ANTIGRAVITY]
+ * is the report's working Install / Update entry (curl install script
+ * runs visibly in the tab, device report bug 6b).
+ */
+enum class TerminalTabKind { OPENCODE, OPENCODE_UPDATE, CLAUDE, CODEX, ANTIGRAVITY, UBUNTU_SHELL }
 
 /**
  * Opens terminal tabs inside the ONE guest session (M6 lease: no second
@@ -65,7 +72,7 @@ object TerminalTabs {
         return session
     }
 
-    private fun argvFor(kind: TerminalTabKind): List<String> = when (kind) {
+    internal fun argvFor(kind: TerminalTabKind): List<String> = when (kind) {
         TerminalTabKind.UBUNTU_SHELL -> listOf("sh", "-l")
 
         // Free no-login models are on by default; the TUI owns /connect.
@@ -80,8 +87,33 @@ object TerminalTabs {
             "command -v codex >/dev/null 2>&1 || " +
                 "{ echo \"Installing Codex CLI (first run)...\"; npm install -g @openai/codex; }; " +
                 "exec codex",
-        )
+        ),
+
+        // Report bug 6c: the OpenCode card's Update button — runs the
+        // self-update VISIBLY in a real terminal tab, then relaunches.
+        TerminalTabKind.OPENCODE_UPDATE -> listOf(
+            "sh", "-lc",
+            "echo \"Updating OpenCode...\"; " +
+                "opencode upgrade || echo \"opencode upgrade failed (kept current version)\"; " +
+                "exec opencode",
+        ),
+
+        // Report bug 6b: Antigravity Install / Update — the exact
+        // upstream installer runs visibly in this tab (no hidden
+        // ViewModel script), then the CLI takes over the PTY.
+        TerminalTabKind.ANTIGRAVITY -> listOf("sh", "-lc", antigravityScript()),
     }
+
+    /**
+     * The Antigravity install/update script (report bug 6b): pinned
+     * upstream URL, streamed straight into `bash` inside the visible
+     * tab, progress echoed first so the user sees why the tab pauses.
+     */
+    internal fun antigravityScript(): String = listOf(
+        "echo \"Installing / updating Antigravity CLI...\"",
+        "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+        "exec agy",
+    ).joinToString("\n")
 
     private fun claudeScript(): String {
         val asset = SandboxAssets.CLAUDE_ASSET

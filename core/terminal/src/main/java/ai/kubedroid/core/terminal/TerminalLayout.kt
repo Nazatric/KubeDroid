@@ -1,5 +1,6 @@
 package ai.kubedroid.core.terminal
 
+import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
@@ -85,6 +86,35 @@ object TerminalLayout {
     fun clampScroll(offset: Int, scrollbackRows: Int): Int {
         val max = scrollbackRows.coerceAtLeast(0)
         return offset.coerceIn(0, max)
+    }
+
+    /**
+     * Smart IME policy (device bug 2): the hidden keyboard must open
+     * for taps that actually aim at the cursor/composer — OpenCode's
+     * "Ask anything…" prompt sits ~48–65% of the grid height, which the
+     * old bottom-quarter-only heuristic never reached — and must stay
+     * CLOSED for modal-list taps far away from the cursor.
+     *
+     * Opens when:
+     *  - mouse tracking is OFF (the keyboard IS the input path), or
+     *  - the tap lands within 2 rows of the live cursor (composer
+     *    vicinity — `cursorRow == tappedRow` opens), or
+     *  - the tap is in the strict bottom quarter (`tappedRow >
+     *    rows * 3 / 4`; the boundary row itself is NOT enough, so an
+     *    away-from-cursor list tap at exactly 75% stays closed).
+     *
+     * The pinned ⌨ pill bypasses this policy (instant toggle).
+     */
+    fun shouldOpenIme(
+        cursorRow: Int,
+        tappedRow: Int,
+        rows: Int,
+        mouseTrackingOn: Boolean,
+    ): Boolean {
+        if (!mouseTrackingOn) return true
+        if (rows <= 0) return true
+        if (abs(tappedRow - cursorRow) <= 2) return true
+        return tappedRow > rows * 3 / 4
     }
 }
 

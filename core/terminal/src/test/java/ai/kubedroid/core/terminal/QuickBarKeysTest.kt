@@ -52,6 +52,76 @@ class QuickBarKeysTest {
     }
 
     @Test
+    fun `connect dispatch clears the ime buffer and esc-guards the sequence`() {
+        // Device bug 4: a literal `/connect` leaked into the already-
+        // open modal's Search box. The plan must be: clear IME state,
+        // Esc first, ~40ms pause, THEN the real sequence.
+        val events = mutableListOf<String>()
+        kotlinx.coroutines.runBlocking {
+            QuickBarKeys.dispatch(
+                sequence = QuickBarKeys.slashCommand("connect"),
+                guard = true,
+                clearIme = { events.add("clear-ime") },
+                write = { events.add("write:$it") },
+                pause = { events.add("pause:$it") },
+            )
+        }
+        assertEquals(
+            listOf("clear-ime", "write:\u001b", "pause:40", "write:/connect\r"),
+            events,
+        )
+    }
+
+    @Test
+    fun `guarded leader sequences esc first — never the raw chord alone`() {
+        val events = mutableListOf<String>()
+        kotlinx.coroutines.runBlocking {
+            QuickBarKeys.dispatch(
+                sequence = QuickBarKeys.MODELS,
+                guard = true,
+                clearIme = { events.add("clear-ime") },
+                write = { events.add("write:$it") },
+                pause = { events.add("pause:$it") },
+            )
+        }
+        assertEquals(
+            listOf("clear-ime", "write:\u001b", "pause:40", "write:\u0018m"),
+            events,
+        )
+    }
+
+    @Test
+    fun `unguarded dispatch still clears ime then writes straight through`() {
+        val events = mutableListOf<String>()
+        kotlinx.coroutines.runBlocking {
+            QuickBarKeys.dispatch(
+                sequence = QuickBarKeys.THINKING,
+                guard = false,
+                clearIme = { events.add("clear-ime") },
+                write = { events.add("write:$it") },
+                pause = { events.add("pause:$it") },
+            )
+        }
+        assertEquals(listOf("clear-ime", "write:\u0014"), events)
+    }
+
+    @Test
+    fun `thinking pill dispatch sends exactly the pinned ctrl+t byte`() {
+        val written = mutableListOf<String>()
+        kotlinx.coroutines.runBlocking {
+            QuickBarKeys.dispatch(
+                sequence = QuickBarKeys.THINKING,
+                guard = false,
+                clearIme = {},
+                write = { written.add(it) },
+                pause = {},
+            )
+        }
+        assertEquals(listOf("\u0014"), written)
+        assertEquals("\u0014", QuickBarKeys.THINKING)
+    }
+
+    @Test
     fun `control keys are single bytes`() {
         assertEquals("\u001b", QuickBarKeys.ESC)
         assertEquals("\u0003", QuickBarKeys.CTRL_C)
