@@ -12,7 +12,7 @@ val releaseSigningReady = listOf(releaseStorePath, releaseStorePassword, release
 
 android {
     namespace = "dev.nazatric.kubedroid"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "dev.nazatric.kubedroid"
