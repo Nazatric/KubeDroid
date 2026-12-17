@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.dp
 import com.adamglin.phosphoricons.RegularGroup
 import com.adamglin.phosphoricons.regular.ArrowClockwise
 import com.adamglin.phosphoricons.regular.ChatTeardrop
+import com.adamglin.phosphoricons.regular.Cpu
 import com.adamglin.phosphoricons.regular.Check
 import com.adamglin.phosphoricons.regular.FolderSimple
 import com.adamglin.phosphoricons.regular.GearSix
@@ -35,6 +36,7 @@ object WorkspaceIcons {
     val X: ImageVector = RegularGroup.X
     val ChatsTeardrop: ImageVector = RegularGroup.ChatTeardrop
     val TerminalWindow: ImageVector = RegularGroup.TerminalWindow
+    val Cpu: ImageVector = RegularGroup.Cpu
     val Monitor: ImageVector = RegularGroup.Monitor
     val PaperPlaneRight: ImageVector = RegularGroup.PaperPlaneRight
     val ArrowClockwise: ImageVector = RegularGroup.ArrowClockwise

@@ -31,6 +31,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.9.3'
+      - name: Prepare ARM64 Linux runtime files
+        run: bash scripts/prepare-runtime-binaries.sh
       - name: Run unit tests
         run: |
           set +e
@@ -71,6 +73,21 @@ jobs:
           gradle assembleRelease --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/gradle-release.log"
           exit_code=${PIPESTATUS[0]}
           exit "$exit_code"
+      - name: Verify Linux runtime files in release APK
+        if: steps.signing.outputs.available == 'true'
+        shell: bash
+        run: |
+          apk="app/build/outputs/apk/release/app-release.apk"
+          unzip -l "$apk" | grep -F 'lib/arm64-v8a/libproot.so'
+          unzip -l "$apk" | grep -F 'lib/arm64-v8a/libproot_loader.so'
+          unzip -l "$apk" | grep -F 'lib/arm64-v8a/libshroot_cli.so'
+          unzip -l "$apk" | grep -F 'lib/arm64-v8a/libshroot.so'
+          for helper in image run supervisor bootstrap service; do
+            unzip -l "$apk" | grep -F "lib/arm64-v8a/libshroot_guest_${helper}.so"
+          done
+          unzip -l "$apk" | grep -F 'lib/arm64-v8a/libkubedroid_pty.so'
+          unzip -l "$apk" | grep -F 'assets/third-party/proot/COPYING'
+          unzip -l "$apk" | grep -F 'assets/third-party/shroot/LICENSE'
       - name: Verify release APK signature
         if: steps.signing.outputs.available == 'true'
         shell: bash
@@ -84,7 +101,7 @@ jobs:
         if: steps.signing.outputs.available == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: kubedroid-phase03-arm64-signed-apk
+          name: kubedroid-phase04-arm64-signed-apk
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 14
@@ -95,11 +112,26 @@ jobs:
           gradle assembleDebug --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/gradle-debug.log"
           exit_code=${PIPESTATUS[0]}
           exit "$exit_code"
+      - name: Verify Linux runtime files in debug APK
+        if: steps.signing.outputs.available != 'true'
+        shell: bash
+        run: |
+          apk="app/build/outputs/apk/debug/app-debug.apk"
+          unzip -l "$apk" | grep -F 'lib/arm64-v8a/libproot.so'
+          unzip -l "$apk" | grep -F 'lib/arm64-v8a/libproot_loader.so'
+          unzip -l "$apk" | grep -F 'lib/arm64-v8a/libshroot_cli.so'
+          unzip -l "$apk" | grep -F 'lib/arm64-v8a/libshroot.so'
+          for helper in image run supervisor bootstrap service; do
+            unzip -l "$apk" | grep -F "lib/arm64-v8a/libshroot_guest_${helper}.so"
+          done
+          unzip -l "$apk" | grep -F 'lib/arm64-v8a/libkubedroid_pty.so'
+          unzip -l "$apk" | grep -F 'assets/third-party/proot/COPYING'
+          unzip -l "$apk" | grep -F 'assets/third-party/shroot/LICENSE'
       - name: Upload debug fallback APK
         if: steps.signing.outputs.available != 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: kubedroid-phase03-arm64-debug-apk
+          name: kubedroid-phase04-arm64-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
@@ -107,8 +139,24 @@ jobs:
         if: failure()
         shell: bash
         run: |
+          python3 - <<'PY'
+          import glob
+          import xml.etree.ElementTree as ET
+          for report in glob.glob("**/build/test-results/testDebugUnitTest/*.xml", recursive=True):
+              root = ET.parse(report).getroot()
+              for case in root.findall(".//testcase"):
+                  for failure in list(case.findall("failure")) + list(case.findall("error")):
+                      message = failure.get("message", "").splitlines()[0:1]
+                      print(f"::error title=JVM test failure::{case.get('classname')}.{case.get('name')}: {' '.join(message)}")
+                      details = (failure.text or "").strip().splitlines()
+                      for line in details[:20]:
+                          print(f"::error title=JVM test detail::{line}")
+          PY
           for log in "$RUNNER_TEMP/gradle-test.log" "$RUNNER_TEMP/gradle-release.log" "$RUNNER_TEMP/gradle-debug.log"; do
             if [[ -f "$log" ]]; then
+              tail -n 100 "$log" | while IFS= read -r line; do
+                echo "::error title=Gradle test log::$line"
+              done
               grep -E '^(e:|w:|\* What went wrong:|Execution failed for task|FAILURE:|Cause [0-9]+:|> (Could not|A problem|Execution|No matching|Compilation|Unresolved)|.*Could not resolve|.*Could not (GET|HEAD)|.*No matching variant|.*Failed to resolve|.*repo\.maven|.*UnknownHost|.*timed out|.*Connection refused|.*status code|.*PKIX|.*Caused by:|.*Unresolved reference|.*Compilation error|.*\.kt:[0-9]+:[0-9]+: error:)' "$log" | tail -n 60 | while IFS= read -r line; do
                 echo "::error title=Gradle diagnostics::$line"
               done
