@@ -154,6 +154,17 @@ jobs:
                       for line in details[:20]:
                           print(f"::error title=JVM test detail::{line}")
           PY
+          python3 - <<'PY'
+          import os, re
+          for name in ("gradle-test.log", "gradle-release.log", "gradle-debug.log"):
+              path = os.path.join(os.environ["RUNNER_TEMP"], name)
+              if not os.path.isfile(path):
+                  continue
+              lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+              hits = [i for i, line in enumerate(lines) if re.search(r"(?i)(^e:|error:|exception|failure:|failed|could not|unresolved|compilation|no matching|not found)", line)]
+              for i in hits[:35]:
+                  print(f"::error title=Gradle failure detail::{i + 1}: {lines[i][:700]}")
+          PY
           for log in "$RUNNER_TEMP/gradle-test.log" "$RUNNER_TEMP/gradle-release.log" "$RUNNER_TEMP/gradle-debug.log"; do
             if [[ -f "$log" ]]; then
               tail -n 100 "$log" | while IFS= read -r line; do
