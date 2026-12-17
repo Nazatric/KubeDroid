@@ -2,7 +2,7 @@
 
 ## Current handoff
 
-- **Phase:** 5 of 15 — implementation is underway on `arena/6c825fae-kubedroid`; PR #5 was merged into `main` at `33c47a0`, and this active branch was fast-forwarded to that commit before Phase 5 work began.
+- **Phase:** 5 of 15 — implementation complete and CI-verified on `arena/6c825fae-kubedroid`; PR #5 was merged into `main` at `33c47a0`, and this active branch was fast-forwarded to that commit before Phase 5 work began.
 - **Phase 4 verification:** PR #5 passed quality and Android CI in run `50059211058`; signed artifact `kubedroid-phase04-arm64-signed-apk` was confirmed uploaded (22,035,317 bytes). No on-device Linux/UI smoke test was run.
 - **Phase 1 status:** merged to `main` by PR #2; its gate passed in run `49892292357`.
 - **Phase 2 status:** merged to `main` by PR #3 at `de54a31`; its `unslop-gate`, JVM tests, signed ARM64 build, signature verification, and artifact upload passed in run `50011298714`.
@@ -13,7 +13,7 @@
 - **Version:** Phase 5 targets app version code `5`, version name `0.5.0-alpha`; ARM64 (`arm64-v8a`) only; minification and resource shrinking remain disabled.
 - **SDK / toolchain:** AGP 9.5.3, Kotlin 2.4.21 + Compose compiler plugin, Gradle 9.9.3, Java 17, compile SDK 37 extension 1, target SDK 36, min SDK 26.
 - **Design dependencies:** Phosphor artifact 1.0.0; Phosphor `RegularGroup.ArrowLeft` and `RegularGroup.GitBranch` were checked in upstream source for the planned vocabulary; this implementation reuses existing `WorkspaceIcons` and adds no icon dependency.
-- **CI:** `.github/workflows/android-ci.yml` retains `unslop-anything@v4.0.0`, runtime preparation, JVM tests, APK binary checks, signed release/debug fallback, `apksigner verify`, and artifact upload. Phase 5 artifact names are `kubedroid-phase05-arm64-signed-apk` and `kubedroid-phase05-arm64-debug-apk`. Phase 5 CI and artifact are not verified yet; do not mark the phase complete until both required checks pass and the artifact is confirmed.
+- **CI:** `.github/workflows/android-ci.yml` retains `unslop-anything@v4.0.0`, runtime preparation, JVM tests, APK binary checks, signed release/debug fallback, `apksigner verify`, and artifact upload. Phase 5 artifact names are `kubedroid-phase05-arm64-signed-apk` and `kubedroid-phase05-arm64-debug-apk`. PR #6 checks passed in run `50103383369`: design/code quality gate and Android tests/ARM64 APK. Signed artifact `kubedroid-phase05-arm64-signed-apk` is confirmed uploaded (22,109,721 bytes; SHA-256 `25f19b44b57afdc5b52c5eba8344297e5e3386b8ffb7be21779ebfd8a7a15e3d`).
 
 ## Module graph
 
@@ -70,7 +70,7 @@ WorkspaceTheme(darkTheme = true) {
 - The Phase 4 workflow preserved PRoot/Shroot preparation, runtime/APK binary checks, Android tests, signed APK verification, and artifact upload. Run `50059211058` passed; uploaded signed artifact `kubedroid-phase04-arm64-signed-apk` (22,035,317 bytes).
 - Runtime work is documented above in the module map and Phase 4 history. No on-device smoke test was performed.
 
-## Phase 5 implementation status (verification pending)
+## Phase 5 implementation status (CI verified; PR open)
 
 - App version is `5` / `0.5.0-alpha`; optional OAuth Device Flow client ID can be supplied as Gradle property `githubOAuthClientId` or environment variable `GITHUB_OAUTH_CLIENT_ID`. Pasted-token sign-in remains available without it.
 - `:core-agent`: `ProjectWorkspace.kt` provides private `filesDir/workspace/projects` storage, safe project/file paths, browsing, bounded UTF-8 editing, and language hints; `WorkspaceGit.kt` exposes HTTPS clone, init/status/diff/add/commit/pull/push and a command-executor seam. `WorkspaceStateStore.kt` now persists `activeProjectName` compatibly. Tests cover path containment, Git metadata filtering, language hints, Git command args/URL validation, and active-project persistence.
@@ -79,8 +79,8 @@ WorkspaceTheme(darkTheme = true) {
 - `:app`: `ProjectWorkspaceSheet.kt` adds project create/clone, file list/edit, syntax coloring, Git status/diff/init/commit/pull/push and export; `ProjectArchive.kt` exports a project ZIP without `.git`; `LinuxCommandRunner.kt` runs bounded commands inside installed Linux; `LinuxGitCommandExecutor.kt` executes Git through it and uses a temporary askpass helper plus process-scoped credentials, never remote URLs or Git config. `GitHubTokenStore.kt` uses Android KeyStore AES/GCM; `GitHubApi.kt` implements pasted-token verification and optional GitHub Device Flow; `GitHubSignInDialog.kt` exposes both. `MainActivity.kt` adds drawer entry points, ZIP export through the system save picker, active-project launch cwd, restart confirmation for project/shell switches, IME dismissal on Screen, and non-overlapping dock transitions. `LinuxSettingsSheet.kt` adds filled active shell state.
 - Credential/error policy: tokens are encrypted at rest; token values are never persisted to remotes or `.git/config` and are redacted from Git errors. Git HTTPS clone URLs with user info/query/fragment are rejected.
 - Phase boundary remains: no AI installers/providers, ACP/MCP, worktrees, GUI preview, or sandbox features.
-- Local verification to date: `git diff --check` and TOML parsing pass. This sandbox has no Java/Gradle toolchain, so Kotlin/JVM compilation and Android assembly have not yet run. CI status and Phase 5 artifact are pending; no on-device smoke test was performed.
-- PR #6 against `main` is not open yet. Fix any CI findings, push only this branch, open PR #6, then wait for both required CI jobs and confirm the artifact before marking Phase 5 complete.
+- Local checks: `git diff --check`, TOML parsing, and Android XML parsing passed; the sandbox has no Java/Gradle toolchain. GitHub Actions run `50103383369` passed both required PR checks, compiled and ran JVM tests, assembled the ARM64 signed APK, verified APK runtime contents and signature, and uploaded the artifact listed above. No on-device smoke test was performed.
+- PR #6 is open against `main` and mergeable: https://github.com/Nazatric/KubeDroid/pull/6. Phase 5 is complete per its CI/artifact gate; PR remains open for review.
 
 ## Phase checklist
 
@@ -88,7 +88,7 @@ WorkspaceTheme(darkTheme = true) {
 - [x] Phase 2 — Foreground service and process lifecycle, IPC, persistence, UI controls, signed ARM64 CI (run 50010705540).
 - [x] Phase 3 — termlib terminal renderer, native ARM64 PTY, touch keys, session drawer fixes, and green CI (runs 50023513512 and 50023524084).
 - [x] Phase 4 — Linux runtime integration; PR CI run `50059211058` passed and signed artifact `kubedroid-phase04-arm64-signed-apk` uploaded.
-- [ ] Phase 5 — Secure projects/files, Linux commands, Git/GitHub workflow, and device fixes; CI verification pending.
+- [x] Phase 5 — Secure projects/files, Linux commands, Git/GitHub workflow, device fixes, and signed ARM64 artifact; PR CI run `50103383369` passed.
 - [ ] Phase 6 — AI provider foundation.
 - [ ] Phase 7 — Agent/session orchestration.
 - [ ] Phase 8 — Agent interaction and tool contracts.
