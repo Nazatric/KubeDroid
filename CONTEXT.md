@@ -2,7 +2,7 @@
 
 ## Current handoff
 
-- **Phase:** 6 of 15 — Phase 5 PR #6 is merged into `main` at `1ceb2ce`; the active branch `arena/6c825fae-kubedroid` was fast-forwarded to that commit before Phase 6 work. Phase 6 implementation is in progress; no Phase 6 CI run or artifact is available yet.
+- **Phase:** 6 of 15 — Phase 5 PR #6 is merged into `main` at `1ceb2ce`; Phase 6 is implemented on `arena/6c825fae-kubedroid`. PR #7 is open against `main`; its quality gate, JVM tests, signed ARM64 APK runtime checks, signature verification, and artifact upload passed. No on-device smoke test was performed.
 - **Phase 4 verification:** PR #5 passed quality and Android CI in run `50059211058`; signed artifact `kubedroid-phase04-arm64-signed-apk` was confirmed uploaded (22,035,317 bytes). No on-device Linux/UI smoke test was run.
 - **Phase 1 status:** merged to `main` by PR #2; its gate passed in run `49892292357`.
 - **Phase 2 status:** merged to `main` by PR #3 at `de54a31`; its `unslop-gate`, JVM tests, signed ARM64 build, signature verification, and artifact upload passed in run `50011298714`.
@@ -82,15 +82,16 @@ WorkspaceTheme(darkTheme = true) {
 - CI run `50105577022` passed both required PR checks, compiled and ran JVM tests, assembled the ARM64 signed APK, verified APK runtime contents and signature, and uploaded the Phase 5 artifact. No on-device smoke test was performed.
 - Phase 5 is complete per its CI/artifact gate; PR #6 is merged.
 
-## Phase 6 implementation status (in progress; verification pending)
+## Phase 6 implementation status (CI verified; PR open)
 
 - Applied the four device follow-ups in this implementation: Projects/AI Tools/GitHub/Linux use one shared full-row drawer treatment; Projects & Files uses a full-screen IME-safe dialog; GitHub has a browser helper and filled “Connect to GitHub” action; theme toggles save synchronously under synchronization.
 - `:core-agent` adds a provider catalog, encrypted-vault abstractions with masked status and redaction, HTTPS connectivity probes, and a catalog for OpenCode, Claude Code, Codex, and Gemini CLI. `:app` stores authenticated ciphertext atomically at `filesDir/auth/provider_keys.enc`, using an Android KeyStore AES-GCM key; provider secrets are passed only through Linux process environment and command output/errors are redacted.
 - `:core-runtime` accepts shell environment overrides; `:core-terminal` injects credentials at session spawn and detects supported OAuth links to offer browser opening. Agent XDG config/data/cache locations are isolated below `/root/.kubedroid/agents/<agentId>` while agent commands use `/workspace`.
 - `AiToolsSheet.kt` is the full-screen Agents/Keys UI, with provider key save/remove/test and catalog install/sign-in/open/uninstall actions. No API key is written by KubeDroid into workspace files.
-- Added JVM coverage for vault encryption/masking, provider probes, agent isolation, OAuth URL detection, Linux environment injection, and concurrent synchronous theme persistence. Local Android compilation is not available here because Java/Gradle are absent; `git diff --check` is the only local validation so far.
-- App version is `6` / `0.6.0-alpha`. CI artifact names are `kubedroid-phase06-arm64-signed-apk` and `kubedroid-phase06-arm64-debug-apk`; runtime prep/binary checks, JVM tests, signed APK verification, and `apksigner verify` remain in the workflow. No Phase 6 CI run, PR, artifact verification, or on-device smoke test exists yet.
-- Strict scope boundary: no ACP/SSE bridge or agent timeline/diffs/tool approval, no MCP, worktrees, GUI preview, or sandbox work. Phase 6 is not complete until required GitHub checks and signed ARM64 artifact verification pass.
+- Added JVM coverage for vault encryption/masking, provider probes, agent isolation, OAuth URL detection, Linux environment injection, and concurrent synchronous theme persistence. Local Android compilation was unavailable because Java/Gradle are absent; `git diff --check` passed.
+- App version is `6` / `0.6.0-alpha`. PR #7 run `50115606081` passed the design/code quality gate and Android test/build job; the Android job passed JVM tests, runtime preparation and binary checks, signed ARM64 release assembly, `apksigner verify`, and signed artifact upload. Artifact `kubedroid-phase06-arm64-signed-apk`, ID `17144933040`, size `22,131,967` bytes. Push run `50115589146` also passed for the same head commit.
+- PR #7 is open against `main`: https://github.com/Nazatric/KubeDroid/pull/7. No on-device smoke test was performed.
+- Strict scope boundary: no ACP/SSE bridge or agent timeline/diffs/tool approval, no MCP, worktrees, GUI preview, or sandbox work.
 
 ## Phase checklist
 
@@ -99,7 +100,7 @@ WorkspaceTheme(darkTheme = true) {
 - [x] Phase 3 — termlib terminal renderer, native ARM64 PTY, touch keys, session drawer fixes, and green CI (runs 50023513512 and 50023524084).
 - [x] Phase 4 — Linux runtime integration; PR CI run `50059211058` passed and signed artifact `kubedroid-phase04-arm64-signed-apk` uploaded.
 - [x] Phase 5 — Secure projects/files, Linux commands, Git/GitHub workflow, device fixes, and signed ARM64 artifact; PR CI run `50105577022` passed.
-- [ ] Phase 6 — AI provider foundation.
+- [x] Phase 6 — AI provider foundation, device follow-ups, JVM tests, and signed ARM64 artifact; PR #7 run `50115606081` passed the quality gate, JVM tests, runtime checks, signature verification, and artifact upload.
 - [ ] Phase 7 — Agent/session orchestration.
 - [ ] Phase 8 — Agent interaction and tool contracts.
 - [ ] Phase 9 — MCP integrations.
