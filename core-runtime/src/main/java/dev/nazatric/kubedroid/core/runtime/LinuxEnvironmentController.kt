@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 data class LinuxEnvironmentState(
     val selectedDistro: LinuxDistro = LinuxDistro.UBUNTU,
     val installedDistro: LinuxDistro? = null,
+    val activeDistro: LinuxDistro? = null,
     val useBasicShell: Boolean = false,
     val progress: RootfsInstallProgress = RootfsInstallProgress.IDLE,
 )
@@ -34,15 +35,21 @@ interface LinuxEnvironmentControl {
 /** App-facing Linux setup state; owns install work, selection, and terminal launch-spec decisions. */
 class LinuxEnvironmentController(context: Context) : LinuxEnvironmentControl, AutoCloseable {
     private val appContext = context.applicationContext
+    @Volatile private var activeProjectDirectory: File? = null
     private val installer = RootfsInstaller(appContext)
     private val preferences = appContext.getSharedPreferences("linux_environment", Context.MODE_PRIVATE)
+    private val installedAtStart = installer.installedDistro()
+    private val basicShellAtStart = preferences.getBoolean(KEY_BASIC_SHELL, false)
+    private val activeDistroAtStart = runCatching { LinuxDistro.valueOf(preferences.getString(KEY_ACTIVE_DISTRO, "") ?: "") }
+        .getOrNull()?.takeIf { !basicShellAtStart && File(appContext.filesDir, "linux/${it.name.lowercase()}").isDirectory }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var installJob: Job? = null
     private val mutableState = MutableStateFlow(
         LinuxEnvironmentState(
             selectedDistro = runCatching { LinuxDistro.valueOf(preferences.getString(KEY_SELECTED, LinuxDistro.UBUNTU.name)!!) }.getOrDefault(LinuxDistro.UBUNTU),
-            installedDistro = installer.installedDistro(),
-            useBasicShell = preferences.getBoolean(KEY_BASIC_SHELL, false),
+            installedDistro = installedAtStart,
+            activeDistro = activeDistroAtStart,
+            useBasicShell = basicShellAtStart,
         ),
     )
     override val state: StateFlow<LinuxEnvironmentState> = mutableState.asStateFlow()
@@ -53,8 +60,7 @@ class LinuxEnvironmentController(context: Context) : LinuxEnvironmentControl, Au
             installer.progress.collect { progress ->
                 mutableState.value = mutableState.value.copy(progress = progress)
                 if (progress is RootfsInstallProgress.READY) {
-                    mutableState.value = mutableState.value.copy(installedDistro = progress.distro, useBasicShell = false)
-                    preferences.edit().putBoolean(KEY_BASIC_SHELL, false).apply()
+                    mutableState.value = mutableState.value.copy(installedDistro = progress.distro)
                 }
             }
         }
@@ -66,14 +72,15 @@ class LinuxEnvironmentController(context: Context) : LinuxEnvironmentControl, Au
     }
 
     override fun useBasicShell() {
-        mutableState.value = mutableState.value.copy(useBasicShell = true)
-        preferences.edit().putBoolean(KEY_BASIC_SHELL, true).apply()
+        mutableState.value = mutableState.value.copy(useBasicShell = true, activeDistro = null)
+        preferences.edit().putBoolean(KEY_BASIC_SHELL, true).remove(KEY_ACTIVE_DISTRO).apply()
     }
 
     override fun useInstalledLinux() {
-        if (mutableState.value.installedDistro == mutableState.value.selectedDistro) {
-            mutableState.value = mutableState.value.copy(useBasicShell = false)
-            preferences.edit().putBoolean(KEY_BASIC_SHELL, false).apply()
+        val current = mutableState.value
+        if (current.installedDistro == current.selectedDistro) {
+            mutableState.value = current.copy(useBasicShell = false, activeDistro = current.selectedDistro)
+            preferences.edit().putBoolean(KEY_BASIC_SHELL, false).putString(KEY_ACTIVE_DISTRO, current.selectedDistro.name).apply()
         }
     }
 
@@ -92,23 +99,48 @@ class LinuxEnvironmentController(context: Context) : LinuxEnvironmentControl, Au
     override fun resetLinux() {
         cancelInstall()
         installer.reset()
-        mutableState.value = mutableState.value.copy(installedDistro = null, useBasicShell = false, progress = RootfsInstallProgress.IDLE)
-        preferences.edit().putBoolean(KEY_BASIC_SHELL, false).apply()
+        mutableState.value = mutableState.value.copy(installedDistro = null, activeDistro = null, useBasicShell = false, progress = RootfsInstallProgress.IDLE)
+        preferences.edit().putBoolean(KEY_BASIC_SHELL, false).remove(KEY_ACTIVE_DISTRO).apply()
+    }
+
+    fun setActiveProjectDirectory(directory: File?) {
+        activeProjectDirectory = directory?.canonicalFile?.takeIf { it.isDirectory }
     }
 
     fun launchSpec(): PtyLaunchSpec {
+        val workspace = activeProjectDirectory?.takeIf { it.isDirectory } ?: File(appContext.filesDir, "workspace")
+        return buildLaunchSpec(workspace)
+    }
+
+    fun commandSpec(command: String, workspaceDirectory: File, environment: Map<String, String> = emptyMap()): PtyLaunchSpec {
+        require(command.isNotBlank() && command.length <= 8_192) { "Command is too long" }
         val current = mutableState.value
-        val workspace = File(appContext.filesDir, "workspace")
-        if (current.useBasicShell || current.installedDistro == null) {
-            return PtyLaunchSpec.localWorkspace(appContext.filesDir)
-        }
-        val distro = current.installedDistro
+        require(!current.useBasicShell) { "Install Linux to run project commands" }
+        val distro = current.activeDistro ?: error("Select a Linux system first")
         val nativeLibraryDir = File(appContext.applicationInfo.nativeLibraryDir)
-        val engine = LinuxEngineDetector.detect(Os.uname().release, nativeLibraryDir)
         return LinuxLaunchSpecBuilder.build(
             distro = distro,
-            engine = engine,
-            nativeLibraryDir = File(appContext.applicationInfo.nativeLibraryDir),
+            engine = LinuxEngineDetector.detect(Os.uname().release, nativeLibraryDir),
+            nativeLibraryDir = nativeLibraryDir,
+            rootfsDir = File(appContext.filesDir, "linux/${distro.name.lowercase()}"),
+            workspaceDir = workspaceDirectory,
+            tmpDir = File(appContext.cacheDir, "proot-tmp").apply { mkdirs() },
+            command = listOf("/bin/sh", "-lc", command),
+            commandEnvironment = environment,
+        )
+    }
+
+    private fun buildLaunchSpec(workspace: File): PtyLaunchSpec {
+        val current = mutableState.value
+        val distro = current.activeDistro
+        if (current.useBasicShell || distro == null) {
+            return PtyLaunchSpec.localWorkspace(appContext.filesDir, workingDirectory = workspace)
+        }
+        val nativeLibraryDir = File(appContext.applicationInfo.nativeLibraryDir)
+        return LinuxLaunchSpecBuilder.build(
+            distro = distro,
+            engine = LinuxEngineDetector.detect(Os.uname().release, nativeLibraryDir),
+            nativeLibraryDir = nativeLibraryDir,
             rootfsDir = File(appContext.filesDir, "linux/${distro.name.lowercase()}"),
             workspaceDir = workspace,
             tmpDir = File(appContext.cacheDir, "proot-tmp").apply { mkdirs() },
@@ -120,5 +152,9 @@ class LinuxEnvironmentController(context: Context) : LinuxEnvironmentControl, Au
         scope.cancel()
     }
 
-    companion object { private const val KEY_SELECTED = "selected_distro"; private const val KEY_BASIC_SHELL = "basic_shell" }
+    companion object {
+        private const val KEY_SELECTED = "selected_distro"
+        private const val KEY_BASIC_SHELL = "basic_shell"
+        private const val KEY_ACTIVE_DISTRO = "active_distro"
+    }
 }

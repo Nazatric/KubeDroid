@@ -18,6 +18,7 @@ class WorkspaceStateStoreTest {
             darkTheme = false,
             keepAwake = true,
             activeSessionId = "second",
+            activeProjectName = "Demo project",
             sessions = listOf(
                 PersistedWorkspaceSession("first", "Session 1", listOf(PersistedChatMessage(1L, "Earlier note"))),
                 PersistedWorkspaceSession("second", "Session 2", listOf(PersistedChatMessage(2L, "Saved message"))),

@@ -27,6 +27,15 @@ class PtyLaunchSpecTest {
     }
 
     @Test
+    fun localShellCanStartInPersistentActiveProject() {
+        val project = temporaryFolder.newFolder("project")
+        val spec = PtyLaunchSpec.localWorkspace(temporaryFolder.root, workingDirectory = project)
+        assertEquals(project.absolutePath, spec.workingDir)
+        assertEquals(project.absolutePath, spec.environment["PWD"])
+        assertEquals(project.absolutePath, spec.environment["HOME"])
+    }
+
+    @Test
     fun customEnvironmentOverridesPrepareLaunchSpecForAnotherRuntime() {
         val spec = PtyLaunchSpec.localWorkspace(
             temporaryFolder.root,

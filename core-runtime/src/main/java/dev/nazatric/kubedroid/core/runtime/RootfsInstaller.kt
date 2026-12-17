@@ -224,8 +224,17 @@ class RootfsInstaller(context: Context) {
     }
 
     private fun setupToolsCommand(distro: LinuxDistro): String = when (distro) {
-        LinuxDistro.UBUNTU -> "apt-get update && apt-get install -y git curl ca-certificates nodejs npm python3"
-        LinuxDistro.ALPINE -> "apk add --no-cache git curl ca-certificates nodejs npm python3"
+        LinuxDistro.UBUNTU -> """export DEBIAN_FRONTEND=noninteractive
+mkdir -p /var/lib/apt/lists/partial /var/cache/apt/archives/partial
+for attempt in 1 2 3; do
+  apt-get -o Acquire::Retries=2 update && break
+  [ "${'$'}attempt" -lt 3 ] || exit 1
+  sleep ${'$'}((attempt * 2))
+done
+dpkg --configure -a || true
+apt-get -o Dpkg::Options::=--force-confnew -o Acquire::Retries=2 install -y --no-install-recommends git curl ca-certificates nodejs npm python3
+command -v git >/dev/null && command -v curl >/dev/null && command -v python3 >/dev/null"""
+        LinuxDistro.ALPINE -> "apk update && apk add --no-cache git curl ca-certificates nodejs npm python3 && command -v git && command -v curl && command -v python3"
     }
 
     private fun shrootSetupCommand(distro: LinuxDistro): String {

@@ -22,6 +22,8 @@ jobs:
   build-and-test:
     name: Unit tests and ARM64 APK
     runs-on: ubuntu-latest
+    env:
+      GITHUB_OAUTH_CLIENT_ID: ${{ vars.GITHUB_OAUTH_CLIENT_ID }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -101,7 +103,7 @@ jobs:
         if: steps.signing.outputs.available == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: kubedroid-phase04-arm64-signed-apk
+          name: kubedroid-phase05-arm64-signed-apk
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 14
@@ -131,7 +133,7 @@ jobs:
         if: steps.signing.outputs.available != 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: kubedroid-phase04-arm64-debug-apk
+          name: kubedroid-phase05-arm64-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
@@ -151,6 +153,17 @@ jobs:
                       details = (failure.text or "").strip().splitlines()
                       for line in details[:20]:
                           print(f"::error title=JVM test detail::{line}")
+          PY
+          python3 - <<'PY'
+          import os, re
+          for name in ("gradle-test.log", "gradle-release.log", "gradle-debug.log"):
+              path = os.path.join(os.environ["RUNNER_TEMP"], name)
+              if not os.path.isfile(path):
+                  continue
+              lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+              hits = [i for i, line in enumerate(lines) if re.search(r"(?i)(^e:|error:|exception|failure:|failed|could not|unresolved|compilation|no matching|not found)", line)]
+              for i in hits[:35]:
+                  print(f"::error title=Gradle failure detail::{i + 1}: {lines[i][:700]}")
           PY
           for log in "$RUNNER_TEMP/gradle-test.log" "$RUNNER_TEMP/gradle-release.log" "$RUNNER_TEMP/gradle-debug.log"; do
             if [[ -f "$log" ]]; then
