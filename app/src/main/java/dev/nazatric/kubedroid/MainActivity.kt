@@ -476,8 +476,10 @@ private fun WorkspaceRuntimeFooter(
                 Text(statusLabel, color = colors.textSecondary, style = MaterialTheme.typography.bodyMedium)
                 if (notificationsOff && Build.VERSION.SDK_INT >= 33) {
                     Text("Notifications off", color = colors.textMuted, style = MaterialTheme.typography.labelSmall)
-                } else if (runtime.errorMessage != null) {
-                    Text(runtime.errorMessage, color = colors.textMuted, style = MaterialTheme.typography.labelSmall)
+                } else {
+                    runtime.errorMessage?.let { detail ->
+                        Text(detail, color = colors.textMuted, style = MaterialTheme.typography.labelSmall)
+                    }
                 }
             }
             Surface(

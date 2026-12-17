@@ -39,7 +39,7 @@ class RuntimeIpcProtocolTest {
             activeSessionCount = 12,
             errorMessage = "",
         )
-        val values = snapshot.toValues()
+        val values = RuntimeIpcProtocol.run { snapshot.toValues() }
         assertEquals(snapshot, RuntimeIpcProtocol.decodeSnapshotValues(values))
         assertTrue(values.containsKey(RuntimeIpcProtocol.KEY_ERROR))
     }
@@ -63,7 +63,7 @@ class RuntimeIpcProtocolTest {
         assertEquals(240, malformed.errorMessage?.length)
 
         val edge = RuntimeSnapshot(activeSessionCount = -1, startedAtEpochMs = -1L, errorMessage = "z".repeat(300))
-        val normalized = RuntimeIpcProtocol.decodeSnapshotValues(edge.toValues())
+        val normalized = RuntimeIpcProtocol.decodeSnapshotValues(RuntimeIpcProtocol.run { edge.toValues() })
         assertEquals(0, normalized.activeSessionCount)
         assertEquals(0L, normalized.startedAtEpochMs)
         assertEquals(240, normalized.errorMessage?.length)
