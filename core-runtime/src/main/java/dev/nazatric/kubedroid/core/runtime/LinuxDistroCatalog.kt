@@ -24,7 +24,12 @@ object LinuxDistroCatalog {
             val match = Regex("^([a-fA-F0-9]{64})\\s+[* ]?(ubuntu-base-24\\.04(?:\\.[0-9]+)?-base-arm64\\.tar\\.gz)$").find(line.trim())
             match?.let { it.groupValues[1].lowercase() to it.groupValues[2] }
         }.toList()
-        val row = rows.maxWithOrNull { first, second -> compareVersions(first.second, second.second) }
+        val row = rows.maxWithOrNull { first, second ->
+            compareVersions(
+                first.second.removePrefix("ubuntu-base-").removeSuffix("-base-arm64.tar.gz"),
+                second.second.removePrefix("ubuntu-base-").removeSuffix("-base-arm64.tar.gz"),
+            )
+        }
             ?: error("Ubuntu download details are unavailable")
         return RootfsRelease(row.second, row.first, URL(UBUNTU_RELEASES + row.second))
     }
@@ -38,7 +43,12 @@ object LinuxDistroCatalog {
                 .find(block)?.groupValues?.get(1)?.lowercase() ?: return@mapNotNull null
             fileName to hash
         }
-        val release = releases.maxWithOrNull { first, second -> compareVersions(first.first, second.first) }
+        val release = releases.maxWithOrNull { first, second ->
+            compareVersions(
+                first.first.removePrefix("alpine-minirootfs-").removeSuffix("-aarch64.tar.gz"),
+                second.first.removePrefix("alpine-minirootfs-").removeSuffix("-aarch64.tar.gz"),
+            )
+        }
             ?: error("Alpine download details are unavailable")
         return RootfsRelease(release.first, release.second, URL(ALPINE_RELEASES + release.first))
     }
