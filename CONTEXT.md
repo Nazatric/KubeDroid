@@ -75,7 +75,7 @@ WorkspaceTheme(darkTheme = true) {
 - Binary preparation: `scripts/prepare-runtime-binaries.sh` pins PRoot v5.3.0 source/release and Shroot v1.2.0 Android ARM64 release; it checks SHA-256, release/runtime metadata, ELF architecture/dependencies, and 16 KB segment alignment, then stages generated files (not committed) and source license notices. `THIRD_PARTY_NOTICES.md` documents upstream/license sources.
 - Tests added/updated: runtime engine detection, launch specs, distro manifest/checksum parsing, safe extraction; app shell Linux setup/reset state; terminal launch spec. They have not been run.
 - `.github/workflows/android-ci.yml` runs the quality gate/tests, prepares runtime files, checks APK contents and signing, and uploads `kubedroid-phase04-arm64-signed-apk` or `kubedroid-phase04-arm64-debug-apk`. Workflow and package contents remain unverified. Only `bash -n scripts/prepare-runtime-binaries.sh`, `git diff --check`, TOML parsing, and Android manifest XML parsing have passed locally; Java/Gradle/Kotlin toolchains are absent.
-- No Phase 4 commit, push, or PR #5 exists yet. Remaining: complete code review, reconcile any CI/compiler findings, run Actions, update this status with exact green run and artifact, then open/finish PR #5. Phase 4 remains unchecked until every required CI job is green.
+- Phase 4 commit `6b3d76a` is pushed on `arena/6c825fae-kubedroid`; PR #5 is open against `main`. CI is the outstanding verification gate: review the binary-preparation and Kotlin compiler/test results, fix any findings, then update this status with the exact green run and artifact. Phase 4 remains unchecked until every required CI job is green.
 
 ## Phase checklist
 
