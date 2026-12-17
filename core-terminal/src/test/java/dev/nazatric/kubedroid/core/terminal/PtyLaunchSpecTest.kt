@@ -21,6 +21,8 @@ class PtyLaunchSpecTest {
         assertEquals(spec.workingDir, spec.environment["HOME"])
         assertEquals(spec.workingDir, spec.environment["PWD"])
         assertEquals("\$ ", spec.environment["PS1"])
+        val shellRc = java.io.File(requireNotNull(spec.environment["ENV"]))
+        assertTrue(shellRc.readText().contains("PS1='\$ '"))
         assertEquals("/system/bin/sh", spec.argumentVector().first())
     }
 

@@ -6,6 +6,9 @@ import dev.nazatric.kubedroid.core.agent.PersistedWorkspaceState
 import dev.nazatric.kubedroid.core.agent.WorkspaceMode
 import dev.nazatric.kubedroid.core.agent.WorkspaceSession
 import dev.nazatric.kubedroid.core.agent.WorkspaceStateStore
+import dev.nazatric.kubedroid.core.runtime.LinuxDistro
+import dev.nazatric.kubedroid.core.runtime.LinuxEnvironmentControl
+import dev.nazatric.kubedroid.core.runtime.LinuxEnvironmentState
 import dev.nazatric.kubedroid.core.runtime.NoOpRuntimeController
 import dev.nazatric.kubedroid.core.runtime.RuntimeController
 import dev.nazatric.kubedroid.core.terminal.TerminalSessionDisposer
@@ -29,11 +32,13 @@ class WorkspaceShellViewModel(
     private val store: WorkspaceStateStore? = null,
     private val runtimeController: RuntimeController = NoOpRuntimeController(),
     private val terminalSessions: TerminalSessionDisposer? = null,
+    private val linuxEnvironment: LinuxEnvironmentControl? = null,
 ) {
     private val initial = store?.load() ?: PersistedWorkspaceState.defaultState()
     private val mutableState = MutableStateFlow(initial.toShellState())
     val state: StateFlow<WorkspaceShellState> = mutableState.asStateFlow()
     val runtimeSnapshot = runtimeController.snapshot
+    val linuxState: StateFlow<LinuxEnvironmentState> = linuxEnvironment?.state ?: MutableStateFlow(LinuxEnvironmentState())
     private var nextMessageId = initial.sessions.flatMap { it.messages }.maxOfOrNull { it.id }?.plus(1L) ?: 0L
 
     init {
@@ -97,6 +102,13 @@ class WorkspaceShellViewModel(
 
     fun startRuntime() = runtimeController.start()
     fun stopRuntime() = runtimeController.stop()
+
+    fun selectLinuxDistro(distro: LinuxDistro) = linuxEnvironment?.select(distro)
+    fun useBasicShell() = linuxEnvironment?.useBasicShell()
+    fun useInstalledLinux() = linuxEnvironment?.useInstalledLinux()
+    fun startLinuxInstall() = linuxEnvironment?.startInstall()
+    fun cancelLinuxInstall() = linuxEnvironment?.cancelInstall()
+    fun resetLinux() = linuxEnvironment?.resetLinux()
 
     fun submitMessage(input: String): Boolean {
         val message = input.trim()

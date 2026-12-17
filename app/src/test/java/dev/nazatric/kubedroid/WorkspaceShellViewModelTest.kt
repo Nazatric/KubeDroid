@@ -5,6 +5,10 @@ import dev.nazatric.kubedroid.core.agent.PersistedWorkspaceSession
 import dev.nazatric.kubedroid.core.agent.PersistedWorkspaceState
 import dev.nazatric.kubedroid.core.agent.WorkspaceMode
 import dev.nazatric.kubedroid.core.agent.WorkspaceStateStore
+import dev.nazatric.kubedroid.core.runtime.LinuxDistro
+import dev.nazatric.kubedroid.core.runtime.LinuxEnvironmentControl
+import dev.nazatric.kubedroid.core.runtime.LinuxEnvironmentState
+import dev.nazatric.kubedroid.core.runtime.RootfsInstallProgress
 import dev.nazatric.kubedroid.core.runtime.RuntimeController
 import dev.nazatric.kubedroid.core.runtime.RuntimeSnapshot
 import dev.nazatric.kubedroid.core.terminal.TerminalSessionDisposer
@@ -90,6 +94,30 @@ class WorkspaceShellViewModelTest {
     }
 
     @Test
+    fun linuxSetupSelectsDistroFallsBackAndResetKeepsWorkspaceSessions() {
+        val linux = RecordingLinuxEnvironment()
+        val model = WorkspaceShellViewModel(linuxEnvironment = linux)
+        val sessionsBefore = model.state.value.sessions
+
+        assertEquals(LinuxDistro.UBUNTU, model.linuxState.value.selectedDistro)
+        assertEquals(null, model.linuxState.value.installedDistro)
+        model.selectLinuxDistro(LinuxDistro.ALPINE)
+        model.startLinuxInstall()
+        assertEquals(LinuxDistro.ALPINE, model.linuxState.value.selectedDistro)
+        assertEquals(RootfsInstallProgress.FETCHING_MANIFEST, model.linuxState.value.progress)
+
+        linux.completeInstall(LinuxDistro.ALPINE)
+        assertEquals(LinuxDistro.ALPINE, model.linuxState.value.installedDistro)
+        model.useBasicShell()
+        assertTrue(model.linuxState.value.useBasicShell)
+        model.resetLinux()
+
+        assertEquals(null, model.linuxState.value.installedDistro)
+        assertEquals(sessionsBefore, model.state.value.sessions)
+        assertEquals(1, linux.resetCalls)
+    }
+
+    @Test
     fun switchingTabsKeepsOneModeValueInSync() {
         val model = WorkspaceShellViewModel()
         assertEquals(WorkspaceMode.Chat, model.state.value.mode)
@@ -133,6 +161,24 @@ class WorkspaceShellViewModelTest {
     private class RecordingTerminalSessionDisposer : TerminalSessionDisposer {
         val closed = mutableListOf<String>()
         override fun closeSession(sessionId: String) { closed += sessionId }
+    }
+
+    private class RecordingLinuxEnvironment : LinuxEnvironmentControl {
+        private val mutable = MutableStateFlow(LinuxEnvironmentState())
+        override val state: StateFlow<LinuxEnvironmentState> = mutable
+        var resetCalls = 0
+        override fun select(distro: LinuxDistro) { mutable.value = mutable.value.copy(selectedDistro = distro) }
+        override fun useBasicShell() { mutable.value = mutable.value.copy(useBasicShell = true) }
+        override fun useInstalledLinux() { mutable.value = mutable.value.copy(useBasicShell = false) }
+        override fun startInstall() { mutable.value = mutable.value.copy(progress = RootfsInstallProgress.FETCHING_MANIFEST) }
+        override fun cancelInstall() { mutable.value = mutable.value.copy(progress = RootfsInstallProgress.IDLE) }
+        override fun resetLinux() {
+            resetCalls++
+            mutable.value = mutable.value.copy(installedDistro = null, useBasicShell = false, progress = RootfsInstallProgress.IDLE)
+        }
+        fun completeInstall(distro: LinuxDistro) {
+            mutable.value = mutable.value.copy(installedDistro = distro, progress = RootfsInstallProgress.READY(distro))
+        }
     }
 
     private class RecordingRuntimeController : RuntimeController {

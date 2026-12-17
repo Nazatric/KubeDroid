@@ -31,6 +31,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.9.3'
+      - name: Prepare ARM64 Linux runtime files
+        run: bash scripts/prepare-runtime-binaries.sh
       - name: Run unit tests
         run: |
           set +e
@@ -71,6 +73,21 @@ jobs:
           gradle assembleRelease --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/gradle-release.log"
           exit_code=${PIPESTATUS[0]}
           exit "$exit_code"
+      - name: Verify Linux runtime files in release APK
+        if: steps.signing.outputs.available == 'true'
+        shell: bash
+        run: |
+          apk="app/build/outputs/apk/release/app-release.apk"
+          unzip -l "$apk" | grep -F 'lib/arm64-v8a/libproot.so'
+          unzip -l "$apk" | grep -F 'lib/arm64-v8a/libproot_loader.so'
+          unzip -l "$apk" | grep -F 'lib/arm64-v8a/libshroot_cli.so'
+          unzip -l "$apk" | grep -F 'lib/arm64-v8a/libshroot.so'
+          for helper in image run supervisor bootstrap service; do
+            unzip -l "$apk" | grep -F "lib/arm64-v8a/libshroot_guest_${helper}.so"
+          done
+          unzip -l "$apk" | grep -F 'lib/arm64-v8a/libkubedroid_pty.so'
+          unzip -l "$apk" | grep -F 'assets/third-party/proot/COPYING'
+          unzip -l "$apk" | grep -F 'assets/third-party/shroot/LICENSE'
       - name: Verify release APK signature
         if: steps.signing.outputs.available == 'true'
         shell: bash
@@ -84,7 +101,7 @@ jobs:
         if: steps.signing.outputs.available == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: kubedroid-phase03-arm64-signed-apk
+          name: kubedroid-phase04-arm64-signed-apk
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 14
@@ -95,11 +112,26 @@ jobs:
           gradle assembleDebug --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/gradle-debug.log"
           exit_code=${PIPESTATUS[0]}
           exit "$exit_code"
+      - name: Verify Linux runtime files in debug APK
+        if: steps.signing.outputs.available != 'true'
+        shell: bash
+        run: |
+          apk="app/build/outputs/apk/debug/app-debug.apk"
+          unzip -l "$apk" | grep -F 'lib/arm64-v8a/libproot.so'
+          unzip -l "$apk" | grep -F 'lib/arm64-v8a/libproot_loader.so'
+          unzip -l "$apk" | grep -F 'lib/arm64-v8a/libshroot_cli.so'
+          unzip -l "$apk" | grep -F 'lib/arm64-v8a/libshroot.so'
+          for helper in image run supervisor bootstrap service; do
+            unzip -l "$apk" | grep -F "lib/arm64-v8a/libshroot_guest_${helper}.so"
+          done
+          unzip -l "$apk" | grep -F 'lib/arm64-v8a/libkubedroid_pty.so'
+          unzip -l "$apk" | grep -F 'assets/third-party/proot/COPYING'
+          unzip -l "$apk" | grep -F 'assets/third-party/shroot/LICENSE'
       - name: Upload debug fallback APK
         if: steps.signing.outputs.available != 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: kubedroid-phase03-arm64-debug-apk
+          name: kubedroid-phase04-arm64-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14

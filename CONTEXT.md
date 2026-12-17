@@ -2,15 +2,15 @@
 
 ## Current handoff
 
-- **Phase:** 3 of 15 — interactive termlib terminal, per-session PTY runtime, compact touch keys, and session drawer actions.
+- **Phase:** 4 of 15 — implementation in progress and unverified. PR #4 was merged to `main` at `585cb00`; active branch `arena/6c825fae-kubedroid` is based on that commit. Do not mark Phase 4 complete until the CI quality gate, tests, ARM64 APK checks, signature verification, and artifact upload pass.
 - **Phase 1 status:** merged to `main` by PR #2; its gate passed in run `49892292357`.
 - **Phase 2 status:** merged to `main` by PR #3 at `de54a31`; its `unslop-gate`, JVM tests, signed ARM64 build, signature verification, and artifact upload passed in run `50011298714`.
 - **Phase 3 status:** implementation verified green by GitHub Actions push run `50023513512` and pull-request run `50023524084` at commit `70558a5`. The quality gate, all JVM tests, native ARM64 build, signed APK, signature verification, and artifact upload passed. GitHub Actions is the compiler and verification gate.
 - **Application ID / package:** `dev.nazatric.kubedroid`.
 - **Root project:** `KubeDroid`.
 - **Signing:** release signing is configured in `app/build.gradle.kts` from all four signing environment values and the existing CI keystore; CI found complete secrets, built the release APK, and verified its signature. Debug signing remains the fallback when secrets are incomplete.
-- **Version:** app version code `3`, version name `0.3.0-alpha`; ARM64 (`arm64-v8a`) only; minification and resource shrinking are disabled.
-- **Runtime and persistence dependencies:** `:app` depends on `:core-runtime`, `:core-terminal`, `:core-ui`, and `:core-agent`; `:core-agent` uses Kotlin serialization JSON for `filesDir/workspace_state.json`.
+- **Version:** app version code `4`, version name `0.4.0-alpha`; ARM64 (`arm64-v8a`) only; minification and resource shrinking are disabled.
+- **Runtime and persistence dependencies:** `:app` depends on `:core-runtime`, `:core-terminal`, `:core-ui`, and `:core-agent`; `:core-agent` uses Kotlin serialization JSON for `filesDir/workspace_state.json`; `:core-runtime` uses Kotlin serialization for installed distro metadata and Apache Commons Compress 1.27.1 for safe tar.gz extraction.
 - **SDK / toolchain:** AGP 9.5.3 with built-in Kotlin, Kotlin 2.4.21 + Compose compiler Gradle plugin, Gradle 9.9.3, Java 17, compile SDK 37 extension 1, target SDK 36, min SDK 26. SDK 37 extension 1 is required by termlib 0.4.0 AAR metadata.
 - **Compose:** Compose BOM 2026.11.01, Material 3, Activity Compose 1.13.0, Core KTX 1.19.1, Lifecycle Runtime Compose 2.11.1, Coroutines 1.10.2.
 - **Terminal dependency:** `org.connectbot:termlib:0.4.0` (Apache-2.0, verified against the `connectbot/termlib` 0.4.0 source tag); native renderer uses its libvterm implementation and Compose `Terminal` API. `ModifierManager` signatures verified: `isCtrlActive()`, `isAltActive()`, `isShiftActive()`, `clearTransients()`.
@@ -21,7 +21,7 @@
 
 - `:app` — `MainActivity`, `WorkspaceShellViewModel`, Compose shell, terminal destination, and session drawer actions; depends on core modules.
 - `:core-ui` — semantic palettes, Material 3 bridge, typography, shape/motion/tactile tokens, icons, and reusable components.
-- `:core-runtime` — `RuntimeEngine`/`RuntimeStatus` plus Phase 2 lifecycle machine, Messenger IPC, wake-lock wrapper, and private foreground runtime service.
+- `:core-runtime` — `RuntimeEngine`/`RuntimeStatus`, Phase 2 lifecycle machine, Messenger IPC, wake-lock wrapper and private foreground service, plus Phase 4 Linux engine selection, launch specs, verified distro manifests, safe extraction, install/reset controller, and persistent metadata.
 - `:core-terminal` — Phase 1 `TerminalKeyAction` contract plus termlib 0.4.0 integration, `NativePtyBridge`, `PtyLaunchSpec`, `TerminalSessionController`, `TerminalSessionManager`, color schemes, sticky modifiers, terminal renderer, and touch key bar. It depends on `:core-ui` for shared theme tokens.
 - `:core-agent` — `WorkspaceMode`, `WorkspaceSession`, `WorkspaceStateStore`, and serialized workspace state.
 - `:feature-gui` — reserved Phase 11 feature module.
@@ -66,12 +66,23 @@ WorkspaceTheme(darkTheme = true) {
 - Phase 2 CI run [50011298714](https://github.com/Nazatric/KubeDroid/actions/runs/50011298714) passed; PR #3 is merged to `main`.
 - Phase 3 CI runs [50023513512](https://github.com/Nazatric/KubeDroid/actions/runs/50023513512) (push) and [50023524084](https://github.com/Nazatric/KubeDroid/actions/runs/50023524084) (PR) passed the quality gate, unit tests, signed ARM64 native build, signature verification, and artifact upload. Artifact `kubedroid-phase03-arm64-signed-apk`.
 
+## Phase 4 implementation status (not verified)
+
+- App version is `4` / `0.4.0-alpha`; `useLegacyPackaging = true`; app INTERNET permission is enabled; `.gitignore` excludes generated ARM64 ELF files and runtime license assets.
+- Runtime contracts/files added: `LinuxEngineDetector.kt` (Shroot on kernel 5.15+ only when CLI, library, and all five helpers are executable; otherwise PRoot, then basic shell), `LinuxLaunchSpecBuilder.kt` (Shroot CLI launch or PRoot clean environment with loader, temp dir, no-seccomp, and workspace bind), `LinuxDistroCatalog.kt`, `RootfsManifestParser.kt`, `ChecksumVerifier.kt`, `SafeTarExtractor.kt`, `RootfsInstaller.kt`, and `LinuxEnvironmentController.kt`.
+- Shroot v1.2.0 staging now keeps the CLI (`libshroot_cli.so`) separate from its management shared library (`libshroot.so`), stages helper processes, checks pinned release metadata/checksums, and invokes the documented `install --rootfs`, `exec`, and `login` command forms. Rootfs setup stages and configures Ubuntu/Alpine separately, persists metadata, and reset removes Linux-only state while preserving the workspace. These runtime assumptions have not yet been validated by an Android build or device run.
+- Terminal/app changes: `PtyLaunchSpec.kt`, `TerminalSessionController.kt`, `TerminalSessionManager.kt`, and `WorkspaceTerminal.kt` receive dynamic Linux launch specs; `MainActivity.kt`, `WorkspaceShellViewModel.kt`, `LinuxSetupView.kt`, and `LinuxSettingsSheet.kt` add distro setup, progress/cancel/retry, basic shell, optional tool bootstrap, and Linux reset/settings. Verify all four Phase 4 terminal/drawer/prompt fixes in CI/review.
+- Binary preparation: `scripts/prepare-runtime-binaries.sh` pins PRoot v5.3.0 source/release and Shroot v1.2.0 Android ARM64 release; it checks SHA-256, release/runtime metadata, ELF architecture/dependencies, and 16 KB segment alignment, then stages generated files (not committed) and source license notices. `THIRD_PARTY_NOTICES.md` documents upstream/license sources.
+- Tests added/updated: runtime engine detection, launch specs, distro manifest/checksum parsing, safe extraction; app shell Linux setup/reset state; terminal launch spec. They have not been run.
+- `.github/workflows/android-ci.yml` runs the quality gate/tests, prepares runtime files, checks APK contents and signing, and uploads `kubedroid-phase04-arm64-signed-apk` or `kubedroid-phase04-arm64-debug-apk`. Workflow and package contents remain unverified. Only `bash -n scripts/prepare-runtime-binaries.sh`, `git diff --check`, TOML parsing, and Android manifest XML parsing have passed locally; Java/Gradle/Kotlin toolchains are absent.
+- No Phase 4 commit, push, or PR #5 exists yet. Remaining: complete code review, reconcile any CI/compiler findings, run Actions, update this status with exact green run and artifact, then open/finish PR #5. Phase 4 remains unchecked until every required CI job is green.
+
 ## Phase checklist
 
 - [x] Phase 1 — Constitution, multi-module skeleton, shared UI foundation, shell, unit tests, and green CI (run 49891566449).
 - [x] Phase 2 — Foreground service and process lifecycle, IPC, persistence, UI controls, signed ARM64 CI (run 50010705540).
 - [x] Phase 3 — termlib terminal renderer, native ARM64 PTY, touch keys, session drawer fixes, and green CI (runs 50023513512 and 50023524084).
-- [ ] Phase 4 — Linux runtime integration.
+- [ ] Phase 4 — Linux runtime integration (in progress; unverified).
 - [ ] Phase 5 — Workspace persistence and lifecycle hardening.
 - [ ] Phase 6 — AI provider foundation.
 - [ ] Phase 7 — Agent/session orchestration.

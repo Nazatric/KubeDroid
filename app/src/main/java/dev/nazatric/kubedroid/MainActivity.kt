@@ -37,11 +37,18 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -82,6 +89,9 @@ import dev.chrisbanes.haze.rememberHazeState
 import dev.nazatric.kubedroid.core.agent.WorkspaceMode
 import dev.nazatric.kubedroid.core.agent.WorkspaceSession
 import dev.nazatric.kubedroid.core.agent.WorkspaceStateStore
+import dev.nazatric.kubedroid.core.runtime.LinuxDistro
+import dev.nazatric.kubedroid.core.runtime.LinuxEnvironmentController
+import dev.nazatric.kubedroid.core.runtime.LinuxEnvironmentState
 import dev.nazatric.kubedroid.core.runtime.RuntimeLifecycleState
 import dev.nazatric.kubedroid.core.runtime.RuntimeServiceClient
 import dev.nazatric.kubedroid.core.runtime.RuntimeSnapshot
@@ -100,6 +110,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private lateinit var runtimeClient: RuntimeServiceClient
     private lateinit var terminalSessions: TerminalSessionManager
+    private lateinit var linuxEnvironment: LinuxEnvironmentController
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -107,13 +118,17 @@ class MainActivity : ComponentActivity() {
         runtimeClient = RuntimeServiceClient(this)
         runtimeClient.connectIfRunning()
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-        terminalSessions = TerminalSessionManager(applicationContext) { text ->
-            clipboard.setPrimaryClip(ClipData.newPlainText("Terminal", text))
-        }
+        linuxEnvironment = LinuxEnvironmentController(applicationContext)
+        terminalSessions = TerminalSessionManager(
+            context = applicationContext,
+            clipboardCopy = { text -> clipboard.setPrimaryClip(ClipData.newPlainText("Terminal", text)) },
+            launchSpecProvider = { linuxEnvironment.launchSpec() },
+        )
         val viewModel = WorkspaceShellViewModel(
             store = WorkspaceStateStore(filesDir),
             runtimeController = runtimeClient,
             terminalSessions = terminalSessions,
+            linuxEnvironment = linuxEnvironment,
         )
         setContent {
             val state by viewModel.state.collectAsState()
@@ -125,19 +140,26 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         if (::terminalSessions.isInitialized) terminalSessions.close()
+        if (::linuxEnvironment.isInitialized) linuxEnvironment.close()
         if (::runtimeClient.isInitialized) runtimeClient.close()
         super.onDestroy()
     }
 }
 
-@OptIn(ExperimentalHazeApi::class)
+@OptIn(ExperimentalHazeApi::class, ExperimentalMaterial3Api::class)
 @Composable
-private fun WorkspaceShell(viewModel: WorkspaceShellViewModel, terminalSessions: TerminalSessionManager) {
+private fun WorkspaceShell(
+    viewModel: WorkspaceShellViewModel,
+    terminalSessions: TerminalSessionManager,
+) {
     val state by viewModel.state.collectAsState()
+    val linuxState by viewModel.linuxState.collectAsState()
     val runtime by viewModel.runtimeSnapshot.collectAsState()
     val colors = WorkspaceThemeColors
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    var headerSize by remember { mutableStateOf(IntSize.Zero) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val hazeState = rememberHazeState()
     val blurStyle = remember(colors.surface) {
@@ -148,6 +170,8 @@ private fun WorkspaceShell(viewModel: WorkspaceShellViewModel, terminalSessions:
         )
     }
     val scope = rememberCoroutineScope()
+    var linuxSettingsOpen by remember { mutableStateOf(false) }
+    var resetLinuxConfirmation by remember { mutableStateOf(false) }
     var notificationsOff by remember {
         mutableStateOf(
             Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED,
@@ -161,6 +185,21 @@ private fun WorkspaceShell(viewModel: WorkspaceShellViewModel, terminalSessions:
 
     LaunchedEffect(state.mode) {
         if (state.mode != WorkspaceMode.Chat) focusManager.clearFocus()
+    }
+    LaunchedEffect(drawerState.isOpen) {
+        if (drawerState.isOpen) {
+            keyboardController?.hide()
+            focusManager.clearFocus()
+        }
+    }
+    LaunchedEffect(linuxState.installedDistro, linuxState.useBasicShell) {
+        terminalSessions.restartAll()
+    }
+
+    fun openDrawer() {
+        keyboardController?.hide()
+        focusManager.clearFocus()
+        scope.launch { drawerState.open() }
     }
 
     fun startRuntimeWithPermission() {
@@ -195,6 +234,10 @@ private fun WorkspaceShell(viewModel: WorkspaceShellViewModel, terminalSessions:
                     keepAwake = state.keepAwake,
                     runtime = runtime,
                     notificationsOff = notificationsOff,
+                    linuxState = linuxState,
+                    onLinuxSettings = {
+                        scope.launch { drawerState.close(); linuxSettingsOpen = true }
+                    },
                     onThemeToggle = viewModel::toggleTheme,
                     onKeepAwakeChange = viewModel::setKeepAwake,
                     onStart = ::startRuntimeWithPermission,
@@ -218,6 +261,8 @@ private fun WorkspaceShell(viewModel: WorkspaceShellViewModel, terminalSessions:
         Box(Modifier.fillMaxSize().background(colors.canvas)) {
             WorkspaceContent(
                 state = state,
+                linuxState = linuxState,
+                viewModel = viewModel,
                 terminalSessions = terminalSessions,
                 hazeState = hazeState,
                 blurStyle = blurStyle,
@@ -228,15 +273,15 @@ private fun WorkspaceShell(viewModel: WorkspaceShellViewModel, terminalSessions:
                     }
                 },
                 modifier = Modifier.fillMaxSize().hazeSource(hazeState)
-                    .padding(top = 100.dp, bottom = if (state.mode == WorkspaceMode.Chat) 108.dp else 24.dp),
+                    .padding(top = with(androidx.compose.ui.platform.LocalDensity.current) { (if (headerSize.height == 0) 100.dp.toPx() else headerSize.height.toFloat()).toDp() + 12.dp }, bottom = if (state.mode == WorkspaceMode.Chat) 108.dp else 24.dp),
             )
             FloatingWorkspaceHeader(
                 mode = state.mode,
                 hazeState = hazeState,
                 blurStyle = blurStyle,
-                onMenu = { scope.launch { drawerState.open() } },
+                onMenu = ::openDrawer,
                 onMode = viewModel::switchMode,
-                modifier = Modifier.align(Alignment.TopCenter),
+                modifier = Modifier.align(Alignment.TopCenter).onSizeChanged { headerSize = it },
             )
             AnimatedVisibility(
                 visible = state.mode == WorkspaceMode.Chat,
@@ -251,6 +296,38 @@ private fun WorkspaceShell(viewModel: WorkspaceShellViewModel, terminalSessions:
                 )
             }
         }
+    }
+    if (linuxSettingsOpen) {
+        ModalBottomSheet(onDismissRequest = { linuxSettingsOpen = false }) {
+            LinuxSettingsSheet(
+                state = linuxState,
+                onSelect = viewModel::selectLinuxDistro,
+                onInstall = {
+                    if (linuxState.installedDistro == linuxState.selectedDistro) {
+                        viewModel.useInstalledLinux()
+                        linuxSettingsOpen = false
+                    } else viewModel.startLinuxInstall()
+                },
+                onCancel = viewModel::cancelLinuxInstall,
+                onBasicShell = { viewModel.useBasicShell(); linuxSettingsOpen = false },
+                onReset = { linuxSettingsOpen = false; resetLinuxConfirmation = true },
+            )
+        }
+    }
+    if (resetLinuxConfirmation) {
+        AlertDialog(
+            onDismissRequest = { resetLinuxConfirmation = false },
+            title = { Text("Reset Linux") },
+            text = { Text("Your workspace files will stay safe.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    terminalSessions.closeAll()
+                    viewModel.resetLinux()
+                    resetLinuxConfirmation = false
+                }) { Text("Reset") }
+            },
+            dismissButton = { TextButton(onClick = { resetLinuxConfirmation = false }) { Text("Cancel") } },
+        )
     }
 }
 
@@ -303,6 +380,8 @@ private val WorkspaceMode.label: String
 @Composable
 private fun WorkspaceContent(
     state: WorkspaceShellState,
+    linuxState: LinuxEnvironmentState,
+    viewModel: WorkspaceShellViewModel,
     terminalSessions: TerminalSessionManager,
     hazeState: HazeState,
     blurStyle: HazeStyle,
@@ -316,26 +395,44 @@ private fun WorkspaceContent(
         if (state.messages.isNotEmpty()) listState.animateScrollToItem(state.messages.lastIndex)
     }
     if (state.mode == WorkspaceMode.Terminal && state.activeSessionId != null) {
-        val controller = remember(terminalSessions, state.activeSessionId) {
-            terminalSessions.session(state.activeSessionId)
-        }
-        WorkspaceTerminal(
-            controller = controller,
-            darkTheme = state.darkTheme,
-            hazeState = hazeState,
-            blurStyle = blurStyle,
-            onPasteRequest = {
-                runCatching {
-                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    val clip = clipboard?.primaryClip
-                    if (clip != null && clip.itemCount > 0) {
-                        controller.paste(clip.getItemAt(0).coerceToText(context).toString())
+        if (!linuxState.useBasicShell && linuxState.installedDistro != linuxState.selectedDistro) {
+            LinuxSetupView(
+                state = linuxState,
+                onSelect = viewModel::selectLinuxDistro,
+                onInstall = viewModel::startLinuxInstall,
+                onCancel = viewModel::cancelLinuxInstall,
+                onBasicShell = viewModel::useBasicShell,
+                modifier = modifier,
+            )
+        } else {
+            val controller = remember(terminalSessions, state.activeSessionId) {
+                terminalSessions.session(state.activeSessionId)
+            }
+            var showToolsOffer by remember {
+                mutableStateOf(!context.getSharedPreferences(PREFERENCES_FILE, 0).getBoolean(TOOLS_OFFER_DISMISSED, false))
+            }
+            WorkspaceTerminal(
+                controller = controller,
+                darkTheme = state.darkTheme,
+                hazeState = hazeState,
+                blurStyle = blurStyle,
+                onPasteRequest = {
+                    runCatching {
+                        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        val clip = clipboard?.primaryClip
+                        if (clip != null && clip.itemCount > 0) controller.paste(clip.getItemAt(0).coerceToText(context).toString())
                     }
-                }
-            },
-            onHyperlinkClick = onHyperlinkClick,
-            modifier = modifier,
-        )
+                },
+                onHyperlinkClick = onHyperlinkClick,
+                showInstallToolsOffer = linuxState.installedDistro != null && !linuxState.useBasicShell && showToolsOffer,
+                onInstallTools = {
+                    controller.send("kubedroid-setup-tools\n".toByteArray())
+                    showToolsOffer = false
+                    context.getSharedPreferences(PREFERENCES_FILE, 0).edit().putBoolean(TOOLS_OFFER_DISMISSED, true).apply()
+                },
+                modifier = modifier.padding(horizontal = 12.dp),
+            )
+        }
     } else if (state.mode == WorkspaceMode.Chat && state.messages.isNotEmpty()) {
         LazyColumn(
             modifier = modifier.fillMaxWidth().padding(horizontal = 20.dp),
@@ -437,6 +534,8 @@ private fun WorkspaceDrawer(
     keepAwake: Boolean,
     runtime: RuntimeSnapshot,
     notificationsOff: Boolean,
+    linuxState: LinuxEnvironmentState,
+    onLinuxSettings: () -> Unit,
     onThemeToggle: () -> Unit,
     onKeepAwakeChange: (Boolean) -> Unit,
     onStart: () -> Unit,
@@ -498,6 +597,28 @@ private fun WorkspaceDrawer(
             }
         }
         Spacer(Modifier.weight(1f))
+        Surface(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).tactileClickable(onClick = onLinuxSettings),
+            color = colors.surfaceRaised,
+            shape = WorkspaceShapes.composer,
+        ) {
+            Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                WorkspaceIconView(WorkspaceIcons.Cpu, contentDescription = null)
+                Column(Modifier.weight(1f)) {
+                    Text("Linux", color = colors.textPrimary, style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        when {
+                            linuxState.useBasicShell -> "Basic shell"
+                            linuxState.installedDistro != null -> linuxState.installedDistro.title
+                            else -> "Not installed"
+                        },
+                        color = colors.textMuted,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.size(10.dp))
         WorkspaceRuntimeFooter(
             runtime = runtime,
             keepAwake = keepAwake,
@@ -599,3 +720,4 @@ private fun WorkspaceRuntimeFooter(
 
 private const val PREFERENCES_FILE = "workspace_preferences"
 private const val NOTIFICATIONS_ASKED = "notifications_permission_requested"
+private const val TOOLS_OFFER_DISMISSED = "linux_tools_offer_dismissed"

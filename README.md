@@ -1,20 +1,17 @@
 # KubeDroid
 
-KubeDroid is an open-source, mobile-first Android AI coding workspace and Linux terminal app. This repository is the foundation for its staged 15-phase build.
+KubeDroid is an open-source Android coding workspace with a local terminal. The project is built in 15 phases and keeps a strict seven-module architecture.
 
-## Phase 1
+Phase 1–3 are merged and verified. Phase 4 adds zero-root Ubuntu or Alpine ARM64 Linux setup; its implementation is in progress and is **not yet verified**. See [AGENTS.md](AGENTS.md) for engineering rules and [CONTEXT.md](CONTEXT.md) for architecture, versions, exact files, and CI status.
 
-Phase 1 establishes the Android multi-module skeleton, a quiet Compose workspace shell, the shared `:core-ui` design system, module contracts, unit tests, and GitHub Actions verification. The current shell has local-only session and message state; no AI service or Linux runtime is connected yet.
+## Build and verify
 
-See [AGENTS.md](AGENTS.md) for engineering rules and [CONTEXT.md](CONTEXT.md) for architecture, versions, component usage, and phase status.
-
-## Build
-
-The CI workflow uses Gradle 8.13 and JDK 17. From an Android/Gradle environment, run:
+The GitHub Actions workflow is the compile and verification gate. It uses Gradle 9.9.3, JDK 17, and the Android NDK. Before building locally, prepare the pinned ARM64 runtime binaries and license files:
 
 ```sh
+bash scripts/prepare-runtime-binaries.sh
 gradle testDebugUnitTest
 gradle assembleDebug
 ```
 
-The ARM64 debug APK is published by GitHub Actions as `kubedroid-phase01-arm64-apk`.
+The preparation script needs `curl`, `readelf`, `file`, `sha256sum`, `python3`, `tar`, and an Android NDK. Generated runtime executables are not committed. CI uploads `kubedroid-phase04-arm64-signed-apk` when release signing secrets are configured, or `kubedroid-phase04-arm64-debug-apk` otherwise.

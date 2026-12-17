@@ -30,7 +30,7 @@ sealed interface TerminalSessionState {
 
 /** Keeps a shell, emulator, scrollback, and serialized PTY I/O alive across tab changes. */
 class TerminalSessionController(
-    private val launchSpec: PtyLaunchSpec,
+    private var launchSpec: PtyLaunchSpec,
     private val clipboardCopy: (String) -> Unit = {},
     private val bridge: NativePtyBridge = NativePtyBridge(),
 ) : AutoCloseable {
@@ -50,6 +50,14 @@ class TerminalSessionController(
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var writes: Channel<ByteArray>? = null
     @Volatile private var closed = false
+
+    fun restartWith(spec: PtyLaunchSpec) {
+        if (closed) return
+        launchSpec = spec
+        stopCurrentProcess()
+        mutableState.value = TerminalSessionState.IDLE
+        start()
+    }
 
     fun start() {
         if (closed || mutableState.value == TerminalSessionState.RUNNING) return

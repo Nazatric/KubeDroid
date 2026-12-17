@@ -21,6 +21,9 @@ data class PtyLaunchSpec(
                 if (!exists() && !mkdirs()) error("Could not create workspace")
                 require(isDirectory) { "Workspace path is not a directory" }
             }.absoluteFile
+            val shellRc = File(filesDir, ".kubedroid-shrc").apply {
+                writeText("PS1='\$ '\nexport PS1\n")
+            }
             val environment = linkedMapOf(
                 "TERM" to "xterm-256color",
                 "COLORTERM" to "truecolor",
@@ -29,6 +32,7 @@ data class PtyLaunchSpec(
                 "LANG" to "en_US.UTF-8",
                 "PATH" to "/system/bin:/system/xbin",
                 "PS1" to "\$ ",
+                "ENV" to shellRc.absolutePath,
             )
             environment.putAll(environmentOverrides)
             return PtyLaunchSpec(

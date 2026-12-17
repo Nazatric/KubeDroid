@@ -12,6 +12,7 @@ phosphor = "1.0.0"
 haze = "1.7.1"
 squircle = "4.0.0"
 junit = "4.13.2"
+commons-compress = "1.27.1"
 
 [libraries]
 androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
@@ -36,6 +37,7 @@ haze = { module = "dev.chrisbanes.haze:haze", version.ref = "haze" }
 haze-materials = { module = "dev.chrisbanes.haze:haze-materials", version.ref = "haze" }
 squircle-shape = { module = "io.github.stoyan-vuchev:squircle-shape", version.ref = "squircle" }
 junit = { module = "junit:junit", version.ref = "junit" }
+commons-compress = { module = "org.apache.commons:commons-compress", version.ref = "commons-compress" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

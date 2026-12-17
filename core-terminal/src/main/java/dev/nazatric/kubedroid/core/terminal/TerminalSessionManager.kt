@@ -11,19 +11,24 @@ fun interface TerminalSessionDisposer {
 class TerminalSessionManager(
     context: Context,
     private val clipboardCopy: (String) -> Unit = {},
+    private val launchSpecProvider: (String) -> PtyLaunchSpec = { PtyLaunchSpec.localWorkspace(context.applicationContext.filesDir) },
 ) : TerminalSessionDisposer, AutoCloseable {
     private val appContext = context.applicationContext
     private val sessions = ConcurrentHashMap<String, TerminalSessionController>()
 
     fun session(sessionId: String): TerminalSessionController = sessions.computeIfAbsent(sessionId) {
         TerminalSessionController(
-            launchSpec = PtyLaunchSpec.localWorkspace(appContext.filesDir),
+            launchSpec = launchSpecProvider(it),
             clipboardCopy = clipboardCopy,
         ).also { it.start() }
     }
 
     override fun closeSession(sessionId: String) {
         sessions.remove(sessionId)?.close()
+    }
+
+    fun restartAll() {
+        sessions.forEach { (sessionId, controller) -> controller.restartWith(launchSpecProvider(sessionId)) }
     }
 
     fun closeAll() {

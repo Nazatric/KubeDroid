@@ -41,6 +41,8 @@ fun WorkspaceTerminal(
     blurStyle: HazeStyle,
     onPasteRequest: () -> Unit,
     onHyperlinkClick: (String) -> Unit,
+    showInstallToolsOffer: Boolean = false,
+    onInstallTools: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val sessionState by controller.state.collectAsState()
@@ -88,6 +90,16 @@ fun WorkspaceTerminal(
                         Text("Restart", color = colors.onAccent, modifier = Modifier.padding(horizontal = 17.dp, vertical = 12.dp))
                     }
                 }
+            }
+        }
+        if (showInstallToolsOffer) {
+            Surface(
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 72.dp)
+                    .heightIn(min = 48.dp).tactileClickable(onClick = onInstallTools),
+                color = colors.surfaceRaised,
+                shape = WorkspaceShapes.pill,
+            ) {
+                Text("Install git & node", color = colors.textPrimary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp))
             }
         }
         TerminalKeyBar(
