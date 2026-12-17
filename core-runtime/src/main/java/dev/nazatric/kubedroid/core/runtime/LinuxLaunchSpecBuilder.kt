@@ -56,12 +56,12 @@ object LinuxLaunchSpecBuilder {
             put("TERM", "xterm-256color")
             put("COLORTERM", "truecolor")
             put("LANG", "C.UTF-8")
+            put("LD_LIBRARY_PATH", nativeLibraryDir.absolutePath)
             if (isProot) {
                 put("PROOT_LOADER", File(nativeLibraryDir, "libproot_loader.so").absolutePath)
                 put("PROOT_TMP_DIR", tmp)
                 put("PROOT_NO_SECCOMP", "1")
             }
-            if (!isProot) put("LD_LIBRARY_PATH", nativeLibraryDir.absolutePath)
         }
         return PtyLaunchSpec(executable, args, workspace, environment)
     }
