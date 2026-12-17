@@ -27,6 +27,13 @@ class TerminalSessionManager(
         sessions.remove(sessionId)?.close()
     }
 
+    /** Starts a fresh shell with current credentials before sending a catalog-owned agent command. */
+    fun restartAndSend(sessionId: String, command: String) {
+        val controller = session(sessionId)
+        controller.restartWith(launchSpecProvider(sessionId))
+        controller.send((command + "\r").toByteArray(Charsets.UTF_8))
+    }
+
     fun restartAll() {
         sessions.forEach { (sessionId, controller) -> controller.restartWith(launchSpecProvider(sessionId)) }
     }

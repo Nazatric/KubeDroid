@@ -46,6 +46,7 @@ fun WorkspaceTerminal(
     modifier: Modifier = Modifier,
 ) {
     val sessionState by controller.state.collectAsState()
+    val oauthUrl by controller.oauthUrl.collectAsState()
     val colors = WorkspaceThemeColors
     val scheme = TerminalColorSchemes.forTheme(darkTheme)
     val emulator = controller.emulator
@@ -70,6 +71,16 @@ fun WorkspaceTerminal(
                 onPasteRequest = onPasteRequest,
                 onHyperlinkClick = onHyperlinkClick,
             )
+        }
+        oauthUrl?.let { url ->
+            Surface(
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp).heightIn(min = 48.dp)
+                    .tactileClickable(onClick = { onHyperlinkClick(url); controller.dismissOAuthUrl() }),
+                color = colors.surfaceRaised,
+                shape = WorkspaceShapes.pill,
+            ) {
+                Text("Open sign-in in browser", color = colors.textPrimary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+            }
         }
         if (sessionState is TerminalSessionState.EXITED || sessionState is TerminalSessionState.ERROR) {
             Surface(

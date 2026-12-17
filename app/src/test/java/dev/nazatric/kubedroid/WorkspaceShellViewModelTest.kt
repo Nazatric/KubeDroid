@@ -157,6 +157,18 @@ class WorkspaceShellViewModelTest {
     }
 
     @Test
+    fun themeTogglesPersistSynchronouslyWithoutLosingConcurrentUpdates() {
+        val directory = temporaryFolder.newFolder("theme-race")
+        val store = WorkspaceStateStore(directory)
+        val model = WorkspaceShellViewModel(store = store)
+        val workers = (0 until 31).map { Thread { model.toggleTheme() }.also { worker -> worker.start() } }
+        workers.forEach { worker -> worker.join() }
+        assertFalse(model.state.value.darkTheme)
+        assertFalse(store.load().darkTheme)
+        assertFalse(WorkspaceShellViewModel(store = store).state.value.darkTheme)
+    }
+
+    @Test
     fun submitsTrimmedLocalMessageAndIgnoresBlankInput() {
         val directory = temporaryFolder.newFolder("messages")
         val model = WorkspaceShellViewModel(store = WorkspaceStateStore(directory))

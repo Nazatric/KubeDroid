@@ -95,8 +95,10 @@ class WorkspaceShellViewModel(
         persist()
     }
 
+    @Synchronized
     fun toggleTheme() {
-        mutableState.value = mutableState.value.copy(darkTheme = !mutableState.value.darkTheme)
+        val updated = mutableState.value.copy(darkTheme = !mutableState.value.darkTheme)
+        mutableState.value = updated
         persist()
     }
 
@@ -127,6 +129,7 @@ class WorkspaceShellViewModel(
         return true
     }
 
+    @Synchronized
     private fun persist() {
         val current = mutableState.value
         val activeId = current.activeSessionId ?: current.sessions.first().id
