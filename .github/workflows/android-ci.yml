@@ -84,7 +84,7 @@ jobs:
         if: steps.signing.outputs.available == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: kubedroid-phase02-arm64-signed-apk
+          name: kubedroid-phase03-arm64-signed-apk
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 14
@@ -99,7 +99,7 @@ jobs:
         if: steps.signing.outputs.available != 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: kubedroid-phase02-arm64-debug-apk
+          name: kubedroid-phase03-arm64-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14

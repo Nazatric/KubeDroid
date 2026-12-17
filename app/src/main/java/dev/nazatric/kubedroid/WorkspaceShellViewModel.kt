@@ -8,6 +8,7 @@ import dev.nazatric.kubedroid.core.agent.WorkspaceSession
 import dev.nazatric.kubedroid.core.agent.WorkspaceStateStore
 import dev.nazatric.kubedroid.core.runtime.NoOpRuntimeController
 import dev.nazatric.kubedroid.core.runtime.RuntimeController
+import dev.nazatric.kubedroid.core.terminal.TerminalSessionDisposer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,6 +28,7 @@ data class WorkspaceShellState(
 class WorkspaceShellViewModel(
     private val store: WorkspaceStateStore? = null,
     private val runtimeController: RuntimeController = NoOpRuntimeController(),
+    private val terminalSessions: TerminalSessionDisposer? = null,
 ) {
     private val initial = store?.load() ?: PersistedWorkspaceState.defaultState()
     private val mutableState = MutableStateFlow(initial.toShellState())
@@ -41,7 +43,8 @@ class WorkspaceShellViewModel(
 
     fun createSession(): WorkspaceSession {
         val current = mutableState.value
-        val session = WorkspaceSession.create(title = "Session ${current.sessions.size + 1}")
+        val nextSessionNumber = current.sessions.mapNotNull { it.title.removePrefix("Session ").toIntOrNull() }.maxOrNull()?.plus(1) ?: 1
+        val session = WorkspaceSession.create(title = "Session $nextSessionNumber")
         mutableState.value = current.copy(
             sessions = current.sessions + session,
             activeSessionId = session.id,
@@ -57,6 +60,24 @@ class WorkspaceShellViewModel(
         val messages = loadMessagesFor(sessionId)
         mutableState.value = current.copy(activeSessionId = sessionId, messages = messages)
         persist()
+    }
+
+    fun deleteSession(sessionId: String): Boolean {
+        val current = mutableState.value
+        if (current.sessions.size <= 1) return false
+        val removedIndex = current.sessions.indexOfFirst { it.id == sessionId }
+        if (removedIndex < 0) return false
+        val remaining = current.sessions.toMutableList().apply { removeAt(removedIndex) }
+        val deletesActive = current.activeSessionId == sessionId
+        val fallback = remaining[removedIndex.coerceAtMost(remaining.lastIndex)]
+        terminalSessions?.closeSession(sessionId)
+        mutableState.value = current.copy(
+            sessions = remaining,
+            activeSessionId = if (deletesActive) fallback.id else current.activeSessionId,
+            messages = if (deletesActive) loadMessagesFor(fallback.id) else current.messages,
+        )
+        persist()
+        return true
     }
 
     fun switchMode(mode: WorkspaceMode) {
