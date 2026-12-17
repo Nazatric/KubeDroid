@@ -1,7 +1,11 @@
 package dev.nazatric.kubedroid
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -81,6 +85,8 @@ import dev.nazatric.kubedroid.core.agent.WorkspaceStateStore
 import dev.nazatric.kubedroid.core.runtime.RuntimeLifecycleState
 import dev.nazatric.kubedroid.core.runtime.RuntimeServiceClient
 import dev.nazatric.kubedroid.core.runtime.RuntimeSnapshot
+import dev.nazatric.kubedroid.core.terminal.TerminalSessionManager
+import dev.nazatric.kubedroid.core.terminal.WorkspaceTerminal
 import dev.nazatric.kubedroid.core.ui.WorkspaceEmptyState
 import dev.nazatric.kubedroid.core.ui.WorkspaceIconView
 import dev.nazatric.kubedroid.core.ui.WorkspaceIcons
@@ -93,25 +99,32 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private lateinit var runtimeClient: RuntimeServiceClient
+    private lateinit var terminalSessions: TerminalSessionManager
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         runtimeClient = RuntimeServiceClient(this)
         runtimeClient.connectIfRunning()
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        terminalSessions = TerminalSessionManager(applicationContext) { text ->
+            clipboard.setPrimaryClip(ClipData.newPlainText("Terminal", text))
+        }
         val viewModel = WorkspaceShellViewModel(
             store = WorkspaceStateStore(filesDir),
             runtimeController = runtimeClient,
+            terminalSessions = terminalSessions,
         )
         setContent {
             val state by viewModel.state.collectAsState()
             WorkspaceTheme(darkTheme = state.darkTheme) {
-                WorkspaceShell(viewModel = viewModel)
+                WorkspaceShell(viewModel = viewModel, terminalSessions = terminalSessions)
             }
         }
     }
 
     override fun onDestroy() {
+        if (::terminalSessions.isInitialized) terminalSessions.close()
         if (::runtimeClient.isInitialized) runtimeClient.close()
         super.onDestroy()
     }
@@ -119,7 +132,7 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalHazeApi::class)
 @Composable
-private fun WorkspaceShell(viewModel: WorkspaceShellViewModel) {
+private fun WorkspaceShell(viewModel: WorkspaceShellViewModel, terminalSessions: TerminalSessionManager) {
     val state by viewModel.state.collectAsState()
     val runtime by viewModel.runtimeSnapshot.collectAsState()
     val colors = WorkspaceThemeColors
@@ -194,6 +207,9 @@ private fun WorkspaceShell(viewModel: WorkspaceShellViewModel) {
                         viewModel.switchSession(it)
                         scope.launch { drawerState.close() }
                     },
+                    onSessionDeleted = {
+                        if (viewModel.deleteSession(it)) scope.launch { drawerState.close() }
+                    },
                 )
             }
         },
@@ -202,6 +218,15 @@ private fun WorkspaceShell(viewModel: WorkspaceShellViewModel) {
         Box(Modifier.fillMaxSize().background(colors.canvas)) {
             WorkspaceContent(
                 state = state,
+                terminalSessions = terminalSessions,
+                hazeState = hazeState,
+                blurStyle = blurStyle,
+                onHyperlinkClick = { url ->
+                    val uri = runCatching { Uri.parse(url) }.getOrNull()
+                    if (uri != null && uri.scheme in setOf("http", "https")) {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                    }
+                },
                 modifier = Modifier.fillMaxSize().hazeSource(hazeState)
                     .padding(top = 100.dp, bottom = if (state.mode == WorkspaceMode.Chat) 108.dp else 24.dp),
             )
@@ -274,15 +299,44 @@ private val WorkspaceMode.label: String
         WorkspaceMode.Screen -> "Screen"
     }
 
-@OptIn(ExperimentalAnimationApi::class)
+@OptIn(ExperimentalAnimationApi::class, ExperimentalHazeApi::class)
 @Composable
-private fun WorkspaceContent(state: WorkspaceShellState, modifier: Modifier = Modifier) {
+private fun WorkspaceContent(
+    state: WorkspaceShellState,
+    terminalSessions: TerminalSessionManager,
+    hazeState: HazeState,
+    blurStyle: HazeStyle,
+    onHyperlinkClick: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val colors = WorkspaceThemeColors
     val listState = rememberLazyListState()
+    val context = LocalContext.current
     LaunchedEffect(state.messages.size) {
         if (state.messages.isNotEmpty()) listState.animateScrollToItem(state.messages.lastIndex)
     }
-    if (state.mode == WorkspaceMode.Chat && state.messages.isNotEmpty()) {
+    if (state.mode == WorkspaceMode.Terminal && state.activeSessionId != null) {
+        val controller = remember(terminalSessions, state.activeSessionId) {
+            terminalSessions.session(state.activeSessionId)
+        }
+        WorkspaceTerminal(
+            controller = controller,
+            darkTheme = state.darkTheme,
+            hazeState = hazeState,
+            blurStyle = blurStyle,
+            onPasteRequest = {
+                runCatching {
+                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    val clip = clipboard?.primaryClip
+                    if (clip != null && clip.itemCount > 0) {
+                        controller.paste(clip.getItemAt(0).coerceToText(context).toString())
+                    }
+                }
+            },
+            onHyperlinkClick = onHyperlinkClick,
+            modifier = modifier,
+        )
+    } else if (state.mode == WorkspaceMode.Chat && state.messages.isNotEmpty()) {
         LazyColumn(
             modifier = modifier.fillMaxWidth().padding(horizontal = 20.dp),
             state = listState,
@@ -308,10 +362,10 @@ private fun WorkspaceContent(state: WorkspaceShellState, modifier: Modifier = Mo
                         modifier = Modifier.padding(horizontal = 24.dp),
                     )
                     WorkspaceMode.Terminal -> WorkspaceEmptyState(
-                        icon = WorkspaceIcons.TerminalWindow, title = "Terminal", message = "Ready in Phase 3.",
+                        icon = WorkspaceIcons.TerminalWindow, title = "Terminal", message = "No session selected.",
                     )
                     WorkspaceMode.Screen -> WorkspaceEmptyState(
-                        icon = WorkspaceIcons.Monitor, title = "App Preview", message = "Ready in Phase 11.",
+                        icon = WorkspaceIcons.Monitor, title = "Screen", message = "Nothing to show yet.",
                     )
                 }
             }
@@ -389,6 +443,7 @@ private fun WorkspaceDrawer(
     onStop: () -> Unit,
     onNewSession: () -> Unit,
     onSessionSelected: (String) -> Unit,
+    onSessionDeleted: (String) -> Unit,
 ) {
     val colors = WorkspaceThemeColors
     Column(
@@ -420,12 +475,26 @@ private fun WorkspaceDrawer(
         sessions.forEach { session ->
             val active = session.id == activeId
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).tactileClickable(onClick = { onSessionSelected(session.id) }).padding(vertical = 12.dp),
+                Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                    .tactileClickable(onClick = { onSessionSelected(session.id) }),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (active) Box(Modifier.size(width = 3.dp, height = 24.dp).clip(CircleShape).background(colors.accent)) else Spacer(Modifier.size(width = 3.dp, height = 24.dp))
                 Spacer(Modifier.size(14.dp))
-                Text(session.title, color = if (active) colors.textPrimary else colors.textSecondary, style = MaterialTheme.typography.bodyLarge)
+                Text(session.title, Modifier.weight(1f), color = if (active) colors.textPrimary else colors.textSecondary, style = MaterialTheme.typography.bodyLarge)
+                if (sessions.size > 1) {
+                    Surface(
+                        modifier = Modifier.size(48.dp)
+                            .tactileClickable(onClick = { onSessionDeleted(session.id) })
+                            .semantics { contentDescription = "Delete ${session.title}" },
+                        color = Color.Transparent,
+                        shape = WorkspaceShapes.pill,
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            WorkspaceIconView(WorkspaceIcons.X, contentDescription = "Delete ${session.title}", size = 18.dp)
+                        }
+                    }
+                }
             }
         }
         Spacer(Modifier.weight(1f))

@@ -7,6 +7,7 @@ import dev.nazatric.kubedroid.core.agent.WorkspaceMode
 import dev.nazatric.kubedroid.core.agent.WorkspaceStateStore
 import dev.nazatric.kubedroid.core.runtime.RuntimeController
 import dev.nazatric.kubedroid.core.runtime.RuntimeSnapshot
+import dev.nazatric.kubedroid.core.terminal.TerminalSessionDisposer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.Assert.assertEquals
@@ -58,6 +59,37 @@ class WorkspaceShellViewModelTest {
     }
 
     @Test
+    fun deletingSessionsKeepsFallbackAndClosesTerminal() {
+        val terminalSessions = RecordingTerminalSessionDisposer()
+        val model = WorkspaceShellViewModel(terminalSessions = terminalSessions)
+        val first = model.state.value.sessions.single()
+        val second = model.createSession()
+        val third = model.createSession()
+
+        assertTrue(model.deleteSession(third.id))
+        assertEquals(listOf(first.id, second.id), model.state.value.sessions.map { it.id })
+        assertEquals(second.id, model.state.value.activeSessionId)
+        assertEquals(listOf(third.id), terminalSessions.closed)
+
+        assertTrue(model.deleteSession(first.id))
+        assertEquals(listOf(second.id), model.state.value.sessions.map { it.id })
+        assertEquals(second.id, model.state.value.activeSessionId)
+        assertEquals(listOf(third.id, first.id), terminalSessions.closed)
+    }
+
+    @Test
+    fun deletingSoleSessionIsIgnored() {
+        val terminalSessions = RecordingTerminalSessionDisposer()
+        val model = WorkspaceShellViewModel(terminalSessions = terminalSessions)
+        val sole = model.state.value.sessions.single()
+
+        assertFalse(model.deleteSession(sole.id))
+        assertEquals(listOf(sole), model.state.value.sessions)
+        assertEquals(sole.id, model.state.value.activeSessionId)
+        assertTrue(terminalSessions.closed.isEmpty())
+    }
+
+    @Test
     fun switchingTabsKeepsOneModeValueInSync() {
         val model = WorkspaceShellViewModel()
         assertEquals(WorkspaceMode.Chat, model.state.value.mode)
@@ -96,6 +128,11 @@ class WorkspaceShellViewModelTest {
         assertTrue(model.submitMessage("  Hello workspace  "))
         assertEquals("Hello workspace", model.state.value.messages.single().text)
         assertEquals("Hello workspace", WorkspaceStateStore(directory).load().sessions.single().messages.single().text)
+    }
+
+    private class RecordingTerminalSessionDisposer : TerminalSessionDisposer {
+        val closed = mutableListOf<String>()
+        override fun closeSession(sessionId: String) { closed += sessionId }
     }
 
     private class RecordingRuntimeController : RuntimeController {
