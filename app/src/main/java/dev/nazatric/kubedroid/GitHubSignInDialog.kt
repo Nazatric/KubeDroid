@@ -1,13 +1,13 @@
 package dev.nazatric.kubedroid
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -87,7 +87,7 @@ fun GitHubSignInDialog(onDismiss: () -> Unit) {
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                     )
-                    TextButton(
+                    Button(
                         enabled = !working && token.isNotBlank(),
                         onClick = {
                             working = true
@@ -102,7 +102,8 @@ fun GitHubSignInDialog(onDismiss: () -> Unit) {
                             }
                         },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    ) { Text(if (working) "Checking" else "Sign in") }
+                        colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+                    ) { Text(if (working) "Checking" else "Connect to GitHub") }
                     if (BuildConfig.GITHUB_OAUTH_CLIENT_ID.isNotBlank()) {
                         TextButton(
                             enabled = !working && device == null,
@@ -121,7 +122,7 @@ fun GitHubSignInDialog(onDismiss: () -> Unit) {
                     device?.let { code ->
                         Text("Code: ${code.userCode}", color = colors.textPrimary, style = MaterialTheme.typography.titleMedium)
                         TextButton(
-                            onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(code.verificationUri))) } },
+                            onClick = { BrowserHelper.openHttps(context, code.verificationUri) },
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         ) { Text("Open GitHub") }
                         deviceStatus?.let { Text(it, color = colors.textSecondary) }

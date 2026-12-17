@@ -15,6 +15,8 @@ import com.adamglin.phosphoricons.regular.Cpu
 import com.adamglin.phosphoricons.regular.Check
 import com.adamglin.phosphoricons.regular.FolderSimple
 import com.adamglin.phosphoricons.regular.GearSix
+import com.adamglin.phosphoricons.regular.GitBranch
+import com.adamglin.phosphoricons.regular.Plug
 import com.adamglin.phosphoricons.regular.Monitor
 import com.adamglin.phosphoricons.regular.Moon
 import com.adamglin.phosphoricons.regular.PaperPlaneRight
@@ -43,6 +45,8 @@ object WorkspaceIcons {
     val WarningCircle: ImageVector = RegularGroup.WarningCircle
     val FolderSimple: ImageVector = RegularGroup.FolderSimple
     val GearSix: ImageVector = RegularGroup.GearSix
+    val GitBranch: ImageVector = RegularGroup.GitBranch
+    val Plug: ImageVector = RegularGroup.Plug
 }
 
 @Composable

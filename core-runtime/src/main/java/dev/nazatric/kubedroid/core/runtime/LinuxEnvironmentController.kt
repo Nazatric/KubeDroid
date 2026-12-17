@@ -107,9 +107,9 @@ class LinuxEnvironmentController(context: Context) : LinuxEnvironmentControl, Au
         activeProjectDirectory = directory?.canonicalFile?.takeIf { it.isDirectory }
     }
 
-    fun launchSpec(): PtyLaunchSpec {
+    fun launchSpec(environment: Map<String, String> = emptyMap()): PtyLaunchSpec {
         val workspace = activeProjectDirectory?.takeIf { it.isDirectory } ?: File(appContext.filesDir, "workspace")
-        return buildLaunchSpec(workspace)
+        return buildLaunchSpec(workspace, environment)
     }
 
     fun commandSpec(command: String, workspaceDirectory: File, environment: Map<String, String> = emptyMap()): PtyLaunchSpec {
@@ -130,20 +130,22 @@ class LinuxEnvironmentController(context: Context) : LinuxEnvironmentControl, Au
         )
     }
 
-    private fun buildLaunchSpec(workspace: File): PtyLaunchSpec {
+    private fun buildLaunchSpec(workspace: File, environment: Map<String, String> = emptyMap()): PtyLaunchSpec {
         val current = mutableState.value
         val distro = current.activeDistro
         if (current.useBasicShell || distro == null) {
             return PtyLaunchSpec.localWorkspace(appContext.filesDir, workingDirectory = workspace)
         }
         val nativeLibraryDir = File(appContext.applicationInfo.nativeLibraryDir)
+        val engine = LinuxEngineDetector.detect(Os.uname().release, nativeLibraryDir)
         return LinuxLaunchSpecBuilder.build(
             distro = distro,
-            engine = LinuxEngineDetector.detect(Os.uname().release, nativeLibraryDir),
+            engine = engine,
             nativeLibraryDir = nativeLibraryDir,
             rootfsDir = File(appContext.filesDir, "linux/${distro.name.lowercase()}"),
             workspaceDir = workspace,
             tmpDir = File(appContext.cacheDir, "proot-tmp").apply { mkdirs() },
+            commandEnvironment = if (engine == LinuxEngineType.FALLBACK_SHELL) emptyMap() else environment,
         )
     }
 

@@ -3,9 +3,7 @@ package dev.nazatric.kubedroid
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -86,6 +84,7 @@ import dev.nazatric.kubedroid.core.agent.WorkspaceSession
 import dev.nazatric.kubedroid.core.agent.WorkspaceStateStore
 import dev.nazatric.kubedroid.core.agent.ProjectWorkspace
 import dev.nazatric.kubedroid.core.agent.WorkspaceGit
+import dev.nazatric.kubedroid.core.agent.ProviderKeyVault
 import dev.nazatric.kubedroid.core.runtime.LinuxDistro
 import dev.nazatric.kubedroid.core.runtime.LinuxEnvironmentController
 import dev.nazatric.kubedroid.core.runtime.LinuxEnvironmentState
@@ -117,13 +116,15 @@ class MainActivity : ComponentActivity() {
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         linuxEnvironment = LinuxEnvironmentController(applicationContext)
         GitHubTokenStore.initialize(applicationContext)
+        val providerStorage = ProviderVaultStorage(applicationContext)
+        val providerVault = ProviderKeyVault(providerStorage, providerStorage)
         val projectWorkspace = ProjectWorkspace(filesDir)
-        val commandRunner = LinuxCommandRunner(linuxEnvironment)
+        val commandRunner = LinuxCommandRunner(linuxEnvironment, providerVault)
         val workspaceGit = WorkspaceGit(commandExecutor = LinuxGitCommandExecutor(commandRunner))
         terminalSessions = TerminalSessionManager(
             context = applicationContext,
             clipboardCopy = { text -> clipboard.setPrimaryClip(ClipData.newPlainText("Terminal", text)) },
-            launchSpecProvider = { linuxEnvironment.launchSpec() },
+            launchSpecProvider = { linuxEnvironment.launchSpec(providerVault.environment()) },
         )
         val viewModel = WorkspaceShellViewModel(
             store = WorkspaceStateStore(filesDir),
@@ -140,6 +141,7 @@ class MainActivity : ComponentActivity() {
                     projectWorkspace = projectWorkspace,
                     workspaceGit = workspaceGit,
                     commandRunner = commandRunner,
+                    providerVault = providerVault,
                     onActiveProjectChanged = { name ->
                         linuxEnvironment.setActiveProjectDirectory(name?.let { projectWorkspace.project(it)?.directory })
                     },
@@ -164,6 +166,7 @@ private fun WorkspaceShell(
     projectWorkspace: ProjectWorkspace,
     workspaceGit: WorkspaceGit,
     commandRunner: LinuxCommandRunner,
+    providerVault: ProviderKeyVault,
     onActiveProjectChanged: (String?) -> Unit,
 ) {
     val state by viewModel.state.collectAsState()
@@ -190,6 +193,7 @@ private fun WorkspaceShell(
     var pendingProjectSwitch by remember { mutableStateOf<String?>(null) }
     var projectsOpen by remember { mutableStateOf(false) }
     var githubOpen by remember { mutableStateOf(false) }
+    var aiToolsOpen by remember { mutableStateOf(false) }
     var pendingExportProject by remember { mutableStateOf<java.io.File?>(null) }
     var exportMessage by remember { mutableStateOf<String?>(null) }
     val exportDocument = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
@@ -276,6 +280,7 @@ private fun WorkspaceShell(
                         scope.launch { drawerState.close(); linuxSettingsOpen = true }
                     },
                     onProjects = { scope.launch { drawerState.close(); projectsOpen = true } },
+                    onAiTools = { scope.launch { drawerState.close(); aiToolsOpen = true } },
                     onGitHub = { scope.launch { drawerState.close(); githubOpen = true } },
                     onThemeToggle = viewModel::toggleTheme,
                     onKeepAwakeChange = viewModel::setKeepAwake,
@@ -307,12 +312,7 @@ private fun WorkspaceShell(
                 onRequestBasicShell = { pendingShellSwitch = "basic" },
                 hazeState = hazeState,
                 blurStyle = blurStyle,
-                onHyperlinkClick = { url ->
-                    val uri = runCatching { Uri.parse(url) }.getOrNull()
-                    if (uri != null && uri.scheme in setOf("http", "https")) {
-                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
-                    }
-                },
+                onHyperlinkClick = { url -> BrowserHelper.openHttps(context, url) },
                 modifier = Modifier.fillMaxSize().hazeSource(hazeState)
                     .padding(top = with(androidx.compose.ui.platform.LocalDensity.current) { (if (headerSize.height == 0) 100.dp.toPx() else headerSize.height.toFloat()).toDp() + 12.dp }, bottom = if (state.mode == WorkspaceMode.Chat) 108.dp else 24.dp),
             )
@@ -345,6 +345,18 @@ private fun WorkspaceShell(
             },
             onExport = { project -> pendingExportProject = project; exportDocument.launch("${project.name}.zip") },
             onDismiss = { projectsOpen = false },
+        )
+    }
+    if (aiToolsOpen) {
+        AiToolsSheet(
+            vault = providerVault,
+            onRunCommand = { command ->
+                val sessionId = state.activeSessionId ?: state.sessions.firstOrNull()?.id ?: "session-1"
+                terminalSessions.restartAndSend(sessionId, command)
+                viewModel.switchMode(WorkspaceMode.Terminal)
+                aiToolsOpen = false
+            },
+            onDismiss = { aiToolsOpen = false },
         )
     }
     if (githubOpen) GitHubSignInDialog(onDismiss = { githubOpen = false })
@@ -635,6 +647,7 @@ private fun WorkspaceDrawer(
     linuxState: LinuxEnvironmentState,
     onLinuxSettings: () -> Unit,
     onProjects: () -> Unit,
+    onAiTools: () -> Unit,
     onGitHub: () -> Unit,
     onThemeToggle: () -> Unit,
     onKeepAwakeChange: (Boolean) -> Unit,
@@ -697,30 +710,20 @@ private fun WorkspaceDrawer(
             }
         }
         Spacer(Modifier.size(8.dp))
-        TextButton(onClick = onProjects, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Projects") }
-        TextButton(onClick = onGitHub, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("GitHub") }
+        WorkspaceDrawerAction("Projects", "Browse files and repositories", { WorkspaceIconView(WorkspaceIcons.FolderSimple, contentDescription = null) }, onProjects)
+        WorkspaceDrawerAction("AI Tools", "Manage agents and provider keys", { WorkspaceIconView(WorkspaceIcons.Plug, contentDescription = null) }, onAiTools)
+        WorkspaceDrawerAction("GitHub", "Connect your account", { WorkspaceIconView(WorkspaceIcons.GitBranch, contentDescription = null) }, onGitHub)
+        WorkspaceDrawerAction(
+            title = "Linux",
+            detail = when {
+                linuxState.useBasicShell -> "Basic shell"
+                linuxState.installedDistro != null -> linuxState.installedDistro?.title ?: "Not installed"
+                else -> "Not installed"
+            },
+            icon = { WorkspaceIconView(WorkspaceIcons.Cpu, contentDescription = null) },
+            onClick = onLinuxSettings,
+        )
         Spacer(Modifier.weight(1f))
-        Surface(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).tactileClickable(onClick = onLinuxSettings),
-            color = colors.surfaceRaised,
-            shape = WorkspaceShapes.composer,
-        ) {
-            Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                WorkspaceIconView(WorkspaceIcons.Cpu, contentDescription = null)
-                Column(Modifier.weight(1f)) {
-                    Text("Linux", color = colors.textPrimary, style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        when {
-                            linuxState.useBasicShell -> "Basic shell"
-                            linuxState.installedDistro != null -> linuxState.installedDistro?.title ?: "Not installed"
-                            else -> "Not installed"
-                        },
-                        color = colors.textMuted,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            }
-        }
         Spacer(Modifier.size(10.dp))
         WorkspaceRuntimeFooter(
             runtime = runtime,
@@ -730,6 +733,29 @@ private fun WorkspaceDrawer(
             onStart = onStart,
             onStop = onStop,
         )
+    }
+}
+
+@Composable
+private fun WorkspaceDrawerAction(
+    title: String,
+    detail: String,
+    icon: @Composable () -> Unit,
+    onClick: () -> Unit,
+) {
+    val colors = WorkspaceThemeColors
+    Surface(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).tactileClickable(onClick = onClick),
+        color = colors.surfaceRaised,
+        shape = WorkspaceShapes.composer,
+    ) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            icon()
+            Column(Modifier.weight(1f)) {
+                Text(title, color = colors.textPrimary, style = MaterialTheme.typography.bodyLarge)
+                Text(detail, color = colors.textMuted, style = MaterialTheme.typography.bodySmall)
+            }
+        }
     }
 }
 

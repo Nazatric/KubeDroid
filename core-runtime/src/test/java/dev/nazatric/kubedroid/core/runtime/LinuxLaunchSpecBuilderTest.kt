@@ -42,6 +42,19 @@ class LinuxLaunchSpecBuilderTest {
         } finally { base.deleteRecursively() }
     }
 
+    @Test fun providerEnvironmentIsInjectedForLinuxAndFallbackShells() {
+        val base = Files.createTempDirectory("provider-env").toFile()
+        try {
+            val workspace = File(base, "workspace").apply { mkdirs() }
+            val environment = mapOf("OPENAI_API_KEY" to "private-test-key")
+            val linux = LinuxLaunchSpecBuilder.build(LinuxDistro.UBUNTU, LinuxEngineType.PROOT, File(base, "lib"), File(base, "root"), workspace, File(base, "tmp"), commandEnvironment = environment)
+            val fallback = LinuxLaunchSpecBuilder.build(null, LinuxEngineType.FALLBACK_SHELL, File(base, "lib"), File(base, "root"), workspace, File(base, "tmp"), commandEnvironment = environment)
+            assertTrue(linux.args.contains("OPENAI_API_KEY=private-test-key"))
+            assertEquals("private-test-key", fallback.environment["OPENAI_API_KEY"])
+            assertTrue(workspace.listFiles().orEmpty().none { it.readText().contains("private-test-key") })
+        } finally { base.deleteRecursively() }
+    }
+
     @Test fun shrootUsesItsPackagedLauncherAndWorkspaceBinding() {
         val base = Files.createTempDirectory("shroot")
         try {

@@ -37,6 +37,10 @@ class TerminalSessionController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mutableState = MutableStateFlow<TerminalSessionState>(TerminalSessionState.IDLE)
     val state: StateFlow<TerminalSessionState> = mutableState.asStateFlow()
+    private val mutableOAuthUrl = MutableStateFlow<String?>(null)
+    val oauthUrl: StateFlow<String?> = mutableOAuthUrl.asStateFlow()
+
+    fun dismissOAuthUrl() { mutableOAuthUrl.value = null }
     val modifiers = StickyModifierState()
     @Volatile var emulator: TerminalEmulator? = null
         private set
@@ -50,6 +54,19 @@ class TerminalSessionController(
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var writes: Channel<ByteArray>? = null
     @Volatile private var closed = false
+    private var oauthScanTail = ""
+
+    @Synchronized
+    private fun detectOAuth(bytes: ByteArray, count: Int) {
+        val text = oauthScanTail + bytes.copyOfRange(0, count).toString(Charsets.UTF_8)
+        val detected = OAuthUrlDetector.detect(text)
+        if (detected != null) {
+            mutableOAuthUrl.value = detected
+            oauthScanTail = ""
+        } else {
+            oauthScanTail = text.takeLast(1_024)
+        }
+    }
 
     fun restartWith(spec: PtyLaunchSpec) {
         if (closed) return
@@ -154,7 +171,10 @@ class TerminalSessionController(
                     break
                 }
                 if (count < 0) break
-                if (count > 0) emulator?.writeInput(buffer, 0, count)
+                if (count > 0) {
+                    detectOAuth(buffer, count)
+                    emulator?.writeInput(buffer, 0, count)
+                }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
