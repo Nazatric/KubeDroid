@@ -20,7 +20,7 @@ jobs:
           path: .
 
   build-and-test:
-    name: Unit tests and ARM64 debug APK
+    name: Unit tests and ARM64 APK
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -37,27 +37,84 @@ jobs:
           gradle testDebugUnitTest --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/gradle-test.log"
           exit_code=${PIPESTATUS[0]}
           exit "$exit_code"
-      - name: Assemble ARM64 debug APK
+      - name: Check release signing secrets
+        id: signing
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [[ -n "$ANDROID_KEYSTORE_BASE64" && -n "$KEYSTORE_PASSWORD" && -n "$KEY_ALIAS" && -n "$KEY_PASSWORD" ]]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Decode release keystore
+        if: steps.signing.outputs.available == 'true'
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > "$RUNNER_TEMP/kubedroid-release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/kubedroid-release.jks" >> "$GITHUB_ENV"
+      - name: Assemble signed ARM64 release APK
+        if: steps.signing.outputs.available == 'true'
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/kubedroid-release.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set +e
-          gradle assembleDebug --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/gradle-assemble.log"
+          gradle assembleRelease --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/gradle-release.log"
           exit_code=${PIPESTATUS[0]}
           exit "$exit_code"
+      - name: Verify release APK signature
+        if: steps.signing.outputs.available == 'true'
+        shell: bash
+        run: |
+          apk="app/build/outputs/apk/release/app-release.apk"
+          apksigner="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner -print | sort -V | tail -n 1)"
+          test -n "$apksigner"
+          test -f "$apk"
+          "$apksigner" verify --verbose --print-certs "$apk"
+      - name: Upload signed release APK
+        if: steps.signing.outputs.available == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: kubedroid-phase02-arm64-signed-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
+      - name: Assemble ARM64 debug fallback
+        if: steps.signing.outputs.available != 'true'
+        run: |
+          set +e
+          gradle assembleDebug --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/gradle-debug.log"
+          exit_code=${PIPESTATUS[0]}
+          exit "$exit_code"
+      - name: Upload debug fallback APK
+        if: steps.signing.outputs.available != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: kubedroid-phase02-arm64-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
       - name: Surface concise Gradle diagnostics
         if: failure()
         shell: bash
         run: |
-          for log in "$RUNNER_TEMP/gradle-test.log" "$RUNNER_TEMP/gradle-assemble.log"; do
+          for log in "$RUNNER_TEMP/gradle-test.log" "$RUNNER_TEMP/gradle-release.log" "$RUNNER_TEMP/gradle-debug.log"; do
             if [[ -f "$log" ]]; then
               grep -E '^(e:|w:|\* What went wrong:|Execution failed for task|FAILURE:|Cause [0-9]+:|> (Could not|A problem|Execution|No matching|Compilation|Unresolved)|.*Could not resolve|.*Could not (GET|HEAD)|.*No matching variant|.*Failed to resolve|.*repo\.maven|.*UnknownHost|.*timed out|.*Connection refused|.*status code|.*PKIX|.*Caused by:|.*Unresolved reference|.*Compilation error|.*\.kt:[0-9]+:[0-9]+: error:)' "$log" | tail -n 60 | while IFS= read -r line; do
                 echo "::error title=Gradle diagnostics::$line"
               done
             fi
           done
-      - name: Upload installable APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: kubedroid-phase01-arm64-apk
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 14
+      - name: Remove temporary release keystore
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/kubedroid-release.jks"

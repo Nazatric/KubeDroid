@@ -1,20 +1,33 @@
 package dev.nazatric.kubedroid
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalAnimationApi
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -29,14 +42,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -45,10 +60,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import dev.chrisbanes.haze.ExperimentalHazeApi
 import dev.chrisbanes.haze.HazeDefaults
 import dev.chrisbanes.haze.HazeState
@@ -57,9 +76,14 @@ import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import dev.nazatric.kubedroid.core.agent.WorkspaceMode
+import dev.nazatric.kubedroid.core.agent.WorkspaceSession
+import dev.nazatric.kubedroid.core.agent.WorkspaceStateStore
+import dev.nazatric.kubedroid.core.runtime.RuntimeLifecycleState
+import dev.nazatric.kubedroid.core.runtime.RuntimeServiceClient
+import dev.nazatric.kubedroid.core.runtime.RuntimeSnapshot
 import dev.nazatric.kubedroid.core.ui.WorkspaceEmptyState
-import dev.nazatric.kubedroid.core.ui.WorkspaceIcons
 import dev.nazatric.kubedroid.core.ui.WorkspaceIconView
+import dev.nazatric.kubedroid.core.ui.WorkspaceIcons
 import dev.nazatric.kubedroid.core.ui.WorkspaceModePill
 import dev.nazatric.kubedroid.core.ui.WorkspaceShapes
 import dev.nazatric.kubedroid.core.ui.WorkspaceTheme
@@ -68,10 +92,17 @@ import dev.nazatric.kubedroid.core.ui.tactileClickable
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private lateinit var runtimeClient: RuntimeServiceClient
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val viewModel = WorkspaceShellViewModel()
+        runtimeClient = RuntimeServiceClient(this)
+        runtimeClient.connectIfRunning()
+        val viewModel = WorkspaceShellViewModel(
+            store = WorkspaceStateStore(filesDir),
+            runtimeController = runtimeClient,
+        )
         setContent {
             val state by viewModel.state.collectAsState()
             WorkspaceTheme(darkTheme = state.darkTheme) {
@@ -79,13 +110,21 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onDestroy() {
+        if (::runtimeClient.isInitialized) runtimeClient.close()
+        super.onDestroy()
+    }
 }
 
 @OptIn(ExperimentalHazeApi::class)
 @Composable
 private fun WorkspaceShell(viewModel: WorkspaceShellViewModel) {
     val state by viewModel.state.collectAsState()
+    val runtime by viewModel.runtimeSnapshot.collectAsState()
     val colors = WorkspaceThemeColors
+    val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val hazeState = rememberHazeState()
     val blurStyle = remember(colors.surface) {
@@ -96,7 +135,38 @@ private fun WorkspaceShell(viewModel: WorkspaceShellViewModel) {
         )
     }
     val scope = rememberCoroutineScope()
-    // unslop-anything-ignore drawer-nav: the three primary modes remain visible in this header.
+    var notificationsOff by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        context.getSharedPreferences(PREFERENCES_FILE, 0).edit().putBoolean(NOTIFICATIONS_ASKED, true).apply()
+        notificationsOff = !granted
+        viewModel.startRuntime()
+    }
+
+    LaunchedEffect(state.mode) {
+        if (state.mode != WorkspaceMode.Chat) focusManager.clearFocus()
+    }
+
+    fun startRuntimeWithPermission() {
+        if (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+            notificationsOff = false
+            viewModel.startRuntime()
+            return
+        }
+        val prefs = context.getSharedPreferences(PREFERENCES_FILE, 0)
+        if (!prefs.getBoolean(NOTIFICATIONS_ASKED, false)) {
+            prefs.edit().putBoolean(NOTIFICATIONS_ASKED, true).apply()
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            notificationsOff = true
+            viewModel.startRuntime()
+        }
+    }
+
+    // unslop-anything-ignore drawer-nav: primary destinations are always visible in this header.
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -109,7 +179,13 @@ private fun WorkspaceShell(viewModel: WorkspaceShellViewModel) {
                     sessions = state.sessions,
                     activeId = state.activeSessionId,
                     darkTheme = state.darkTheme,
+                    keepAwake = state.keepAwake,
+                    runtime = runtime,
+                    notificationsOff = notificationsOff,
                     onThemeToggle = viewModel::toggleTheme,
+                    onKeepAwakeChange = viewModel::setKeepAwake,
+                    onStart = ::startRuntimeWithPermission,
+                    onStop = viewModel::stopRuntime,
                     onNewSession = {
                         viewModel.createSession()
                         scope.launch { drawerState.close() }
@@ -126,7 +202,8 @@ private fun WorkspaceShell(viewModel: WorkspaceShellViewModel) {
         Box(Modifier.fillMaxSize().background(colors.canvas)) {
             WorkspaceContent(
                 state = state,
-                modifier = Modifier.fillMaxSize().hazeSource(hazeState).padding(top = 88.dp, bottom = 104.dp),
+                modifier = Modifier.fillMaxSize().hazeSource(hazeState)
+                    .padding(top = 100.dp, bottom = if (state.mode == WorkspaceMode.Chat) 108.dp else 24.dp),
             )
             FloatingWorkspaceHeader(
                 mode = state.mode,
@@ -136,12 +213,18 @@ private fun WorkspaceShell(viewModel: WorkspaceShellViewModel) {
                 onMode = viewModel::switchMode,
                 modifier = Modifier.align(Alignment.TopCenter),
             )
-            FloatingCommandDock(
-                onSubmit = viewModel::submitMessage,
-                hazeState = hazeState,
-                blurStyle = blurStyle,
+            AnimatedVisibility(
+                visible = state.mode == WorkspaceMode.Chat,
                 modifier = Modifier.align(Alignment.BottomCenter),
-            )
+                enter = fadeIn() + slideInVertically { it / 2 },
+                exit = fadeOut() + slideOutVertically { it / 2 },
+            ) {
+                FloatingCommandDock(
+                    onSubmit = viewModel::submitMessage,
+                    hazeState = hazeState,
+                    blurStyle = blurStyle,
+                )
+            }
         }
     }
 }
@@ -158,16 +241,21 @@ private fun FloatingWorkspaceHeader(
 ) {
     val colors = WorkspaceThemeColors
     Row(
-        modifier.fillMaxWidth().hazeEffect(state = hazeState, style = blurStyle)
-            .background(colors.surface.copy(alpha = 0.28f))
-            .statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 10.dp),
+        modifier.fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .clip(WorkspaceShapes.composer)
+            .hazeEffect(state = hazeState, style = blurStyle)
+            .background(colors.surface.copy(alpha = 0.78f))
+            .border(1.dp, colors.borderSubtle, WorkspaceShapes.composer)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Surface(
             modifier = Modifier.size(48.dp).tactileClickable(onClick = onMenu).semantics { contentDescription = "Open menu" },
             shape = WorkspaceShapes.composer,
-            color = colors.surface.copy(alpha = 0.92f),
+            color = colors.surfaceRaised,
         ) {
             Box(contentAlignment = Alignment.Center) { WorkspaceIconView(WorkspaceIcons.SidebarSimple, contentDescription = "Open menu") }
         }
@@ -237,20 +325,20 @@ private fun FloatingCommandDock(
     onSubmit: (String) -> Boolean,
     hazeState: HazeState,
     blurStyle: HazeStyle,
-    modifier: Modifier = Modifier,
 ) {
     val colors = WorkspaceThemeColors
     var text by remember { mutableStateOf("") }
     val focusManager = LocalFocusManager.current
     Row(
-        modifier.fillMaxWidth()
-            .hazeEffect(state = hazeState, style = blurStyle)
+        Modifier.fillMaxWidth()
             .imePadding()
             .navigationBarsPadding()
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .clip(WorkspaceShapes.composer)
-            .background(colors.surface.copy(alpha = 0.96f))
-            .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+            .hazeEffect(state = hazeState, style = blurStyle)
+            .background(colors.surface.copy(alpha = 0.9f))
+            .border(1.dp, colors.borderSubtle, WorkspaceShapes.composer)
+            .padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TextField(
@@ -289,10 +377,16 @@ private fun FloatingCommandDock(
 
 @Composable
 private fun WorkspaceDrawer(
-    sessions: List<dev.nazatric.kubedroid.core.agent.WorkspaceSession>,
+    sessions: List<WorkspaceSession>,
     activeId: String?,
     darkTheme: Boolean,
+    keepAwake: Boolean,
+    runtime: RuntimeSnapshot,
+    notificationsOff: Boolean,
     onThemeToggle: () -> Unit,
+    onKeepAwakeChange: (Boolean) -> Unit,
+    onStart: () -> Unit,
+    onStop: () -> Unit,
     onNewSession: () -> Unit,
     onSessionSelected: (String) -> Unit,
 ) {
@@ -326,7 +420,7 @@ private fun WorkspaceDrawer(
         sessions.forEach { session ->
             val active = session.id == activeId
             Row(
-                Modifier.fillMaxWidth().tactileClickable(onClick = { onSessionSelected(session.id) }).padding(vertical = 15.dp),
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).tactileClickable(onClick = { onSessionSelected(session.id) }).padding(vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (active) Box(Modifier.size(width = 3.dp, height = 24.dp).clip(CircleShape).background(colors.accent)) else Spacer(Modifier.size(width = 3.dp, height = 24.dp))
@@ -335,10 +429,102 @@ private fun WorkspaceDrawer(
             }
         }
         Spacer(Modifier.weight(1f))
-        Row(Modifier.padding(vertical = 20.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            // unslop-anything-ignore status-dot: one status marker paired with the actionable Ready label.
-            Box(Modifier.size(8.dp).clip(CircleShape).background(colors.success))
-            Text("Ready", color = colors.textSecondary, style = MaterialTheme.typography.bodyMedium)
+        WorkspaceRuntimeFooter(
+            runtime = runtime,
+            keepAwake = keepAwake,
+            notificationsOff = notificationsOff,
+            onKeepAwakeChange = onKeepAwakeChange,
+            onStart = onStart,
+            onStop = onStop,
+        )
+    }
+}
+
+@Composable
+private fun WorkspaceRuntimeFooter(
+    runtime: RuntimeSnapshot,
+    keepAwake: Boolean,
+    notificationsOff: Boolean,
+    onKeepAwakeChange: (Boolean) -> Unit,
+    onStart: () -> Unit,
+    onStop: () -> Unit,
+) {
+    val colors = WorkspaceThemeColors
+    val statusColor = when (runtime.state) {
+        RuntimeLifecycleState.RUNNING -> colors.success
+        RuntimeLifecycleState.STARTING -> colors.accent
+        RuntimeLifecycleState.STOPPING -> colors.accent
+        RuntimeLifecycleState.ERROR -> colors.textMuted
+        RuntimeLifecycleState.STOPPED -> colors.textMuted
+    }
+    val statusLabel = when (runtime.state) {
+        RuntimeLifecycleState.RUNNING -> "Running"
+        RuntimeLifecycleState.STARTING, RuntimeLifecycleState.STOPPING -> "Starting"
+        RuntimeLifecycleState.ERROR, RuntimeLifecycleState.STOPPED -> "Stopped"
+    }
+    val running = runtime.state == RuntimeLifecycleState.RUNNING || runtime.state == RuntimeLifecycleState.STARTING
+    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(colors.borderSubtle))
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            // unslop-anything-ignore status-dot: this single, labeled dot reflects the live service state.
+            Box(Modifier.size(8.dp).clip(CircleShape).background(statusColor))
+            Column(Modifier.weight(1f)) {
+                Text(statusLabel, color = colors.textSecondary, style = MaterialTheme.typography.bodyMedium)
+                if (notificationsOff && Build.VERSION.SDK_INT >= 33) {
+                    Text("Notifications off", color = colors.textMuted, style = MaterialTheme.typography.labelSmall)
+                } else if (runtime.errorMessage != null) {
+                    Text(runtime.errorMessage, color = colors.textMuted, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            Surface(
+                modifier = Modifier.height(48.dp).tactileClickable(enabled = runtime.state != RuntimeLifecycleState.STARTING && runtime.state != RuntimeLifecycleState.STOPPING) {
+                    if (running) onStop() else onStart()
+                }.clip(WorkspaceShapes.pill),
+                color = colors.surfaceRaised,
+                shape = WorkspaceShapes.pill,
+            ) {
+                Text(
+                    when (runtime.state) {
+                        RuntimeLifecycleState.RUNNING -> "Stop"
+                        RuntimeLifecycleState.STARTING -> "Starting"
+                        RuntimeLifecycleState.STOPPING -> "Stopping"
+                        RuntimeLifecycleState.STOPPED, RuntimeLifecycleState.ERROR -> "Start"
+                    },
+                    Modifier.padding(horizontal = 18.dp, vertical = 13.dp),
+                    color = colors.textPrimary,
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(colors.borderSubtle))
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            WorkspaceIconView(WorkspaceIcons.Sun, contentDescription = null, size = 20.dp)
+            Text("Keep awake", Modifier.weight(1f), color = colors.textPrimary, style = MaterialTheme.typography.bodyLarge)
+            val haptics = LocalHapticFeedback.current
+            Switch(
+                checked = keepAwake,
+                onCheckedChange = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onKeepAwakeChange(it)
+                },
+                modifier = Modifier.semantics { contentDescription = "Keep awake" },
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = colors.onAccent,
+                    checkedTrackColor = colors.accent,
+                    checkedBorderColor = colors.accent,
+                ),
+            )
         }
     }
 }
+
+private const val PREFERENCES_FILE = "workspace_preferences"
+private const val NOTIFICATIONS_ASKED = "notifications_permission_requested"
