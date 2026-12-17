@@ -4,6 +4,13 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val releaseStorePath = System.getenv("ANDROID_KEYSTORE_PATH").orEmpty()
+val releaseStorePassword = System.getenv("KEYSTORE_PASSWORD").orEmpty()
+val releaseKeyAlias = System.getenv("KEY_ALIAS").orEmpty()
+val releaseKeyPassword = System.getenv("KEY_PASSWORD").orEmpty()
+val releaseSigningReady = listOf(releaseStorePath, releaseStorePassword, releaseKeyAlias, releaseKeyPassword)
+    .all(String::isNotBlank) && file(releaseStorePath).isFile
+
 android {
     namespace = "dev.nazatric.kubedroid"
     compileSdk = 36
@@ -12,9 +19,9 @@ android {
         applicationId = "dev.nazatric.kubedroid"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
-        ndk { abiFilters += "arm64-v8a" }
+        versionCode = 2
+        versionName = "0.2.0-alpha"
+        ndk { abiFilters += listOf("arm64-v8a") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -23,6 +30,23 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    signingConfigs {
+        create("release") {
+            if (releaseSigningReady) {
+                storeFile = file(releaseStorePath)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = false
+            isShrinkResources = false
+            signingConfig = signingConfigs.getByName(if (releaseSigningReady) "release" else "debug")
+        }
+    }
     buildFeatures { compose = true }
 }
 
@@ -42,6 +66,7 @@ dependencies {
     implementation(project(":core-ui"))
     implementation(project(":core-agent"))
     implementation(project(":core-terminal"))
+    implementation(project(":core-runtime"))
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
