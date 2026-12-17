@@ -226,5 +226,6 @@ class TerminalSessionController(
         const val DEFAULT_COLUMNS = 80
         private const val SIGHUP = 1
         private const val SIGTERM = 15
+        private const val SIGKILL = 9
     }
 }
