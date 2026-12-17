@@ -154,6 +154,7 @@ jobs:
           PY
           for log in "$RUNNER_TEMP/gradle-test.log" "$RUNNER_TEMP/gradle-release.log" "$RUNNER_TEMP/gradle-debug.log"; do
             if [[ -f "$log" ]]; then
+              tail -n 100 "$log"
               grep -E '^(e:|w:|\* What went wrong:|Execution failed for task|FAILURE:|Cause [0-9]+:|> (Could not|A problem|Execution|No matching|Compilation|Unresolved)|.*Could not resolve|.*Could not (GET|HEAD)|.*No matching variant|.*Failed to resolve|.*repo\.maven|.*UnknownHost|.*timed out|.*Connection refused|.*status code|.*PKIX|.*Caused by:|.*Unresolved reference|.*Compilation error|.*\.kt:[0-9]+:[0-9]+: error:)' "$log" | tail -n 60 | while IFS= read -r line; do
                 echo "::error title=Gradle diagnostics::$line"
               done
