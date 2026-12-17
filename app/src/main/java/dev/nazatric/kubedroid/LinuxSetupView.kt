@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,11 +39,6 @@ internal fun LinuxSetupView(
     modifier: Modifier = Modifier,
 ) {
     val colors = WorkspaceThemeColors
-    val busy = state.progress is RootfsInstallProgress.FETCHING_MANIFEST ||
-        state.progress is RootfsInstallProgress.DOWNLOADING ||
-        state.progress is RootfsInstallProgress.VERIFYING ||
-        state.progress is RootfsInstallProgress.EXTRACTING ||
-        state.progress is RootfsInstallProgress.CONFIGURING
     Column(
         modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -54,7 +48,7 @@ internal fun LinuxSetupView(
         Spacer(Modifier.size(14.dp))
         Text("Set up Linux", color = colors.textPrimary, style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.size(6.dp))
-        Text("Needed for git, node, and AI tools.", color = colors.textSecondary, textAlign = TextAlign.Center)
+        Text("Choose a Linux system.", color = colors.textSecondary, textAlign = TextAlign.Center)
         Spacer(Modifier.size(22.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             DistroCard(LinuxDistro.UBUNTU, state.selectedDistro == LinuxDistro.UBUNTU, onSelect, Modifier.weight(1f))
@@ -68,39 +62,48 @@ internal fun LinuxSetupView(
                 PrimaryAction("Retry", onInstall)
                 QuietAction("Use basic shell", onBasicShell)
             }
-            else -> if (busy) {
-                when (progress) {
-                    is RootfsInstallProgress.DOWNLOADING -> {
-                        val fraction = if (progress.totalBytes > 0) (progress.bytesRead.toFloat() / progress.totalBytes).coerceIn(0f, 1f) else 0f
-                        LinearProgressIndicator(progress = fraction, modifier = Modifier.fillMaxWidth())
-                        Spacer(Modifier.size(10.dp))
-                        val readMb = progress.bytesRead / (1024 * 1024)
-                        val totalMb = progress.totalBytes / (1024 * 1024)
-                        Text(if (totalMb > 0) "Downloading... $readMb / $totalMb MB" else "Downloading...", color = colors.textSecondary)
-                    }
-                    else -> {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        Spacer(Modifier.size(10.dp))
-                        Text(
-                            when (progress) {
-                                RootfsInstallProgress.VERIFYING -> "Checking file..."
-                                is RootfsInstallProgress.EXTRACTING -> "Unpacking..."
-                                RootfsInstallProgress.CONFIGURING -> "Getting things ready..."
-                                else -> "Getting download ready..."
-                            },
-                            color = colors.textSecondary,
-                        )
-                    }
-                }
+            RootfsInstallProgress.FETCHING_MANIFEST,
+            RootfsInstallProgress.VERIFYING,
+            RootfsInstallProgress.CONFIGURING,
+            is RootfsInstallProgress.EXTRACTING -> {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.size(10.dp))
+                Text(progressLabel(progress), color = colors.textSecondary)
                 Spacer(Modifier.size(12.dp))
                 QuietAction("Cancel", onCancel)
             }
-            else -> {
+            is RootfsInstallProgress.DOWNLOADING -> {
+                val fraction = if (progress.totalBytes > 0) {
+                    (progress.bytesRead.toFloat() / progress.totalBytes).coerceIn(0f, 1f)
+                } else 0f
+                LinearProgressIndicator(progress = fraction, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.size(10.dp))
+                Text(progressLabel(progress), color = colors.textSecondary)
+                Spacer(Modifier.size(12.dp))
+                QuietAction("Cancel", onCancel)
+            }
+            RootfsInstallProgress.IDLE,
+            is RootfsInstallProgress.READY -> {
                 PrimaryAction("Install", onInstall)
                 QuietAction("Use basic shell", onBasicShell)
             }
         }
     }
+}
+
+private fun progressLabel(progress: RootfsInstallProgress): String = when (progress) {
+    RootfsInstallProgress.FETCHING_MANIFEST -> "Getting download ready..."
+    is RootfsInstallProgress.DOWNLOADING -> {
+        val readMb = progress.bytesRead / (1024 * 1024)
+        val totalMb = progress.totalBytes / (1024 * 1024)
+        if (totalMb > 0) "Downloading... $readMb / $totalMb MB" else "Downloading..."
+    }
+    RootfsInstallProgress.VERIFYING -> "Checking file..."
+    is RootfsInstallProgress.EXTRACTING -> "Unpacking..."
+    RootfsInstallProgress.CONFIGURING -> "Getting things ready..."
+    RootfsInstallProgress.IDLE -> "Ready"
+    is RootfsInstallProgress.READY -> "Ready"
+    is RootfsInstallProgress.FAILED -> progress.userMessage
 }
 
 @Composable

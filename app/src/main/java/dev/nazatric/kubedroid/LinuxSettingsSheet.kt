@@ -32,11 +32,12 @@ internal fun LinuxSettingsSheet(
     onReset: () -> Unit,
 ) {
     val colors = WorkspaceThemeColors
-    val busy = state.progress is RootfsInstallProgress.FETCHING_MANIFEST ||
-        state.progress is RootfsInstallProgress.DOWNLOADING ||
-        state.progress is RootfsInstallProgress.VERIFYING ||
-        state.progress is RootfsInstallProgress.EXTRACTING ||
-        state.progress is RootfsInstallProgress.CONFIGURING
+    val progress = state.progress
+    val busy = progress is RootfsInstallProgress.FETCHING_MANIFEST ||
+        progress is RootfsInstallProgress.DOWNLOADING ||
+        progress is RootfsInstallProgress.VERIFYING ||
+        progress is RootfsInstallProgress.EXTRACTING ||
+        progress is RootfsInstallProgress.CONFIGURING
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Linux", color = colors.textPrimary, style = MaterialTheme.typography.headlineSmall)
         Text(
@@ -58,7 +59,6 @@ internal fun LinuxSettingsSheet(
             }
         }
         if (busy) {
-            val progress = state.progress
             if (progress is RootfsInstallProgress.DOWNLOADING && progress.totalBytes > 0) {
                 LinearProgressIndicator(
                     progress = (progress.bytesRead.toFloat() / progress.totalBytes).coerceIn(0f, 1f),
@@ -70,13 +70,13 @@ internal fun LinuxSettingsSheet(
             Text(progressLabel(progress), color = colors.textSecondary)
             TextButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
         } else {
-            if (state.progress is RootfsInstallProgress.FAILED) {
-                Text(state.progress.userMessage, color = colors.textSecondary)
+            if (progress is RootfsInstallProgress.FAILED) {
+                Text(progress.userMessage, color = colors.textSecondary)
             }
             TextButton(onClick = onInstall, modifier = Modifier.fillMaxWidth()) {
                 Text(
                     when {
-                        state.progress is RootfsInstallProgress.FAILED -> "Retry"
+                        progress is RootfsInstallProgress.FAILED -> "Retry"
                         state.installedDistro == state.selectedDistro -> "Use ${state.selectedDistro.title}"
                         else -> "Install ${state.selectedDistro.title}"
                     },

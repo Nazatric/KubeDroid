@@ -609,7 +609,7 @@ private fun WorkspaceDrawer(
                     Text(
                         when {
                             linuxState.useBasicShell -> "Basic shell"
-                            linuxState.installedDistro != null -> linuxState.installedDistro.title
+                            linuxState.installedDistro != null -> linuxState.installedDistro?.title ?: "Not installed"
                             else -> "Not installed"
                         },
                         color = colors.textMuted,
