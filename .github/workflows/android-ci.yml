@@ -147,14 +147,16 @@ jobs:
               for case in root.findall(".//testcase"):
                   for failure in list(case.findall("failure")) + list(case.findall("error")):
                       message = failure.get("message", "").splitlines()[0:1]
-                      print(f"TEST FAILURE: {case.get('classname')}.{case.get('name')}: {' '.join(message)}")
+                      print(f"::error title=JVM test failure::{case.get('classname')}.{case.get('name')}: {' '.join(message)}")
                       details = (failure.text or "").strip().splitlines()
                       for line in details[:20]:
-                          print(f"  {line}")
+                          print(f"::error title=JVM test detail::{line}")
           PY
           for log in "$RUNNER_TEMP/gradle-test.log" "$RUNNER_TEMP/gradle-release.log" "$RUNNER_TEMP/gradle-debug.log"; do
             if [[ -f "$log" ]]; then
-              tail -n 100 "$log"
+              tail -n 100 "$log" | while IFS= read -r line; do
+                echo "::error title=Gradle test log::$line"
+              done
               grep -E '^(e:|w:|\* What went wrong:|Execution failed for task|FAILURE:|Cause [0-9]+:|> (Could not|A problem|Execution|No matching|Compilation|Unresolved)|.*Could not resolve|.*Could not (GET|HEAD)|.*No matching variant|.*Failed to resolve|.*repo\.maven|.*UnknownHost|.*timed out|.*Connection refused|.*status code|.*PKIX|.*Caused by:|.*Unresolved reference|.*Compilation error|.*\.kt:[0-9]+:[0-9]+: error:)' "$log" | tail -n 60 | while IFS= read -r line; do
                 echo "::error title=Gradle diagnostics::$line"
               done
