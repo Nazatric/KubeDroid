@@ -26,6 +26,22 @@ class LinuxLaunchSpecBuilderTest {
         } finally { base.deleteRecursively() }
     }
 
+    @Test fun commandLaunchKeepsCredentialsOutOfGitConfigurationArguments() {
+        val base = Files.createTempDirectory("launch-command").toFile()
+        try {
+            val workspace = File(base, "project").apply { mkdirs() }
+            val spec = LinuxLaunchSpecBuilder.build(
+                LinuxDistro.UBUNTU, LinuxEngineType.PROOT, File(base, "lib"), File(base, "root"), workspace, File(base, "tmp"),
+                command = listOf("/bin/sh", "-lc", "git status --short"),
+                commandEnvironment = mapOf("GIT_ASKPASS" to "/workspace/askpass"),
+            )
+            assertTrue(spec.args.contains("GIT_ASKPASS=/workspace/askpass"))
+            assertTrue(spec.args.contains("/bin/sh"))
+            assertTrue(spec.args.contains("git status --short"))
+            assertTrue(!spec.args.any { it.startsWith("https://") })
+        } finally { base.deleteRecursively() }
+    }
+
     @Test fun shrootUsesItsPackagedLauncherAndWorkspaceBinding() {
         val base = Files.createTempDirectory("shroot")
         try {

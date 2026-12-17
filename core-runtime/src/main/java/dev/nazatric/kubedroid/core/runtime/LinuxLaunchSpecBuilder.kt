@@ -11,12 +11,20 @@ object LinuxLaunchSpecBuilder {
         rootfsDir: File,
         workspaceDir: File,
         tmpDir: File,
+        command: List<String>? = null,
+        commandEnvironment: Map<String, String> = emptyMap(),
     ): PtyLaunchSpec {
+        require(commandEnvironment.keys.all { it.matches(Regex("[A-Za-z_][A-Za-z0-9_]*")) }) { "Invalid command environment" }
         listOf(workspaceDir, tmpDir).forEach { dir ->
             require(dir.isDirectory || dir.mkdirs()) { "Could not prepare terminal storage" }
         }
         if (engine == LinuxEngineType.FALLBACK_SHELL || distro == null) {
-            return PtyLaunchSpec.localWorkspace(workspaceDir.parentFile ?: workspaceDir)
+            val local = PtyLaunchSpec.localWorkspace(
+                workspaceDir.parentFile ?: workspaceDir,
+                environmentOverrides = commandEnvironment,
+                workingDirectory = workspaceDir,
+            )
+            return if (command == null) local else local.copy(args = command)
         }
         val root = rootfsDir.absolutePath
         val workspace = workspaceDir.absolutePath
@@ -32,7 +40,8 @@ object LinuxLaunchSpecBuilder {
                 addAll(listOf("/usr/bin/env", "-i", "HOME=/workspace", "TERM=xterm-256color", "COLORTERM=truecolor", "LANG=C.UTF-8"))
                 add("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
                 add("PS1=~/workspace $ ")
-                addAll(shell)
+                commandEnvironment.toSortedMap().forEach { (key, value) -> add("$key=$value") }
+                addAll(command ?: shell)
             }
         } else {
             val shrootStore = File(requireNotNull(rootfsDir.parentFile), "shroot-library").absolutePath
@@ -48,8 +57,9 @@ object LinuxLaunchSpecBuilder {
                     "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
                     "PS1=~/workspace $ ",
                 ).forEach { addAll(listOf("--env", it)) }
+                commandEnvironment.toSortedMap().forEach { (key, value) -> addAll(listOf("--env", "$key=$value")) }
                 add("--")
-                addAll(shell)
+                addAll(command ?: shell)
             }
         }
         val environment = buildMap {

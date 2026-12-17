@@ -9,6 +9,11 @@ val releaseKeyAlias = System.getenv("KEY_ALIAS").orEmpty()
 val releaseKeyPassword = System.getenv("KEY_PASSWORD").orEmpty()
 val releaseSigningReady = listOf(releaseStorePath, releaseStorePassword, releaseKeyAlias, releaseKeyPassword)
     .all(String::isNotBlank) && file(releaseStorePath).isFile
+val githubOAuthClientId = providers.gradleProperty("githubOAuthClientId")
+    .orElse(providers.environmentVariable("GITHUB_OAUTH_CLIENT_ID"))
+    .getOrElse("")
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
 
 android {
     namespace = "dev.nazatric.kubedroid"
@@ -19,8 +24,9 @@ android {
         applicationId = "dev.nazatric.kubedroid"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.4.0-alpha"
+        versionCode = 5
+        versionName = "0.5.0-alpha"
+        buildConfigField("String", "GITHUB_OAUTH_CLIENT_ID", "\"$githubOAuthClientId\"")
         ndk { abiFilters += listOf("arm64-v8a") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -49,7 +55,7 @@ android {
     packaging {
         jniLibs.useLegacyPackaging = true
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
 }
 
 dependencies {

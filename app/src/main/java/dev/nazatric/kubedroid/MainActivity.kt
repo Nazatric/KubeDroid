@@ -14,12 +14,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalAnimationApi
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -89,6 +84,8 @@ import dev.chrisbanes.haze.rememberHazeState
 import dev.nazatric.kubedroid.core.agent.WorkspaceMode
 import dev.nazatric.kubedroid.core.agent.WorkspaceSession
 import dev.nazatric.kubedroid.core.agent.WorkspaceStateStore
+import dev.nazatric.kubedroid.core.agent.ProjectWorkspace
+import dev.nazatric.kubedroid.core.agent.WorkspaceGit
 import dev.nazatric.kubedroid.core.runtime.LinuxDistro
 import dev.nazatric.kubedroid.core.runtime.LinuxEnvironmentController
 import dev.nazatric.kubedroid.core.runtime.LinuxEnvironmentState
@@ -119,6 +116,10 @@ class MainActivity : ComponentActivity() {
         runtimeClient.connectIfRunning()
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         linuxEnvironment = LinuxEnvironmentController(applicationContext)
+        GitHubTokenStore.initialize(applicationContext)
+        val projectWorkspace = ProjectWorkspace(filesDir)
+        val commandRunner = LinuxCommandRunner(linuxEnvironment)
+        val workspaceGit = WorkspaceGit(commandExecutor = LinuxGitCommandExecutor(commandRunner))
         terminalSessions = TerminalSessionManager(
             context = applicationContext,
             clipboardCopy = { text -> clipboard.setPrimaryClip(ClipData.newPlainText("Terminal", text)) },
@@ -133,7 +134,16 @@ class MainActivity : ComponentActivity() {
         setContent {
             val state by viewModel.state.collectAsState()
             WorkspaceTheme(darkTheme = state.darkTheme) {
-                WorkspaceShell(viewModel = viewModel, terminalSessions = terminalSessions)
+                WorkspaceShell(
+                    viewModel = viewModel,
+                    terminalSessions = terminalSessions,
+                    projectWorkspace = projectWorkspace,
+                    workspaceGit = workspaceGit,
+                    commandRunner = commandRunner,
+                    onActiveProjectChanged = { name ->
+                        linuxEnvironment.setActiveProjectDirectory(name?.let { projectWorkspace.project(it)?.directory })
+                    },
+                )
             }
         }
     }
@@ -151,6 +161,10 @@ class MainActivity : ComponentActivity() {
 private fun WorkspaceShell(
     viewModel: WorkspaceShellViewModel,
     terminalSessions: TerminalSessionManager,
+    projectWorkspace: ProjectWorkspace,
+    workspaceGit: WorkspaceGit,
+    commandRunner: LinuxCommandRunner,
+    onActiveProjectChanged: (String?) -> Unit,
 ) {
     val state by viewModel.state.collectAsState()
     val linuxState by viewModel.linuxState.collectAsState()
@@ -172,6 +186,25 @@ private fun WorkspaceShell(
     val scope = rememberCoroutineScope()
     var linuxSettingsOpen by remember { mutableStateOf(false) }
     var resetLinuxConfirmation by remember { mutableStateOf(false) }
+    var pendingShellSwitch by remember { mutableStateOf<String?>(null) }
+    var pendingProjectSwitch by remember { mutableStateOf<String?>(null) }
+    var projectsOpen by remember { mutableStateOf(false) }
+    var githubOpen by remember { mutableStateOf(false) }
+    var pendingExportProject by remember { mutableStateOf<java.io.File?>(null) }
+    var exportMessage by remember { mutableStateOf<String?>(null) }
+    val exportDocument = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        val project = pendingExportProject
+        pendingExportProject = null
+        if (uri != null && project != null) {
+            runCatching {
+                val archive = java.io.File(context.cacheDir, "${project.name}.zip")
+                exportProjectAsZip(project, archive)
+                context.contentResolver.openOutputStream(uri)?.use { output -> archive.inputStream().use { it.copyTo(output) } }
+                    ?: error("Could not write download")
+                archive.delete()
+            }.onFailure { exportMessage = it.message ?: "Export failed" }
+        }
+    }
     var notificationsOff by remember {
         mutableStateOf(
             Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED,
@@ -184,7 +217,10 @@ private fun WorkspaceShell(
     }
 
     LaunchedEffect(state.mode) {
-        if (state.mode != WorkspaceMode.Chat) focusManager.clearFocus()
+        if (state.mode != WorkspaceMode.Chat) {
+            keyboardController?.hide()
+            focusManager.clearFocus()
+        }
     }
     LaunchedEffect(drawerState.isOpen) {
         if (drawerState.isOpen) {
@@ -192,7 +228,8 @@ private fun WorkspaceShell(
             focusManager.clearFocus()
         }
     }
-    LaunchedEffect(linuxState.installedDistro, linuxState.useBasicShell) {
+    LaunchedEffect(linuxState.activeDistro, linuxState.useBasicShell, state.activeProjectName) {
+        onActiveProjectChanged(state.activeProjectName)
         terminalSessions.restartAll()
     }
 
@@ -238,6 +275,8 @@ private fun WorkspaceShell(
                     onLinuxSettings = {
                         scope.launch { drawerState.close(); linuxSettingsOpen = true }
                     },
+                    onProjects = { scope.launch { drawerState.close(); projectsOpen = true } },
+                    onGitHub = { scope.launch { drawerState.close(); githubOpen = true } },
                     onThemeToggle = viewModel::toggleTheme,
                     onKeepAwakeChange = viewModel::setKeepAwake,
                     onStart = ::startRuntimeWithPermission,
@@ -264,6 +303,8 @@ private fun WorkspaceShell(
                 linuxState = linuxState,
                 viewModel = viewModel,
                 terminalSessions = terminalSessions,
+                onRequestLinuxSwitch = { pendingShellSwitch = "linux" },
+                onRequestBasicShell = { pendingShellSwitch = "basic" },
                 hazeState = hazeState,
                 blurStyle = blurStyle,
                 onHyperlinkClick = { url ->
@@ -283,19 +324,37 @@ private fun WorkspaceShell(
                 onMode = viewModel::switchMode,
                 modifier = Modifier.align(Alignment.TopCenter).onSizeChanged { headerSize = it },
             )
-            AnimatedVisibility(
-                visible = state.mode == WorkspaceMode.Chat,
-                modifier = Modifier.align(Alignment.BottomCenter),
-                enter = fadeIn() + slideInVertically { it / 2 },
-                exit = fadeOut() + slideOutVertically { it / 2 },
-            ) {
+            if (state.mode == WorkspaceMode.Chat) {
                 FloatingCommandDock(
                     onSubmit = viewModel::submitMessage,
                     hazeState = hazeState,
                     blurStyle = blurStyle,
+                    modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }
         }
+    }
+    if (projectsOpen) {
+        ProjectWorkspaceSheet(
+            workspace = projectWorkspace,
+            git = workspaceGit,
+            commandRunner = commandRunner,
+            activeProject = state.activeProjectName,
+            onProjectSelected = { name ->
+                if (state.activeProjectName != name) pendingProjectSwitch = name
+            },
+            onExport = { project -> pendingExportProject = project; exportDocument.launch("${project.name}.zip") },
+            onDismiss = { projectsOpen = false },
+        )
+    }
+    if (githubOpen) GitHubSignInDialog(onDismiss = { githubOpen = false })
+    exportMessage?.let { message ->
+        AlertDialog(
+            onDismissRequest = { exportMessage = null },
+            title = { Text("Export failed") },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { exportMessage = null }) { Text("OK") } },
+        )
     }
     if (linuxSettingsOpen) {
         ModalBottomSheet(onDismissRequest = { linuxSettingsOpen = false }) {
@@ -304,15 +363,50 @@ private fun WorkspaceShell(
                 onSelect = viewModel::selectLinuxDistro,
                 onInstall = {
                     if (linuxState.installedDistro == linuxState.selectedDistro) {
-                        viewModel.useInstalledLinux()
-                        linuxSettingsOpen = false
+                        if (linuxState.activeDistro == linuxState.selectedDistro && !linuxState.useBasicShell) {
+                            linuxSettingsOpen = false
+                        } else {
+                            pendingShellSwitch = "linux"
+                            linuxSettingsOpen = false
+                        }
                     } else viewModel.startLinuxInstall()
                 },
                 onCancel = viewModel::cancelLinuxInstall,
-                onBasicShell = { viewModel.useBasicShell(); linuxSettingsOpen = false },
+                onBasicShell = {
+                    if (linuxState.useBasicShell) linuxSettingsOpen = false
+                    else { pendingShellSwitch = "basic"; linuxSettingsOpen = false }
+                },
                 onReset = { linuxSettingsOpen = false; resetLinuxConfirmation = true },
             )
         }
+    }
+    pendingProjectSwitch?.let { projectName ->
+        AlertDialog(
+            onDismissRequest = { pendingProjectSwitch = null },
+            title = { Text("Change project?") },
+            text = { Text("The terminal will restart in this project.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.setActiveProject(projectName)
+                    pendingProjectSwitch = null
+                }) { Text("Switch") }
+            },
+            dismissButton = { TextButton(onClick = { pendingProjectSwitch = null }) { Text("Cancel") } },
+        )
+    }
+    pendingShellSwitch?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingShellSwitch = null },
+            title = { Text("Restart terminal?") },
+            text = { Text("Changing shells closes the current terminal.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (target == "basic") viewModel.useBasicShell() else viewModel.useInstalledLinux()
+                    pendingShellSwitch = null
+                }) { Text("Switch") }
+            },
+            dismissButton = { TextButton(onClick = { pendingShellSwitch = null }) { Text("Cancel") } },
+        )
     }
     if (resetLinuxConfirmation) {
         AlertDialog(
@@ -321,7 +415,6 @@ private fun WorkspaceShell(
             text = { Text("Your workspace files will stay safe.") },
             confirmButton = {
                 TextButton(onClick = {
-                    terminalSessions.closeAll()
                     viewModel.resetLinux()
                     resetLinuxConfirmation = false
                 }) { Text("Reset") }
@@ -383,6 +476,8 @@ private fun WorkspaceContent(
     linuxState: LinuxEnvironmentState,
     viewModel: WorkspaceShellViewModel,
     terminalSessions: TerminalSessionManager,
+    onRequestLinuxSwitch: () -> Unit,
+    onRequestBasicShell: () -> Unit,
     hazeState: HazeState,
     blurStyle: HazeStyle,
     onHyperlinkClick: (String) -> Unit,
@@ -395,13 +490,15 @@ private fun WorkspaceContent(
         if (state.messages.isNotEmpty()) listState.animateScrollToItem(state.messages.lastIndex)
     }
     if (state.mode == WorkspaceMode.Terminal && state.activeSessionId != null) {
-        if (!linuxState.useBasicShell && linuxState.installedDistro != linuxState.selectedDistro) {
+        if (!linuxState.useBasicShell && linuxState.activeDistro == null) {
             LinuxSetupView(
                 state = linuxState,
                 onSelect = viewModel::selectLinuxDistro,
-                onInstall = viewModel::startLinuxInstall,
+                onInstall = {
+                    if (linuxState.installedDistro == linuxState.selectedDistro) onRequestLinuxSwitch() else viewModel.startLinuxInstall()
+                },
                 onCancel = viewModel::cancelLinuxInstall,
-                onBasicShell = viewModel::useBasicShell,
+                onBasicShell = onRequestBasicShell,
                 modifier = modifier,
             )
         } else {
@@ -476,12 +573,13 @@ private fun FloatingCommandDock(
     onSubmit: (String) -> Boolean,
     hazeState: HazeState,
     blurStyle: HazeStyle,
+    modifier: Modifier = Modifier,
 ) {
     val colors = WorkspaceThemeColors
     var text by remember { mutableStateOf("") }
     val focusManager = LocalFocusManager.current
     Row(
-        Modifier.fillMaxWidth()
+        modifier.fillMaxWidth()
             .imePadding()
             .navigationBarsPadding()
             .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -536,6 +634,8 @@ private fun WorkspaceDrawer(
     notificationsOff: Boolean,
     linuxState: LinuxEnvironmentState,
     onLinuxSettings: () -> Unit,
+    onProjects: () -> Unit,
+    onGitHub: () -> Unit,
     onThemeToggle: () -> Unit,
     onKeepAwakeChange: (Boolean) -> Unit,
     onStart: () -> Unit,
@@ -596,6 +696,9 @@ private fun WorkspaceDrawer(
                 }
             }
         }
+        Spacer(Modifier.size(8.dp))
+        TextButton(onClick = onProjects, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Projects") }
+        TextButton(onClick = onGitHub, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("GitHub") }
         Spacer(Modifier.weight(1f))
         Surface(
             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).tactileClickable(onClick = onLinuxSettings),

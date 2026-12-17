@@ -84,7 +84,10 @@ internal fun LinuxSetupView(
             }
             RootfsInstallProgress.IDLE,
             is RootfsInstallProgress.READY -> {
-                PrimaryAction("Install", onInstall)
+                PrimaryAction(
+                    if (state.installedDistro == state.selectedDistro) "Use ${state.selectedDistro.title}" else "Install",
+                    onInstall,
+                )
                 QuietAction("Use basic shell", onBasicShell)
             }
         }

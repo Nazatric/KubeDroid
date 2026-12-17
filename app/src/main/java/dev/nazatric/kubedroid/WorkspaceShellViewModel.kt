@@ -25,6 +25,7 @@ data class WorkspaceShellState(
     val darkTheme: Boolean = true,
     val keepAwake: Boolean = false,
     val messages: List<WorkspaceMessage> = emptyList(),
+    val activeProjectName: String? = null,
 )
 
 /** Local workspace state is saved atomically; runtime actions are delegated to the service client. */
@@ -89,6 +90,11 @@ class WorkspaceShellViewModel(
         mutableState.value = mutableState.value.copy(mode = mode)
     }
 
+    fun setActiveProject(name: String?) {
+        mutableState.value = mutableState.value.copy(activeProjectName = name)
+        persist()
+    }
+
     fun toggleTheme() {
         mutableState.value = mutableState.value.copy(darkTheme = !mutableState.value.darkTheme)
         persist()
@@ -139,6 +145,7 @@ class WorkspaceShellViewModel(
                     keepAwake = current.keepAwake,
                     activeSessionId = activeId,
                     sessions = sessionsWithCurrentMessages,
+                    activeProjectName = current.activeProjectName,
                 ),
             )
         }
@@ -158,6 +165,7 @@ class WorkspaceShellViewModel(
             darkTheme = safe.darkTheme,
             keepAwake = safe.keepAwake,
             messages = active.messages.map { WorkspaceMessage(it.id, it.text) },
+            activeProjectName = safe.activeProjectName,
         )
     }
 }

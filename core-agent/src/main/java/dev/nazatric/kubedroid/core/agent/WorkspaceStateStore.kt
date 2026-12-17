@@ -23,6 +23,7 @@ data class PersistedWorkspaceState(
     val keepAwake: Boolean = false,
     val activeSessionId: String = DEFAULT_SESSION_ID,
     val sessions: List<PersistedWorkspaceSession> = listOf(defaultSession()),
+    val activeProjectName: String? = null,
 ) {
     companion object {
         const val DEFAULT_SESSION_ID = "session-1"

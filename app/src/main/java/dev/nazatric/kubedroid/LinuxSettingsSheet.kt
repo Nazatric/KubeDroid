@@ -5,8 +5,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -41,7 +44,7 @@ internal fun LinuxSettingsSheet(
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Linux", color = colors.textPrimary, style = MaterialTheme.typography.headlineSmall)
         Text(
-            "Active: ${if (state.useBasicShell) "Basic shell" else state.installedDistro?.title ?: "Not installed"}",
+            "Active: ${if (state.useBasicShell) "Basic shell" else state.activeDistro?.title ?: "Not selected"}",
             color = colors.textSecondary,
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -73,16 +76,29 @@ internal fun LinuxSettingsSheet(
             if (progress is RootfsInstallProgress.FAILED) {
                 Text(progress.userMessage, color = colors.textSecondary)
             }
-            TextButton(onClick = onInstall, modifier = Modifier.fillMaxWidth()) {
+            Button(
+                onClick = onInstall,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+            ) {
                 Text(
                     when {
                         progress is RootfsInstallProgress.FAILED -> "Retry"
+                        state.activeDistro == state.selectedDistro && !state.useBasicShell -> "Using ${state.selectedDistro.title}"
                         state.installedDistro == state.selectedDistro -> "Use ${state.selectedDistro.title}"
                         else -> "Install ${state.selectedDistro.title}"
                     },
                 )
             }
-            TextButton(onClick = onBasicShell, modifier = Modifier.fillMaxWidth()) { Text("Use basic shell") }
+            if (state.useBasicShell) {
+                Button(
+                    onClick = onBasicShell,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+                ) { Text("Using basic shell") }
+            } else {
+                TextButton(onClick = onBasicShell, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Use basic shell") }
+            }
         }
         if (!busy && state.installedDistro != null) {
             TextButton(onClick = onReset, modifier = Modifier.fillMaxWidth()) { Text("Reset Linux") }

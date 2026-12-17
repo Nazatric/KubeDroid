@@ -1,0 +1,291 @@
+package dev.nazatric.kubedroid
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import dev.nazatric.kubedroid.core.agent.ProjectEntry
+import dev.nazatric.kubedroid.core.agent.ProjectWorkspace
+import dev.nazatric.kubedroid.core.agent.WorkspaceGit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import dev.nazatric.kubedroid.core.agent.SourceLanguage
+import dev.nazatric.kubedroid.core.ui.WorkspaceShapes
+import dev.nazatric.kubedroid.core.ui.WorkspaceThemeColors
+import dev.nazatric.kubedroid.core.ui.tactileClickable
+import java.io.File
+
+@Composable
+fun ProjectWorkspaceSheet(
+    workspace: ProjectWorkspace,
+    git: WorkspaceGit,
+    commandRunner: LinuxCommandRunner,
+    activeProject: String?,
+    onProjectSelected: (String?) -> Unit,
+    onExport: (File) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = WorkspaceThemeColors
+    val scope = rememberCoroutineScope()
+    val tokenStore = remember { GitHubTokenStore() }
+    var projects by remember { mutableStateOf(workspace.projects()) }
+    var selected by remember(activeProject) { mutableStateOf(activeProject?.let(workspace::project)) }
+    var files by remember(selected?.name) { mutableStateOf(selected?.let { workspace.files(it.name) }.orEmpty()) }
+    var newProjectName by remember { mutableStateOf("") }
+    var cloneUrl by remember { mutableStateOf("") }
+    var gitOutput by remember { mutableStateOf<String?>(null) }
+    var commitMessage by remember { mutableStateOf("") }
+    var commandText by remember { mutableStateOf("") }
+    var commandOutput by remember { mutableStateOf<String?>(null) }
+    var gitWorking by remember { mutableStateOf(false) }
+    var editingFile by remember { mutableStateOf<String?>(null) }
+    var editorText by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    fun runGit(action: () -> dev.nazatric.kubedroid.core.agent.GitResult) {
+        scope.launch {
+            gitWorking = true
+            val result = withContext(Dispatchers.IO) { runCatching(action).getOrElse { dev.nazatric.kubedroid.core.agent.GitResult(false, it.message ?: "Git failed") } }
+            gitOutput = result.message
+            gitWorking = false
+            if (result.success) selected?.let { selected = workspace.project(it.name); files = workspace.files(it.name) }
+        }
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, modifier = Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().imePadding().navigationBarsPadding().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Projects", color = colors.textPrimary, style = MaterialTheme.typography.headlineSmall)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = newProjectName,
+                    onValueChange = { newProjectName = it },
+                    modifier = Modifier.weight(1f),
+                    label = { Text("New project") },
+                    singleLine = true,
+                )
+                TextButton(onClick = {
+                    runCatching { workspace.create(newProjectName) }
+                        .onSuccess { created -> projects = workspace.projects(); selected = created; files = emptyList(); onProjectSelected(created.name); newProjectName = "" }
+                        .onFailure { error = it.message ?: "Could not create project" }
+                }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Create") }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = cloneUrl,
+                    onValueChange = { cloneUrl = it },
+                    modifier = Modifier.weight(1f),
+                    label = { Text("HTTPS repository link") },
+                    singleLine = true,
+                )
+                TextButton(
+                    enabled = !gitWorking && cloneUrl.isNotBlank() && newProjectName.isNotBlank(),
+                    onClick = {
+                        val created = runCatching { workspace.create(newProjectName) }.getOrElse { error = it.message ?: "Could not create project"; return@TextButton }
+                        gitWorking = true
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) { git.clone(cloneUrl.trim(), created.directory, tokenStore.read()) }
+                            gitOutput = result.message
+                            gitWorking = false
+                            projects = workspace.projects()
+                            if (result.success) {
+                                selected = workspace.project(created.name)
+                                files = workspace.files(created.name)
+                                onProjectSelected(created.name)
+                                newProjectName = ""
+                                cloneUrl = ""
+                            } else error = result.message
+                        }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text(if (gitWorking) "Cloning" else "Clone") }
+            }
+            if (selected == null) {
+                if (projects.isEmpty()) {
+                    Text("No projects yet", color = colors.textSecondary, modifier = Modifier.padding(vertical = 20.dp))
+                }
+                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(projects, key = { it.name }) { project ->
+                        ProjectRow(project, activeProject == project.name) {
+                            selected = project
+                            files = workspace.files(project.name)
+                            onProjectSelected(project.name)
+                        }
+                    }
+                }
+            } else {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { selected = null }) { Text("All projects") }
+                    Text(selected!!.name, Modifier.weight(1f), color = colors.textPrimary, style = MaterialTheme.typography.titleMedium)
+                    TextButton(onClick = { onExport(selected!!.directory) }) { Text("Export") }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = commandText,
+                        onValueChange = { commandText = it.take(8_192) },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("Linux command") },
+                        singleLine = true,
+                    )
+                    TextButton(
+                        enabled = !gitWorking && commandText.isNotBlank(),
+                        onClick = {
+                            gitWorking = true
+                            scope.launch {
+                                val result = withContext(Dispatchers.IO) { commandRunner.run(commandText, selected!!.directory) }
+                                commandOutput = result.output
+                                gitWorking = false
+                            }
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) { Text(if (gitWorking) "Running" else "Run") }
+                }
+                commandOutput?.let { Text(it, color = colors.textSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 5, overflow = TextOverflow.Ellipsis) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(enabled = !gitWorking, onClick = { runGit { git.status(selected!!.directory) } }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Status") }
+                    TextButton(enabled = !gitWorking, onClick = { runGit { git.diff(selected!!.directory) } }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Diff") }
+                    if (!selected!!.isGitRepository) {
+                        TextButton(enabled = !gitWorking, onClick = { runGit { git.initialize(selected!!.directory) } }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Start Git") }
+                    }
+                }
+                OutlinedTextField(
+                    value = commitMessage,
+                    onValueChange = { commitMessage = it.take(200) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Commit message") },
+                    singleLine = true,
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        enabled = !gitWorking && selected!!.isGitRepository && commitMessage.isNotBlank(),
+                        onClick = { runGit { git.addAll(selected!!.directory).let { added -> if (added.success) git.commit(selected!!.directory, commitMessage.trim()) else added } } },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) { Text("Commit") }
+                    TextButton(enabled = !gitWorking && selected!!.isGitRepository, onClick = { runGit { git.pull(selected!!.directory, tokenStore.read()) } }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Pull") }
+                    TextButton(enabled = !gitWorking && selected!!.isGitRepository, onClick = { runGit { git.push(selected!!.directory, tokenStore.read()) } }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Push") }
+                }
+                gitOutput?.let { Text(it, color = colors.textSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 5, overflow = TextOverflow.Ellipsis) }
+                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(files, key = { it.path }) { file ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).tactileClickable {
+                                runCatching { workspace.read(selected!!.name, file.path) }
+                                    .onSuccess { editorText = it; editingFile = file.path }
+                                    .onFailure { error = it.message ?: "Could not open file" }
+                            },
+                            color = colors.surfaceRaised,
+                            shape = WorkspaceShapes.composer,
+                        ) {
+                            Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(file.path, Modifier.weight(1f), color = colors.textPrimary)
+                                Text(SourceLanguage.fromPath(file.path), color = colors.textMuted, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+                if (selected!!.isGitRepository) {
+                    Text("Git project", color = colors.textSecondary, style = MaterialTheme.typography.labelLarge)
+                }
+            }
+            error?.let { message ->
+                AlertDialog(
+                    onDismissRequest = { error = null },
+                    title = { Text("Could not finish") },
+                    text = { Text(message) },
+                    confirmButton = { TextButton(onClick = { error = null }) { Text("OK") } },
+                )
+            }
+        }
+    }
+    editingFile?.let { path ->
+        AlertDialog(
+            onDismissRequest = { editingFile = null },
+            title = { Text(path) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(SourceLanguage.fromPath(path), color = colors.textMuted, style = MaterialTheme.typography.labelSmall)
+                    TextField(
+                        value = editorText,
+                        onValueChange = { editorText = it },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 260.dp),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                        visualTransformation = SimpleSyntaxHighlight(colors.accent, colors.success),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    runCatching { workspace.write(selected!!.name, path, editorText) }
+                        .onSuccess { files = workspace.files(selected!!.name); editingFile = null }
+                        .onFailure { error = it.message ?: "Could not save file" }
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { editingFile = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun ProjectRow(project: ProjectEntry, active: Boolean, onClick: () -> Unit) {
+    val colors = WorkspaceThemeColors
+    Surface(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).tactileClickable(onClick = onClick),
+        color = if (active) colors.surfaceRaised else colors.surface,
+        shape = WorkspaceShapes.composer,
+    ) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(project.name, color = colors.textPrimary, style = MaterialTheme.typography.titleMedium)
+                if (project.isGitRepository) Text("Git", color = colors.textMuted, style = MaterialTheme.typography.labelSmall)
+            }
+            if (active) Text("Active", color = colors.accent, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+private class SimpleSyntaxHighlight(private val keywordColor: androidx.compose.ui.graphics.Color, private val stringColor: androidx.compose.ui.graphics.Color) : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val result = buildAnnotatedString {
+            append(text)
+            val keywords = setOf("fun", "val", "var", "class", "return", "if", "else", "for", "while", "import", "from", "def", "const", "let", "function", "true", "false", "null")
+            Regex("\\b[A-Za-z_][A-Za-z0-9_]*\\b").findAll(text).forEach { match ->
+                if (match.value in keywords) addStyle(SpanStyle(color = keywordColor), match.range.first, match.range.last + 1)
+            }
+            Regex("\"[^\"]*\"|'[^']*'").findAll(text).forEach { match ->
+                addStyle(SpanStyle(color = stringColor), match.range.first, match.range.last + 1)
+            }
+        }
+        return TransformedText(result, androidx.compose.ui.text.input.OffsetMapping.Identity)
+    }
+}

@@ -63,6 +63,15 @@ class WorkspaceShellViewModelTest {
     }
 
     @Test
+    fun persistsActiveProjectAcrossModelRestart() {
+        val directory = temporaryFolder.newFolder("active-project")
+        val store = WorkspaceStateStore(directory)
+        val first = WorkspaceShellViewModel(store = store)
+        first.setActiveProject("demo")
+        assertEquals("demo", WorkspaceShellViewModel(store = store).state.value.activeProjectName)
+    }
+
+    @Test
     fun deletingSessionsKeepsFallbackAndClosesTerminal() {
         val terminalSessions = RecordingTerminalSessionDisposer()
         val model = WorkspaceShellViewModel(terminalSessions = terminalSessions)

@@ -16,8 +16,12 @@ data class PtyLaunchSpec(
         .toTypedArray()
 
     companion object {
-        fun localWorkspace(filesDir: File, environmentOverrides: Map<String, String> = emptyMap()): PtyLaunchSpec {
-            val workspace = File(filesDir, "workspace").apply {
+        fun localWorkspace(
+            filesDir: File,
+            environmentOverrides: Map<String, String> = emptyMap(),
+            workingDirectory: File = File(filesDir, "workspace"),
+        ): PtyLaunchSpec {
+            val workspace = workingDirectory.apply {
                 if (!exists() && !mkdirs()) error("Could not create workspace")
                 require(isDirectory) { "Workspace path is not a directory" }
             }.absoluteFile
