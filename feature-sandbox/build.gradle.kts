@@ -5,6 +5,7 @@ plugins {
 android {
     namespace = "dev.nazatric.kubedroid.feature.sandbox"
     compileSdk = 37
+    compileSdkMinor = 1
     defaultConfig { minSdk = 26 }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

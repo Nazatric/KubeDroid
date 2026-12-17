@@ -6,6 +6,7 @@ plugins {
 android {
     namespace = "dev.nazatric.kubedroid.core.terminal"
     compileSdk = 37
+    compileSdkMinor = 1
     defaultConfig {
         minSdk = 26
         ndk { abiFilters += listOf("arm64-v8a") }
