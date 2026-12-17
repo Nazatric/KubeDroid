@@ -2,7 +2,7 @@
 
 KubeDroid is an open-source Android coding workspace with a local terminal. The project is built in 15 phases and keeps a strict seven-module architecture.
 
-Phase 1–3 are merged and verified. Phase 4 adds zero-root Ubuntu or Alpine ARM64 Linux setup; its implementation is in progress and is **not yet verified**. See [AGENTS.md](AGENTS.md) for engineering rules and [CONTEXT.md](CONTEXT.md) for architecture, versions, exact files, and CI status.
+Phase 1–3 are merged and verified. Phase 4 adds zero-root Ubuntu or Alpine ARM64 Linux setup and passed the quality gate, tests, signed APK packaging, signature verification, and artifact upload in GitHub Actions run [50058217976](https://github.com/Nazatric/KubeDroid/actions/runs/50058217976). PR #5 is open for review. See [AGENTS.md](AGENTS.md) for engineering rules and [CONTEXT.md](CONTEXT.md) for architecture, versions, exact files, and CI status.
 
 ## Build and verify
 
