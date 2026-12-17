@@ -17,12 +17,12 @@ class LinuxCommandRunner(private val linux: LinuxEnvironmentController) {
             val spec = linux.commandSpec(command, workspace, environment)
             val log = File(workspace.parentFile, ".kubedroid-command-${UUID.randomUUID()}.log")
             outputFile = log
-            val process = ProcessBuilder(spec.argumentVector())
-                .directory(File(spec.workingDir))
-                .apply { this.environment().putAll(spec.environment) }
-                .redirectErrorStream(true)
-                .redirectOutput(log)
-                .start()
+            val process = ProcessBuilder(spec.argumentVector().toList()).apply {
+                directory(File(spec.workingDir))
+                environment().putAll(spec.environment)
+                redirectErrorStream(true)
+                redirectOutput(log)
+            }.start()
             if (!process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
                 process.destroyForcibly()
                 LinuxCommandResult(false, "Command timed out")
