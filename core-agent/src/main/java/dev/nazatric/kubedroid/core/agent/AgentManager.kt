@@ -24,7 +24,7 @@ class AgentManager(
 
     @Synchronized
     fun refresh(): Job {
-        refreshJob?.cancel()
+        refreshJob?.takeIf { it.isActive }?.let { return it }
         mutableStatuses.value = AgentCatalog.all.associate { it.id to AgentInstallStatus.CHECKING }
         return scope.launch {
             AgentCatalog.all.forEach { agent ->

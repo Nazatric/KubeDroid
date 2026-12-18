@@ -23,8 +23,18 @@ esac
 case "${'$'}action" in
   install)
     lock=/tmp/kubedroid-agent-install.lock
-    if ! (set -C; : > "${'$'}lock") 2>/dev/null; then echo 'An install is already running.'; exit 1; fi
-    trap 'rm -f "${'$'}lock"' EXIT HUP INT TERM
+    if [ -e "${'$'}lock" ]; then
+      lock_pid=${'$'}(cat "${'$'}lock" 2>/dev/null || true)
+      case "${'$'}lock_pid" in
+        ''|*[!0-9]*) rm -f "${'$'}lock" ;;
+        *) if kill -0 "${'$'}lock_pid" 2>/dev/null; then echo 'An install is already running.'; exit 1; fi; rm -f "${'$'}lock" ;;
+      esac
+    fi
+    if ! (set -C; printf '%s\n' "${'$'}${'$'}" > "${'$'}lock") 2>/dev/null; then echo 'An install is already running.'; exit 1; fi
+    trap 'rm -f "${'$'}lock"' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     if ! command -v npm >/dev/null 2>&1; then kubedroid-setup-tools; fi
     printf 'Installing %s...\n' "${'$'}name"
     npm install -g --no-fund --no-audit --loglevel=error "${'$'}package"

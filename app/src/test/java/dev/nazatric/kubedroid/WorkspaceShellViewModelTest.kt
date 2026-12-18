@@ -4,6 +4,7 @@ import dev.nazatric.kubedroid.core.agent.PersistedChatMessage
 import dev.nazatric.kubedroid.core.agent.AiProvider
 import dev.nazatric.kubedroid.core.agent.WorkspaceMode
 import dev.nazatric.kubedroid.agent.acp.AcpEvent
+import dev.nazatric.kubedroid.agent.mcp.McpServerConfig
 import dev.nazatric.kubedroid.agent.acp.AcpModelInfo
 import dev.nazatric.kubedroid.agent.acp.AcpPermissionOption
 import dev.nazatric.kubedroid.core.agent.PersistedWorkspaceSession
@@ -73,6 +74,15 @@ class WorkspaceShellViewModelTest {
         val first = WorkspaceShellViewModel(store = store)
         first.setActiveProject("demo")
         assertEquals("demo", WorkspaceShellViewModel(store = store).state.value.activeProjectName)
+    }
+
+    @Test
+    fun persistsMcpServerConfigurationAcrossModelRestart() {
+        val store = WorkspaceStateStore(temporaryFolder.newFolder("mcp-config"))
+        val model = WorkspaceShellViewModel(store = store)
+        val config = McpServerConfig("local-tools", command = "mcp-local", args = listOf("--stdio"))
+        model.setMcpServers(listOf(config))
+        assertEquals(listOf(config), WorkspaceShellViewModel(store = store).state.value.mcpServers)
     }
 
     @Test

@@ -7,6 +7,16 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AgentManagerTest {
+    @Test fun concurrentRefreshRequestsShareOneProbePass() = runTest {
+        var probes = 0
+        val manager = AgentManager(backgroundScope, AgentInstallProbe { probes++; false })
+        val first = manager.refresh()
+        val repeated = manager.refresh()
+        assertEquals(first, repeated)
+        first.join()
+        assertEquals(AgentCatalog.all.size, probes)
+    }
+
     @Test fun statusStaysCheckingUntilProbeConfirmsAndRefreshesInstalledState() = runTest {
         var opencodeInstalled = false
         val manager = AgentManager(backgroundScope, AgentInstallProbe { agent ->

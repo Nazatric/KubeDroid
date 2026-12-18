@@ -96,12 +96,14 @@ import dev.nazatric.kubedroid.core.agent.ProjectWorkspace
 import dev.nazatric.kubedroid.core.agent.WorkspaceGit
 import dev.nazatric.kubedroid.core.agent.ProviderKeyVault
 import dev.nazatric.kubedroid.core.runtime.LinuxDistro
+import dev.nazatric.kubedroid.core.runtime.LinuxRuntimeScriptsSynchronizer
 import dev.nazatric.kubedroid.core.runtime.LinuxEnvironmentController
 import dev.nazatric.kubedroid.core.runtime.LinuxEnvironmentState
 import dev.nazatric.kubedroid.core.runtime.RuntimeLifecycleState
 import dev.nazatric.kubedroid.core.runtime.RuntimeServiceClient
 import dev.nazatric.kubedroid.core.runtime.RuntimeSnapshot
 import dev.nazatric.kubedroid.core.terminal.TerminalSessionManager
+import dev.nazatric.kubedroid.core.terminal.TerminalColorSchemes
 import dev.nazatric.kubedroid.core.terminal.WorkspaceTerminal
 import dev.nazatric.kubedroid.core.ui.WorkspaceEmptyState
 import dev.nazatric.kubedroid.core.ui.WorkspaceIconView
@@ -136,6 +138,7 @@ class MainActivity : ComponentActivity() {
             context = applicationContext,
             clipboardCopy = { text -> clipboard.setPrimaryClip(ClipData.newPlainText("Terminal", text)) },
             launchSpecProvider = { linuxEnvironment.launchSpec(providerVault.environment()) },
+            initialColorScheme = { TerminalColorSchemes.forTheme(WorkspaceStateStore(filesDir).load().darkTheme) },
         )
         val viewModel = WorkspaceShellViewModel(
             store = WorkspaceStateStore(filesDir),
@@ -214,8 +217,8 @@ private fun WorkspaceShell(
     val activeChatDirectory = remember(state.activeProjectName, projectWorkspace) {
         state.activeProjectName?.let(projectWorkspace::project)?.directory ?: java.io.File(context.filesDir, "workspace")
     }
-    val chatController = remember(scope, linuxEnvironment, projectWorkspace, commandRunner, providerVault, activeChatDirectory, state.activeSessionId) {
-        ChatAcpController(scope, linuxEnvironment, commandRunner, providerVault, { activeChatDirectory }, state.messages)
+    val chatController = remember(scope, linuxEnvironment, projectWorkspace, commandRunner, providerVault, activeChatDirectory, state.activeSessionId, state.mcpServers) {
+        ChatAcpController(scope, linuxEnvironment, commandRunner, providerVault, { activeChatDirectory }, state.messages) { state.mcpServers }
     }
     val chatState by chatController.state.collectAsState()
     LaunchedEffect(chatState.messages, state.activeSessionId) {
@@ -423,11 +426,16 @@ private fun WorkspaceShell(
             linuxReady = linuxState.activeDistro != null && !linuxState.useBasicShell,
             onOpenTerminal = { viewModel.dismissDestination(); viewModel.switchMode(WorkspaceMode.Terminal) },
             onRunCommand = { command ->
-                val sessionId = state.activeSessionId ?: state.sessions.firstOrNull()?.id ?: "session-1"
-                terminalSessions.restartAndSend(sessionId, command, autoShowKeyboard = false)
-                viewModel.switchMode(WorkspaceMode.Terminal)
-                viewModel.dismissDestination()
+                val scriptsReady = linuxState.activeDistro?.let { LinuxRuntimeScriptsSynchronizer.syncWorkspace(activeChatDirectory, it) } == true
+                if (scriptsReady) {
+                    val sessionId = state.activeSessionId ?: state.sessions.firstOrNull()?.id ?: "session-1"
+                    terminalSessions.restartAndSend(sessionId, command, autoShowKeyboard = false)
+                    viewModel.switchMode(WorkspaceMode.Terminal)
+                    viewModel.dismissDestination()
+                }
             },
+            mcpServers = state.mcpServers,
+            onMcpServersChanged = viewModel::setMcpServers,
             onDismiss = viewModel::dismissDestination,
         )
     }
@@ -854,18 +862,38 @@ private fun WorkspaceDrawer(
             WorkspaceIconView(WorkspaceIcons.CaretDown, if (toolsExpanded) "Collapse tools" else "Expand tools", Modifier.rotate(toolsRotation), size = 18.dp)
         }
         androidx.compose.animation.AnimatedVisibility(toolsExpanded) {
-            Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 2.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.width(1.dp).height(192.dp).background(colors.borderSubtle))
-                Column(Modifier.weight(1f)) {
-                    DrawerToolRow("Projects", activeProjectName ?: "None", WorkspaceIcons.FolderSimple, onProjects)
-                    DrawerToolRow("AI Tools", if (installedAgentCount > 0) "$installedAgentCount installed" else "Set up", WorkspaceIcons.Cpu, onAiTools)
-                    DrawerToolRow("GitHub", "Connect", WorkspaceIcons.GitBranch, onGitHub)
-                    DrawerToolRow(
-                        "Linux",
-                        when { linuxState.useBasicShell -> "Basic shell"; linuxState.installedDistro != null -> linuxState.installedDistro?.title ?: "Set up"; else -> "Set up" },
-                        WorkspaceIcons.TerminalWindow,
-                        onLinuxSettings,
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 4.dp, bottom = 8.dp)) {
+                androidx.compose.foundation.Canvas(Modifier.width(30.dp).height(204.dp)) {
+                    val stroke = 1.5.dp.toPx()
+                    val spine = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(2.dp.toPx(), 4.dp.toPx())
+                        cubicTo(2.dp.toPx(), 55.dp.toPx(), 25.dp.toPx(), 145.dp.toPx(), 25.dp.toPx(), 200.dp.toPx())
+                    }
+                    drawPath(spine, colors.borderSubtle, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+                    listOf(24, 72, 120, 168).forEach { y ->
+                        val branch = androidx.compose.ui.graphics.Path().apply {
+                            moveTo(2.dp.toPx(), y.dp.toPx())
+                            cubicTo(10.dp.toPx(), y.dp.toPx(), 16.dp.toPx(), (y + 1).dp.toPx(), 28.dp.toPx(), (y + 1).dp.toPx())
+                        }
+                        drawPath(branch, colors.borderSubtle, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+                    }
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val tools = listOf(
+                        Triple("Projects", WorkspaceIcons.FolderSimple, onProjects),
+                        Triple("AI Tools", WorkspaceIcons.Cpu, onAiTools),
+                        Triple("GitHub", WorkspaceIcons.GitBranch, onGitHub),
+                        Triple("Linux", WorkspaceIcons.TerminalWindow, onLinuxSettings),
                     )
+                    tools.forEachIndexed { index, (label, icon, action) ->
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = true,
+                            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180, delayMillis = index * 45)) +
+                                androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(180, delayMillis = index * 45)) { it / 4 },
+                        ) {
+                            DrawerToolPill(label, icon, action)
+                        }
+                    }
                 }
             }
         }
@@ -883,17 +911,22 @@ private fun WorkspaceDrawer(
 }
 
 @Composable
-private fun DrawerToolRow(title: String, detail: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+private fun DrawerToolPill(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
     val colors = WorkspaceThemeColors
-    Row(
+    Surface(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).tactileClickable(onClick = onClick)
-            .semantics { contentDescription = "$title, $detail" },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+            .semantics { contentDescription = title },
+        color = colors.surfaceRaised,
+        shape = WorkspaceShapes.pill,
     ) {
-        WorkspaceIconView(icon, contentDescription = null, size = 19.dp)
-        Text(title, Modifier.weight(1f), color = colors.textPrimary, style = MaterialTheme.typography.bodyMedium)
-        Text(detail, color = colors.textMuted, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        Row(
+            Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            WorkspaceIconView(icon, contentDescription = null, size = 19.dp)
+            Text(title, color = colors.textPrimary, style = MaterialTheme.typography.bodyMedium)
+        }
     }
 }
 

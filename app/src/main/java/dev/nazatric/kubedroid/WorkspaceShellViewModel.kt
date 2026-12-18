@@ -5,6 +5,7 @@ import dev.nazatric.kubedroid.core.agent.TimelinePlanStep
 import dev.nazatric.kubedroid.core.agent.TimelineToolCall
 import dev.nazatric.kubedroid.core.agent.PersistedWorkspaceSession
 import dev.nazatric.kubedroid.core.agent.PersistedWorkspaceState
+import dev.nazatric.kubedroid.agent.mcp.McpServerConfig
 import dev.nazatric.kubedroid.core.agent.WorkspaceMode
 import dev.nazatric.kubedroid.core.agent.WorkspaceSession
 import dev.nazatric.kubedroid.core.agent.WorkspaceStateStore
@@ -43,6 +44,7 @@ data class WorkspaceShellState(
     val activeProjectName: String? = null,
     val toolsExpanded: Boolean = false,
     val destination: WorkspaceDestination? = null,
+    val mcpServers: List<McpServerConfig> = emptyList(),
 )
 
 /** Local workspace state is saved atomically; runtime actions are delegated to the service client. */
@@ -145,6 +147,11 @@ class WorkspaceShellViewModel(
         persist()
     }
 
+    fun setMcpServers(servers: List<McpServerConfig>) {
+        mutableState.value = mutableState.value.copy(mcpServers = servers.distinctBy { it.name })
+        persist()
+    }
+
     @Synchronized
     fun toggleTheme() {
         val updated = mutableState.value.copy(darkTheme = !mutableState.value.darkTheme)
@@ -199,6 +206,7 @@ class WorkspaceShellViewModel(
                     activeSessionId = activeId,
                     sessions = sessionsWithCurrentMessages,
                     activeProjectName = current.activeProjectName,
+                    mcpServers = current.mcpServers,
                 ),
             )
         }
@@ -233,6 +241,7 @@ class WorkspaceShellViewModel(
             planSteps = it.planSteps, isStreaming = it.isStreaming, stopReason = it.stopReason,
         ) },
             activeProjectName = safe.activeProjectName,
+            mcpServers = safe.mcpServers,
         )
     }
 }

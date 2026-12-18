@@ -2,6 +2,7 @@ package dev.nazatric.kubedroid.agent.acp
 
 import dev.nazatric.kubedroid.core.agent.AgentId
 import kotlinx.coroutines.CancellationException
+import dev.nazatric.kubedroid.agent.mcp.McpServerConfig
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +25,7 @@ class AcpBridgeSupervisor(
     private val backoff: List<Long> = listOf(1_000, 2_000, 4_000),
     private val pause: suspend (Long) -> Unit = { delay(it) },
     private val responseTimeoutMillis: Long = 45_000,
+    private val mcpServers: () -> List<McpServerConfig> = { emptyList() },
 ) : AutoCloseable {
     private val mutableState = MutableStateFlow<AcpConnectionState>(AcpConnectionState.DISCONNECTED)
     val state = mutableState.asStateFlow()
@@ -112,7 +114,7 @@ class AcpBridgeSupervisor(
                 }
             }
         }
-        session.connect(protocolCwd)
+        session.connect(protocolCwd, mcpServers())
     }
 
     private fun scheduleReconnect(selectedGeneration: Long) {

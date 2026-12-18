@@ -119,8 +119,8 @@ internal fun ChatPanel(
                 Modifier.fillMaxWidth().weight(1f), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Text("Start a conversation", color = colors.textPrimary, style = MaterialTheme.typography.titleMedium)
-                Text("Messages stream from ${selectedAgent.name}.", Modifier.padding(top = 6.dp), color = colors.textSecondary)
+                Text(if (chatState.errorMessage != null) "Could not connect" else "Start a conversation", color = colors.textPrimary, style = MaterialTheme.typography.titleMedium)
+                Text("Your messages will show here.", Modifier.padding(top = 6.dp), color = colors.textSecondary)
                 if (chatState.connection == AcpConnectionState.DISCONNECTED || chatState.connection is AcpConnectionState.ERROR) {
                     TextButton(onClick = onConnect, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (chatState.connection is AcpConnectionState.ERROR) "Reconnect" else "Connect") }
                 }
@@ -152,8 +152,11 @@ internal fun ChatPanel(
                 }
             }
         }
-        chatState.errorMessage?.let { message ->
-            Text(message, color = colors.textSecondary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp))
+        if (chatState.errorMessage != null && chatState.messages.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Connection lost", Modifier.weight(1f), color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = onConnect, modifier = Modifier.heightIn(min = 48.dp)) { Text("Reconnect") }
+            }
         }
     }
 

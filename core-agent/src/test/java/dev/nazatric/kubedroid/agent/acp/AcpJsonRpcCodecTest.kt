@@ -1,6 +1,7 @@
 package dev.nazatric.kubedroid.agent.acp
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
@@ -55,6 +56,12 @@ class AcpJsonRpcCodecTest {
         assertEquals("initialize", initialize["method"]!!.jsonPrimitive.content)
         val session = json.parseToJsonElement(codec.encodeSessionNew(2, "/workspace")).jsonObject
         assertEquals("session/new", session["method"]!!.jsonPrimitive.content)
+        val configured = json.parseToJsonElement(codec.encodeSessionNew(
+            5, "/workspace", listOf(dev.nazatric.kubedroid.agent.mcp.McpServerConfig("files", command = "mcp-files", args = listOf("--stdio"))),
+        )).jsonObject
+        val server = configured["params"]!!.jsonObject["mcpServers"]!!.jsonArray.single().jsonObject
+        assertEquals("files", server["name"]!!.jsonPrimitive.content)
+        assertEquals("mcp-files", server["command"]!!.jsonPrimitive.content)
         val prompt = json.parseToJsonElement(codec.encodeSessionPrompt(3, "s", "Hi")).jsonObject
         assertEquals("session/prompt", prompt["method"]!!.jsonPrimitive.content)
         val cancel = json.parseToJsonElement(codec.encodeSessionCancel("s")).jsonObject

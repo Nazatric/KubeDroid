@@ -34,6 +34,7 @@ class TerminalSessionController(
     private var launchSpec: PtyLaunchSpec,
     private val clipboardCopy: (String) -> Unit = {},
     private val bridge: NativePtyBridge = NativePtyBridge(),
+    private val initialColorScheme: TerminalColorScheme = TerminalColorSchemes.dark,
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mutableState = MutableStateFlow<TerminalSessionState>(TerminalSessionState.IDLE)
@@ -113,14 +114,15 @@ class TerminalSessionController(
                 looper = Looper.getMainLooper(),
                 initialRows = DEFAULT_ROWS,
                 initialCols = DEFAULT_COLUMNS,
-                defaultForeground = Color(TerminalColorSchemes.dark.foreground),
-                defaultBackground = Color(TerminalColorSchemes.dark.background),
+                defaultForeground = Color(initialColorScheme.foreground),
+                defaultBackground = Color(initialColorScheme.background),
                 onKeyboardInput = { bytes -> writes?.trySend(bytes.copyOf()) },
                 onResize = { dimensions -> resizeLater(dimensions) },
                 onClipboardCopy = { text -> runCatching { clipboardCopy(text) } },
                 autoDetectUrls = true,
                 boldAsBright = true,
             )
+            applyColorScheme(initialColorScheme)
             mutableState.value = TerminalSessionState.RUNNING
             readerJob = scope.launch(Dispatchers.IO) { readOutput() }
         }.onFailure { error ->

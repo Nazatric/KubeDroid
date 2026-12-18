@@ -19,6 +19,17 @@ object LinuxRuntimeScriptsSynchronizer {
         return true
     }
 
+    /** Copies the same app-owned scripts into the host workspace exposed to Linux at /workspace. */
+    fun syncWorkspace(workspaceDirectory: File, distro: LinuxDistro): Boolean {
+        if (!workspaceDirectory.exists() && !workspaceDirectory.mkdirs()) return false
+        if (!workspaceDirectory.isDirectory) return false
+        val bin = File(workspaceDirectory, ".kubedroid/bin")
+        if (!bin.exists() && !bin.mkdirs()) error("Could not prepare workspace commands")
+        writeExecutable(File(bin, AGENT_WRAPPER), LinuxSetupScripts.agentWrapperScript())
+        writeExecutable(File(bin, SETUP_TOOLS), LinuxSetupScripts.setupToolsScript(distro))
+        return true
+    }
+
     private fun writeExecutable(target: File, contents: String) {
         val temporary = File(target.parentFile, ".${target.name}.${System.nanoTime()}.tmp")
         FileOutputStream(temporary).use { output ->

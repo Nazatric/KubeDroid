@@ -15,6 +15,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import dev.nazatric.kubedroid.agent.mcp.McpServerConfig
 
 sealed interface AcpInboundFrame {
     data class Response(val id: JsonElement, val result: JsonElement?, val error: AcpRpcError?) : AcpInboundFrame
@@ -61,7 +62,7 @@ class AcpJsonRpcCodec(
         } else AcpInboundFrame.IgnoredNonJsonLine(rawLine)
     }
 
-    fun encodeInitialize(id: Long, clientName: String = "KubeDroid", clientVersion: String = "0.8.0-alpha"): String =
+    fun encodeInitialize(id: Long, clientName: String = "KubeDroid", clientVersion: String = "0.9.0-alpha"): String =
         encodeRequest(
             id,
             "initialize",
@@ -74,12 +75,22 @@ class AcpJsonRpcCodec(
             },
         )
 
-    fun encodeSessionNew(id: Long, cwd: String): String = encodeRequest(
+    fun encodeSessionNew(id: Long, cwd: String, mcpServers: List<McpServerConfig> = emptyList()): String = encodeRequest(
         id,
         "session/new",
         buildJsonObject {
             put("cwd", cwd)
-            put("mcpServers", buildJsonArray { })
+            put("mcpServers", buildJsonArray {
+                mcpServers.filter { it.enabled }.forEach { server ->
+                    add(buildJsonObject {
+                        put("name", server.name)
+                        server.command?.let { put("command", it) }
+                        if (server.args.isNotEmpty()) put("args", buildJsonArray { server.args.forEach { add(JsonPrimitive(it)) } })
+                        if (server.env.isNotEmpty()) put("env", buildJsonObject { server.env.forEach { (key, value) -> put(key, value) } })
+                        server.url?.let { put("url", it) }
+                    })
+                }
+            })
         },
     )
 

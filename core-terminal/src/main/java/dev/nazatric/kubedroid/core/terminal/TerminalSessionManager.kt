@@ -12,6 +12,7 @@ class TerminalSessionManager(
     context: Context,
     private val clipboardCopy: (String) -> Unit = {},
     private val launchSpecProvider: (String) -> PtyLaunchSpec = { PtyLaunchSpec.localWorkspace(context.applicationContext.filesDir) },
+    private val initialColorScheme: () -> TerminalColorScheme = { TerminalColorSchemes.dark },
 ) : TerminalSessionDisposer, AutoCloseable {
     private val appContext = context.applicationContext
     private val sessions = ConcurrentHashMap<String, TerminalSessionController>()
@@ -20,6 +21,7 @@ class TerminalSessionManager(
         TerminalSessionController(
             launchSpec = launchSpecProvider(it),
             clipboardCopy = clipboardCopy,
+            initialColorScheme = initialColorScheme(),
         ).also { it.start() }
     }
 

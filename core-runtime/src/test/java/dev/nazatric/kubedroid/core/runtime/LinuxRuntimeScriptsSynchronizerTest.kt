@@ -37,6 +37,21 @@ class LinuxRuntimeScriptsSynchronizerTest {
     }
 
     @Test
+    fun syncsWorkspaceAgentScriptsWithUnixLineEndings() {
+        val workspace = temporaryFolder.newFolder("workspace")
+        assertTrue(LinuxRuntimeScriptsSynchronizer.syncWorkspace(workspace, LinuxDistro.ALPINE))
+        val wrapper = File(workspace, ".kubedroid/bin/kubedroid-agent")
+        val setup = File(workspace, ".kubedroid/bin/kubedroid-setup-tools")
+        assertTrue(wrapper.isFile && setup.isFile)
+        listOf(wrapper, setup).forEach { file ->
+            val text = file.readText()
+            assertTrue(text.startsWith("#!/bin/sh\n"))
+            assertFalse(text.contains("\r"))
+        }
+        assertTrue(wrapper.readText().contains("kill -0"))
+    }
+
+    @Test
     fun missingRootfsDoesNotCreateDirectories() {
         val rootfs = File(temporaryFolder.root, "not-installed")
         assertFalse(LinuxRuntimeScriptsSynchronizer.sync(rootfs, LinuxDistro.UBUNTU))

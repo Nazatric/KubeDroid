@@ -16,6 +16,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
+import dev.nazatric.kubedroid.agent.mcp.McpServerConfig
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
@@ -38,7 +39,7 @@ class AcpClientSession(
     @Volatile private var availableModelIds: Set<String> = emptySet()
     @Volatile private var manuallyClosed = false
 
-    suspend fun connect(cwd: String): AcpSessionDescription {
+    suspend fun connect(cwd: String, mcpServers: List<McpServerConfig> = emptyList()): AcpSessionDescription {
         manuallyClosed = false
         updateState(AcpConnectionState.CONNECTING)
         readerJob = scope.launch { readIncoming() }
@@ -52,7 +53,7 @@ class AcpClientSession(
                     protocolVersion = initialized?.int("protocolVersion") ?: 1,
                 ),
             )
-            val created = requireResult(request("session/new", codec.encodeSessionNew(nextId(), cwd)))
+            val created = requireResult(request("session/new", codec.encodeSessionNew(nextId(), cwd, mcpServers)))
             val description = codec.parseSessionDescription(created)
                 ?: error("The agent did not create a session")
             sessionId = description.sessionId
