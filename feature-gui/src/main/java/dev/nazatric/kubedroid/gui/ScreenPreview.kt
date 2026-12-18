@@ -25,9 +25,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
@@ -84,6 +87,7 @@ import dev.nazatric.kubedroid.core.ui.WorkspaceThemeColors
 import dev.nazatric.kubedroid.core.ui.tactileClickable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -108,6 +112,8 @@ fun ScreenPreview(
     var mode by remember { mutableStateOf(PreviewMode.DESKTOP) }
     var status by remember { mutableStateOf(GuiDesktopStatus()) }
     var busy by remember { mutableStateOf(false) }
+    var startJob by remember { mutableStateOf<Job?>(null) }
+    var startDetails by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var refreshKey by remember { mutableIntStateOf(0) }
     var fullscreen by remember { mutableStateOf(false) }
@@ -129,22 +135,39 @@ fun ScreenPreview(
         }
     }
     LaunchedEffect(fullscreen) { onFullscreenChanged(fullscreen) }
-    Column(modifier.fillMaxSize().padding(horizontal = if (fullscreen) 0.dp else 16.dp, vertical = if (fullscreen) 0.dp else 10.dp)) {
+    LaunchedEffect(mode, status.installed, status.running) {
+        if (mode == PreviewMode.DESKTOP && status.installed && !status.running) {
+            busy = true
+            startJob = scope.launch {
+                try {
+                    val result = controller.startOnDesktopEntry(if (portrait) 768 else 1280, if (portrait) 1024 else 720)
+                    result?.onFailure {
+                        error = it.message ?: "Desktop could not start. Try again."
+                        startDetails = controller.lastStartLog()
+                    }
+                    status = controller.status()
+                } finally {
+                    busy = false
+                }
+            }
+        }
+    }
+    Column(modifier.fillMaxSize().displayCutoutPadding().imePadding().padding(horizontal = if (fullscreen) 0.dp else 16.dp, vertical = if (fullscreen) 0.dp else 10.dp)) {
         if (!fullscreen) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 listOf(PreviewMode.DESKTOP to "Desktop", PreviewMode.WEB to "Web").forEach { (entry, label) ->
                     Surface(
-                        Modifier.weight(1f).heightIn(min = 48.dp).tactileClickable { mode = entry },
+                        Modifier.weight(1f).height(40.dp).tactileClickable { mode = entry },
                         color = if (mode == entry) colors.accent else colors.surfaceLow,
                         shape = WorkspaceShapes.pill,
-                    ) { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(label, color = if (mode == entry) colors.onAccent else colors.textPrimary) } }
+                    ) { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(label, color = if (mode == entry) colors.onAccent else colors.textPrimary, maxLines = 1, softWrap = false) } }
                 }
             }
             PreviewIconButton("Refresh") { refreshKey++ }
             PreviewIconButton(if (fullscreen) "Exit full screen" else "Full screen") { fullscreen = !fullscreen }
         }
-        if (fullscreen) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            PreviewIconButton("Exit full screen") { fullscreen = false }
+        if (fullscreen) Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.End) {
+            ExitFullscreenPill { fullscreen = false }
         }
         when (mode) {
             PreviewMode.DESKTOP -> {
@@ -178,28 +201,36 @@ fun ScreenPreview(
                             }
                         }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Save") }
                         TextButton(onClick = {
-                            busy = true
-                            scope.launch { controller.stop(); status = controller.status(); busy = false }
+                            controller.markStoppedByUser()
+                            scope.launch { controller.stop(); status = controller.status() }
                         }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Stop") }
                     }
                     error?.let { Text(it, color = colors.textSecondary, modifier = Modifier.padding(bottom = 6.dp)) }
                 } else if (busy || connectionState == GuiConnectionState.CONNECTING) {
                     CalmLoading("Starting desktop...")
-                    TextButton(onClick = { scope.launch { controller.stop(); busy = false } }, Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp)) { Text("Cancel") }
+                    TextButton(onClick = {
+                        controller.markStoppedByUser()
+                        startJob?.cancel()
+                        startJob = null
+                        busy = false
+                    }, Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp)) { Text("Cancel") }
                 } else if (error != null || connectionState is GuiConnectionState.ERROR) {
                     Column(Modifier.fillMaxSize().padding(24.dp).border(1.dp, colors.borderSubtle, WorkspaceShapes.panel).padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                         Text("Desktop not ready", color = colors.textPrimary, style = MaterialTheme.typography.titleLarge)
-                        Text(error ?: (connectionState as? GuiConnectionState.ERROR)?.userMessage.orEmpty(), Modifier.padding(top = 8.dp), color = colors.textSecondary, maxLines = 1)
+                        Text(error ?: "Desktop could not start. Try again.", Modifier.padding(top = 8.dp), color = colors.textSecondary, maxLines = 1)
                         Button(onClick = {
                             busy = true
-                            scope.launch {
-                                val result = controller.start(if (portrait) 768 else 1280, if (portrait) 1024 else 720)
-                                result.onFailure { error = it.message ?: "Could not start desktop" }
-                                status = controller.status(); busy = false
+                            error = null
+                            startJob = scope.launch {
+                                try {
+                                    val result = controller.start(if (portrait) 768 else 1280, if (portrait) 1024 else 720)
+                                    result.onFailure { error = it.message ?: "Desktop could not start. Try again."; startDetails = controller.lastStartLog() }
+                                    status = controller.status()
+                                } finally { busy = false }
                             }
                         }, Modifier.padding(top = 12.dp).heightIn(min = 48.dp), colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent)) { Text("Retry") }
                         TextButton(onClick = { detailsExpanded = !detailsExpanded }, Modifier.heightIn(min = 48.dp)) { Text(if (detailsExpanded) "Hide details" else "Details") }
-                        if (detailsExpanded) Text(error ?: (connectionState as? GuiConnectionState.ERROR)?.userMessage.orEmpty(), color = colors.textMuted)
+                        if (detailsExpanded) Text(startDetails.ifBlank { "No diagnostic details." }, color = colors.textMuted)
                     }
                 } else {
                     Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -207,24 +238,26 @@ fun ScreenPreview(
                         Text("Choose a screen size.", Modifier.padding(top = 8.dp), color = colors.textSecondary)
                         Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(true to "Portrait", false to "Landscape").forEach { (isPortrait, label) ->
-                                Surface(Modifier.heightIn(min = 48.dp).tactileClickable { portrait = isPortrait }, color = if (portrait == isPortrait) colors.accent else colors.surfaceLow, shape = WorkspaceShapes.pill) {
-                                    Box(Modifier.padding(horizontal = 18.dp), contentAlignment = Alignment.Center) { Text(label, color = if (portrait == isPortrait) colors.onAccent else colors.textPrimary) }
+                                Surface(Modifier.height(40.dp).tactileClickable { portrait = isPortrait }, color = if (portrait == isPortrait) colors.accent else colors.surfaceLow, shape = WorkspaceShapes.pill) {
+                                    Box(Modifier.fillMaxSize().padding(horizontal = 12.dp), contentAlignment = Alignment.Center) { Text(label, color = if (portrait == isPortrait) colors.onAccent else colors.textPrimary, maxLines = 1, softWrap = false) }
                                 }
                             }
                         }
                         Button(onClick = {
-                            busy = true; error = null
-                            scope.launch {
-                                val result = controller.start(if (portrait) 768 else 1280, if (portrait) 1024 else 720)
-                                result.onFailure { error = it.message ?: "Could not start desktop" }
-                                status = controller.status(); busy = false
+                            busy = true; error = null; startDetails = ""
+                            startJob = scope.launch {
+                                try {
+                                    val result = controller.start(if (portrait) 768 else 1280, if (portrait) 1024 else 720)
+                                    result.onFailure { error = it.message ?: "Desktop could not start. Try again."; startDetails = controller.lastStartLog() }
+                                    status = controller.status()
+                                } finally { busy = false }
                             }
                         }, Modifier.padding(top = 14.dp).heightIn(min = 48.dp), colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent)) { Text("Start Desktop") }
                     }
                 }
             }
             PreviewMode.WEB -> {
-                if (!fullscreen) Row(Modifier.fillMaxWidth().imePadding(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth().imePadding(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = webAddress,
                         onValueChange = { webAddress = it },
@@ -245,14 +278,17 @@ fun ScreenPreview(
                         LocalWebPreviewSecurity.normalizeUrl(webAddress)?.let { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) }
                     }
                 }
-                if (!fullscreen && availablePorts.isNotEmpty()) LazyRow(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (loadedWebAddress != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { loadedWebAddress = null; webError = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Edit address") }
+                }
+                if (availablePorts.isNotEmpty()) LazyRow(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(availablePorts) { port ->
                         Surface(Modifier.heightIn(min = 48.dp).tactileClickable { webAddress = "http://127.0.0.1:$port"; loadedWebAddress = webAddress; webError = false }, color = colors.surfaceLow, shape = WorkspaceShapes.pill) {
                             Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) { Text(":$port", color = colors.textPrimary) }
                         }
                     }
                 }
-                if (!fullscreen && externalUrl != null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (externalUrl != null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("This link is outside localhost.", Modifier.weight(1f), color = colors.textSecondary)
                     TextButton(onClick = { externalUrl?.let { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) }; externalUrl = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Open in browser") }
                 }
@@ -444,6 +480,21 @@ private fun DesktopCanvas(
                 keyboardOpen = true
                 scope.launch { delay(100); runCatching { keyboardFocus.requestFocus() } }
             }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Keyboard") }
+        }
+    }
+}
+
+@Composable
+private fun ExitFullscreenPill(onClick: () -> Unit) {
+    val colors = WorkspaceThemeColors
+    Surface(
+        Modifier.heightIn(min = 48.dp).tactileClickable(onClick = onClick)
+            .semantics { contentDescription = "Exit full screen" },
+        color = colors.surface.copy(alpha = 0.82f),
+        shape = WorkspaceShapes.pill,
+    ) {
+        Box(Modifier.padding(horizontal = 18.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
+            Text("Exit", color = colors.textPrimary)
         }
     }
 }

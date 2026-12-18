@@ -14,6 +14,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,6 +40,8 @@ internal fun LinuxSettingsSheet(
     onCancel: () -> Unit,
     onBasicShell: () -> Unit,
     onReset: () -> Unit,
+    startDesktopOnLaunch: Boolean,
+    onStartDesktopOnLaunchChange: (Boolean) -> Unit,
 ) {
     val colors = WorkspaceThemeColors
     val progress = state.progress
@@ -67,6 +70,17 @@ internal fun LinuxSettingsSheet(
                     }
                 }
             }
+        }
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 52.dp).semantics { contentDescription = "Start desktop on launch" },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Start desktop on launch", color = colors.textPrimary)
+                Text("Opens Screen when KubeDroid starts.", color = colors.textMuted, style = MaterialTheme.typography.bodySmall)
+            }
+            Switch(checked = startDesktopOnLaunch, onCheckedChange = onStartDesktopOnLaunchChange)
         }
         if (busy) {
             if (progress is RootfsInstallProgress.DOWNLOADING && progress.totalBytes > 0) {

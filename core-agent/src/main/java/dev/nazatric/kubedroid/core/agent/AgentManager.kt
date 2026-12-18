@@ -7,12 +7,43 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-/** A probe must confirm the binary in the active Linux environment before enabling actions. */
+data class AgentBatchCheckResult(val success: Boolean, val output: String)
+
+/** One bounded shell call reports every installed agent as `binary=1` or `binary=0`. */
 fun interface AgentInstallProbe {
-    suspend fun isInstalled(agent: CodingAgent): Boolean
+    suspend fun checkAll(): AgentBatchCheckResult
 }
 
 enum class AgentInstallStatus { CHECKING, NOT_INSTALLED, INSTALLED, ERROR }
+
+object AgentManagerBatchCheck {
+    fun parse(success: Boolean, output: String): Map<AgentId, AgentInstallStatus> {
+        val agents = AgentCatalog.all
+        if (!success) return agents.associate { it.id to AgentInstallStatus.ERROR }
+        val values = mutableMapOf<String, Boolean>()
+        val invalid = mutableSetOf<String>()
+        output.lineSequence().filter(String::isNotBlank).forEach { line ->
+            val match = RESULT_LINE.matchEntire(line.trim())
+            if (match == null) {
+                invalid += line.substringBefore('=').trim()
+            } else {
+                val binary = match.groupValues[1]
+                if (values.put(binary, match.groupValues[2] == "1") != null) invalid += binary
+            }
+        }
+        return agents.associate { agent ->
+            val value = values[agent.binaryName]
+            val status = when {
+                agent.binaryName in invalid || value == null -> AgentInstallStatus.ERROR
+                value -> AgentInstallStatus.INSTALLED
+                else -> AgentInstallStatus.NOT_INSTALLED
+            }
+            agent.id to status
+        }
+    }
+
+    private val RESULT_LINE = Regex("([a-z0-9_-]+)=([01])")
+}
 
 class AgentManager(
     private val scope: CoroutineScope,
@@ -27,14 +58,12 @@ class AgentManager(
         refreshJob?.takeIf { it.isActive }?.let { return it }
         mutableStatuses.value = AgentCatalog.all.associate { it.id to AgentInstallStatus.CHECKING }
         return scope.launch {
-            AgentCatalog.all.forEach { agent ->
-                val status = runCatching { probe.isInstalled(agent) }
-                    .fold(
-                        onSuccess = { installed -> if (installed) AgentInstallStatus.INSTALLED else AgentInstallStatus.NOT_INSTALLED },
-                        onFailure = { AgentInstallStatus.ERROR },
-                    )
-                mutableStatuses.value = mutableStatuses.value + (agent.id to status)
-            }
+            val result = runCatching { probe.checkAll() }
+                .fold(
+                    onSuccess = { AgentManagerBatchCheck.parse(it.success, it.output) },
+                    onFailure = { AgentCatalog.all.associate { agent -> agent.id to AgentInstallStatus.ERROR } },
+                )
+            mutableStatuses.value = result
         }.also { refreshJob = it }
     }
 

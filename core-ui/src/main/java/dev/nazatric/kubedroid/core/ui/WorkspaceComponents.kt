@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
@@ -24,7 +25,7 @@ import androidx.compose.ui.unit.dp
 fun WorkspaceModePill(selected: String, onSelect: (String) -> Unit, modifier: Modifier = Modifier) {
     val colors = WorkspaceThemeColors
     Surface(modifier = modifier, color = colors.surfaceRaised, shape = WorkspaceShapes.pill) {
-        Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(Modifier.fillMaxWidth().height(40.dp).padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             listOf("Chat" to WorkspaceIcons.ChatsTeardrop, "Terminal" to WorkspaceIcons.TerminalWindow, "Screen" to WorkspaceIcons.Monitor).forEach { (label, icon) ->
                 val active = selected == label
                 val bg by animateColorAsState(
@@ -38,11 +39,11 @@ fun WorkspaceModePill(selected: String, onSelect: (String) -> Unit, modifier: Mo
                     label = "modePadding",
                 )
                 Surface(
-                    modifier = Modifier.weight(1f).tactileClickable(haptic = WorkspaceHaptic.ModeTick) { onSelect(label) },
+                    modifier = Modifier.weight(1f).height(34.dp).tactileClickable(haptic = WorkspaceHaptic.ModeTick) { onSelect(label) },
                     color = bg,
                     shape = WorkspaceShapes.pill,
                 ) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = pad, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)) {
+                    Row(Modifier.fillMaxWidth().height(34.dp).padding(horizontal = pad), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)) {
                         WorkspaceIconView(icon, contentDescription = null, size = 15.dp)
                         Text(label, color = if (active) colors.textPrimary else colors.textSecondary, style = androidx.compose.material3.MaterialTheme.typography.labelMedium, maxLines = 1)
                     }

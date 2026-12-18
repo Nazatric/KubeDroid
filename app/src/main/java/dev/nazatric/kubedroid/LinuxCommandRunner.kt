@@ -13,7 +13,13 @@ class LinuxCommandRunner(
     private val linux: LinuxEnvironmentController,
     private val providerVault: ProviderKeyVault? = null,
 ) {
-    fun run(command: String, workspace: File, environment: Map<String, String> = emptyMap()): LinuxCommandResult = try {
+    fun run(
+        command: String,
+        workspace: File,
+        environment: Map<String, String> = emptyMap(),
+        timeoutSeconds: Long = DEFAULT_TIMEOUT_SECONDS,
+    ): LinuxCommandResult = try {
+        require(timeoutSeconds > 0) { "Command timeout must be positive" }
         require(workspace.isDirectory) { "Project folder is missing" }
         val spec = linux.commandSpec(command, workspace, environment)
         val process = ProcessBuilder(spec.argumentVector().toList()).apply {
@@ -37,7 +43,14 @@ class LinuxCommandRunner(
                 }
             }
         }.apply { isDaemon = true; start() }
-        if (!process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+        val finished = try {
+            process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
+        } catch (interrupted: InterruptedException) {
+            process.destroyForcibly()
+            Thread.currentThread().interrupt()
+            throw interrupted
+        }
+        if (!finished) {
             process.destroyForcibly()
             LinuxCommandResult(false, "Command timed out")
         } else {
@@ -52,7 +65,7 @@ class LinuxCommandRunner(
     }
 
     companion object {
-        private const val TIMEOUT_SECONDS = 120L
+        private const val DEFAULT_TIMEOUT_SECONDS = 120L
         private const val MAX_OUTPUT = 64 * 1024
     }
 }

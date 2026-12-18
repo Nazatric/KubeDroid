@@ -3,6 +3,8 @@ package dev.nazatric.kubedroid.core.terminal
 import android.graphics.Typeface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,12 +17,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,10 +59,19 @@ fun WorkspaceTerminal(
     val colors = WorkspaceThemeColors
     val scheme = TerminalColorSchemes.forTheme(darkTheme)
     val emulator = controller.emulator
-    LaunchedEffect(controller, emulator, scheme) { controller.applyColorScheme(scheme) }
+    var resumeCount by remember { mutableIntStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) resumeCount++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(controller, emulator, scheme, resumeCount) { controller.applyColorScheme(scheme) }
     val focusRequester = androidx.compose.runtime.remember(controller) { FocusRequester() }
 
-    Box(modifier.fillMaxSize().imePadding().navigationBarsPadding()) {
+    Box(modifier.fillMaxSize().background(colors.canvas).statusBarsPadding().displayCutoutPadding().imePadding().navigationBarsPadding()) {
         if (emulator != null) {
             Terminal(
                 terminalEmulator = emulator,

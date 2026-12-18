@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -105,11 +106,13 @@ fun AiToolsSheet(
                     listOf(AiToolsTab.AGENTS to "Agents", AiToolsTab.KEYS to "Keys", AiToolsTab.PLUGINS to "Plugins").forEach { (item, label) ->
                         val selected = tab == item
                         Surface(
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).tactileClickable { tab = item },
+                            modifier = Modifier.weight(1f).height(40.dp).tactileClickable { tab = item },
                             color = if (selected) colors.accent else colors.surfaceLow,
                             shape = RoundedCornerShape(24.dp),
                         ) {
-                            Text(label, color = if (selected) colors.onAccent else colors.textPrimary, modifier = Modifier.padding(horizontal = 18.dp, vertical = 13.dp))
+                            androidx.compose.foundation.layout.Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(label, color = if (selected) colors.onAccent else colors.textPrimary, maxLines = 1, softWrap = false)
+                            }
                         }
                     }
                 }

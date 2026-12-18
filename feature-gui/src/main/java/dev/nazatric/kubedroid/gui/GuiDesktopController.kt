@@ -1,11 +1,15 @@
 package dev.nazatric.kubedroid.gui
 
 import java.security.SecureRandom
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 
 data class GuiDesktopStatus(val installed: Boolean = false, val running: Boolean = false, val port: Int? = null)
 
@@ -13,8 +17,12 @@ data class GuiDesktopStatus(val installed: Boolean = false, val running: Boolean
 class GuiDesktopController(
     private val runCommand: suspend (String, Map<String, String>) -> Pair<Boolean, String>,
     private val clientFactory: () -> RfbVncClient = ::RfbVncClient,
+    private val startTimeoutMillis: Long = START_TIMEOUT_MILLIS,
 ) : AutoCloseable {
-    private var client: RfbVncClient? = null
+    @Volatile private var client: RfbVncClient? = null
+    private var screenEntryChecked = false
+    private var userStopped = false
+    private var startLog = ""
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     suspend fun status(): GuiDesktopStatus = withContext(Dispatchers.IO) {
@@ -29,28 +37,68 @@ class GuiDesktopController(
         runCommand("bash /workspace/.kubedroid/bin/kubedroid-gui install", emptyMap())
     }
 
-    suspend fun start(width: Int, height: Int, port: Int = DEFAULT_VNC_PORT): Result<RfbVncClient> = withContext(Dispatchers.IO) {
-        runCatching {
-            require(width in 480..1920 && height in 480..1920 && port in 5901..5999)
-            stop()
-            val password = randomPassword()
-            val (success, output) = runCommand(
-                "bash /workspace/.kubedroid/bin/kubedroid-gui start $width $height $port",
-                mapOf("KUBEDROID_VNC_PASS" to password),
-            )
-            check(success && output.contains("READY $port")) { output.lineSequence().lastOrNull().orEmpty().ifBlank { "Could not start desktop" } }
-            val next = clientFactory()
-            try {
-                next.connect("127.0.0.1", port, password)
-            } catch (failure: Exception) {
-                next.close()
-                runCatching { runCommand("bash /workspace/.kubedroid/bin/kubedroid-gui stop", emptyMap()) }
-                throw failure
-            }
-            client = next
-            next
+    suspend fun start(width: Int, height: Int, port: Int = DEFAULT_VNC_PORT): Result<RfbVncClient> {
+        require(width in 480..1920 && height in 480..1920 && port in 5901..5999)
+        val timeoutCloser = cleanupScope.launch {
+            delay(startTimeoutMillis)
+            client?.close()
+        }
+        return try {
+            withTimeout(startTimeoutMillis) {
+                withContext(Dispatchers.IO) {
+                    stop()
+                    val password = randomPassword()
+                    val (success, output) = runCommand(
+                        "bash /workspace/.kubedroid/bin/kubedroid-gui start $width $height $port",
+                        mapOf("KUBEDROID_VNC_PASS" to password),
+                    )
+                    startLog = redactLog(output)
+                    check(success && output.contains("READY $port")) { "Desktop could not start. Try again." }
+                    val next = clientFactory()
+                    client = next
+                    try {
+                        next.connect("127.0.0.1", port, password)
+                    } catch (failure: Exception) {
+                        next.close()
+                        client = null
+                        runCatching { runCommand("bash /workspace/.kubedroid/bin/kubedroid-gui stop", emptyMap()) }
+                        throw failure
+                    }
+                    next
+                }
+            }.let { Result.success(it) }
+        } catch (timeout: TimeoutCancellationException) {
+            startLog = "Desktop startup exceeded 20 seconds."
+            client?.close(); client = null
+            queueStop()
+            Result.failure(IllegalStateException("Desktop took too long. Try again."))
+        } catch (cancelled: CancellationException) {
+            startLog = "Desktop startup was cancelled."
+            client?.close(); client = null
+            queueStop()
+            throw cancelled
+        } catch (failure: Exception) {
+            startLog = redactLog(listOf(startLog, failure.message.orEmpty()).filter(String::isNotBlank).joinToString("\n"))
+            Result.failure(IllegalStateException("Desktop could not start. Try again."))
+        } finally {
+            timeoutCloser.cancel()
         }
     }
+
+    /** Starts one time when the Desktop view is first opened during this controller's lifetime. */
+    suspend fun startOnDesktopEntry(width: Int, height: Int): Result<RfbVncClient>? {
+        if (screenEntryChecked || userStopped) return null
+        screenEntryChecked = true
+        val current = status()
+        if (!current.installed || current.running) return null
+        return start(width, height)
+    }
+
+    fun markStoppedByUser() {
+        userStopped = true
+    }
+
+    fun lastStartLog(): String = startLog
 
     suspend fun stop() = withContext(Dispatchers.IO) {
         client?.close(); client = null
@@ -78,11 +126,25 @@ class GuiDesktopController(
         cleanupScope.launch { runCommand("bash /workspace/.kubedroid/bin/kubedroid-gui stop", emptyMap()) }
     }
 
+    private fun queueStop() {
+        cleanupScope.launch { runCatching { runCommand("bash /workspace/.kubedroid/bin/kubedroid-gui stop", emptyMap()) } }
+    }
+
     private fun randomPassword(): String {
         val alphabet = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
         val random = SecureRandom()
         return buildString(8) { repeat(8) { append(alphabet[random.nextInt(alphabet.length)]) } }
     }
 
-    companion object { const val DEFAULT_VNC_PORT = 5901 }
+    private fun redactLog(value: String): String = value.lineSequence()
+        .map { line -> line.replace(Regex("(?i)([A-Z0-9_]*(?:PASSWORD|PASS|TOKEN|SECRET)[A-Z0-9_]*\\s*[=:]\\s*)\\S+"), "${'$'}1[redacted]") }
+        .filter { it.isNotBlank() }
+        .toList()
+        .takeLast(12)
+        .joinToString("\n")
+
+    companion object {
+        const val DEFAULT_VNC_PORT = 5901
+        const val START_TIMEOUT_MILLIS = 20_000L
+    }
 }

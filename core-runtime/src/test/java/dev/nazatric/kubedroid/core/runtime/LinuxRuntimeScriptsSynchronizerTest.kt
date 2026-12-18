@@ -35,6 +35,9 @@ class LinuxRuntimeScriptsSynchronizerTest {
         assertTrue(wrapper.readText().contains("/tmp/kubedroid-agent-install.lock"))
         assertTrue(wrapper.readText().contains("Installing %s..."))
         assertTrue(wrapper.readText().contains("run_npm()"))
+        assertTrue(wrapper.readText().contains("export DISPLAY=:1"))
+        assertTrue(wrapper.readText().contains("export NODE_OPTIONS=--dns-result-order=ipv4first"))
+        assertTrue(wrapper.readText().contains("--no-fund --no-audit --progress=true"))
         assertTrue(wrapper.readText().contains("node /usr/local/lib/node_modules/npm/bin/npm-cli.js"))
         assertTrue(wrapper.readText().contains("chmod 0755 \"/usr/local/bin/${'$'}binary\""))
         assertTrue(bridge.readText().contains("KUBEDROID_MCP_TOKEN"))
@@ -51,6 +54,7 @@ class LinuxRuntimeScriptsSynchronizerTest {
         assertTrue(setup.readText().contains("latest-v22.x"))
         assertTrue(setup.readText().contains("linux-arm64"))
         assertTrue(profile.readText().contains("export HOME=/workspace"))
+        assertTrue(profile.readText().contains("export DISPLAY=:1"))
         assertTrue(rootfs.walkTopDown().none { it.name.endsWith(".tmp") })
     }
 

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -117,16 +118,17 @@ fun ProjectWorkspaceSheet(
                 }
                 Text("Projects", color = colors.textPrimary, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 12.dp))
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = newProjectName,
                     onValueChange = { newProjectName = it },
                     modifier = Modifier.weight(1f),
                     label = { Text("New project") },
                     singleLine = true,
+                    shape = WorkspaceShapes.composer,
                 )
                 Surface(
-                    modifier = Modifier.heightIn(min = 48.dp).tactileClickable(enabled = newProjectName.isNotBlank()) {
+                    modifier = Modifier.width(88.dp).heightIn(min = 52.dp).tactileClickable(enabled = newProjectName.isNotBlank()) {
                         runCatching { workspace.create(newProjectName) }
                             .onSuccess { created -> projects = workspace.projects(); selected = created; files = emptyList(); onProjectSelected(created.name); newProjectName = "" }
                             .onFailure { error = it.message ?: "Could not create project" }
@@ -134,21 +136,22 @@ fun ProjectWorkspaceSheet(
                     color = if (newProjectName.isNotBlank()) colors.accent else colors.surfaceLow,
                     shape = WorkspaceShapes.composer,
                 ) {
-                    Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text("Create", color = if (newProjectName.isNotBlank()) colors.onAccent else colors.textMuted)
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = cloneUrl,
                     onValueChange = { cloneUrl = it },
                     modifier = Modifier.weight(1f),
                     label = { Text("HTTPS repository link") },
                     singleLine = true,
+                    shape = WorkspaceShapes.composer,
                 )
                 Surface(
-                    modifier = Modifier.heightIn(min = 48.dp).tactileClickable(
+                    modifier = Modifier.width(88.dp).heightIn(min = 52.dp).tactileClickable(
                         enabled = !gitWorking && cloneUrl.isNotBlank() && newProjectName.isNotBlank(),
                     ) {
                         val created = runCatching { workspace.create(newProjectName) }.getOrElse {
@@ -172,11 +175,11 @@ fun ProjectWorkspaceSheet(
                             }
                         }
                     }.semantics { contentDescription = "Clone project" },
-                    color = colors.surfaceLow,
+                    color = if (!gitWorking && cloneUrl.isNotBlank() && newProjectName.isNotBlank()) colors.accent else colors.surfaceLow,
                     shape = WorkspaceShapes.composer,
                 ) {
-                    Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-                        Text(if (gitWorking) "Cloning" else "Clone", color = if (!gitWorking && cloneUrl.isNotBlank() && newProjectName.isNotBlank()) colors.textPrimary else colors.textMuted)
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(if (gitWorking) "Cloning" else "Clone", color = if (!gitWorking && cloneUrl.isNotBlank() && newProjectName.isNotBlank()) colors.onAccent else colors.textMuted)
                     }
                 }
             }
@@ -206,6 +209,7 @@ fun ProjectWorkspaceSheet(
                         modifier = Modifier.weight(1f),
                         label = { Text("Linux command") },
                         singleLine = true,
+                        shape = WorkspaceShapes.composer,
                     )
                     TextButton(
                         enabled = !gitWorking && commandText.isNotBlank(),
@@ -262,6 +266,7 @@ fun ProjectWorkspaceSheet(
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text("Commit message") },
                     singleLine = true,
+                    shape = WorkspaceShapes.composer,
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(
@@ -275,8 +280,8 @@ fun ProjectWorkspaceSheet(
                 if (selected!!.isGitRepository) {
                     Text("Worktrees", color = colors.textSecondary, style = MaterialTheme.typography.labelLarge)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(worktreeName, { worktreeName = it.take(48) }, Modifier.weight(1f), label = { Text("Name") }, singleLine = true)
-                        OutlinedTextField(worktreeBranch, { worktreeBranch = it.take(80) }, Modifier.weight(1f), label = { Text("Branch") }, singleLine = true)
+                        OutlinedTextField(worktreeName, { worktreeName = it.take(48) }, Modifier.weight(1f), label = { Text("Name") }, singleLine = true, shape = WorkspaceShapes.composer)
+                        OutlinedTextField(worktreeBranch, { worktreeBranch = it.take(80) }, Modifier.weight(1f), label = { Text("Branch") }, singleLine = true, shape = WorkspaceShapes.composer)
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         TextButton(

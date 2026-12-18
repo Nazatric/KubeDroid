@@ -101,5 +101,5 @@ for line in sys.stdin:
             sys.stdout.write(json.dumps(reply, separators=(",", ":")) + "\n")
             sys.stdout.flush()
 """
-    private const val PROFILE_TEXT = "export HOME=/workspace\nexport TERM=xterm-256color\nexport PS1='~/workspace $ '\ncd /workspace\n"
+    private const val PROFILE_TEXT = "export HOME=/workspace\nexport TERM=xterm-256color\nexport DISPLAY=:1\nexport PS1='~/workspace $ '\ncd /workspace\n"
 }

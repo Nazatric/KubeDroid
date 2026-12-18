@@ -11,6 +11,8 @@ object LinuxSetupScripts {
 
     fun agentWrapperScript(): String = """#!/bin/sh
 set -eu
+export DISPLAY=:1
+export NODE_OPTIONS=--dns-result-order=ipv4first
 action="${'$'}{1:-}"
 agent="${'$'}{2:-}"
 case "${'$'}agent" in
@@ -51,7 +53,7 @@ case "${'$'}action" in
       bash /workspace/.kubedroid/bin/kubedroid-setup-tools
     fi
     printf 'Installing %s...\n' "${'$'}name"
-    run_npm install -g --no-fund --no-audit --loglevel=error "${'$'}package"
+    run_npm install -g --no-fund --no-audit --progress=true "${'$'}package"
     chmod -R a+rX "/usr/local/lib/node_modules/${'$'}package" 2>/dev/null || true
     chmod 0755 "/usr/local/bin/${'$'}binary" 2>/dev/null || true
     printf 'Done! %s is ready.\n' "${'$'}name"
@@ -99,7 +101,8 @@ if [ "${'$'}need_node" -eq 1 ]; then
   expected=${'$'}(printf '%s\n' "${'$'}sums" | awk -v file="${'$'}filename" '${'$'}2 == file { print ${'$'}1; exit }')
   [ -n "${'$'}expected" ] || { echo 'Could not verify the Node.js archive.' >&2; exit 1; }
   archive=/tmp/node.tar.xz
-  curl -fsSL "${'$'}base/${'$'}filename" -o "${'$'}archive"
+  echo "Downloading Node.js ${'$'}filename..."
+  curl -fL --progress-bar "${'$'}base/${'$'}filename" -o "${'$'}archive"
   printf '%s  %s\n' "${'$'}expected" "${'$'}archive" | sha256sum -c -
   echo "Unpacking Node.js..."
   tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 --no-same-owner
@@ -112,7 +115,7 @@ chmod 0755 /usr/local/bin/node /usr/local/bin/npm /usr/local/bin/npx \
 node -v
 node /usr/local/lib/node_modules/npm/bin/npm-cli.js -v
 command -v git >/dev/null && command -v curl >/dev/null && command -v python3 >/dev/null
-echo "Done! Node ${'$'}(node -v) & git are ready."""
+echo "Done! Node ${'$'}(node -v) & git are ready.""""
 
     private val UBUNTU_GUI_SCRIPT = """#!/bin/sh
 set -eu
@@ -150,11 +153,11 @@ case "${'$'}ACTION" in
     x11vnc -storepasswd "${'$'}KUBEDROID_VNC_PASS" /tmp/kubedroid-gui.passwd >/dev/null 2>&1
     chmod 0600 /tmp/kubedroid-gui.passwd
     unset KUBEDROID_VNC_PASS
-    Xvfb :1 -screen 0 "${'$'}{W}x${'$'}{H}x24" -nolisten tcp -ac >/tmp/kubedroid-xvfb.log 2>&1 & XPID=${'$'}!
+    Xvfb :1 -screen 0 "${'$'}{W}x${'$'}{H}x24" -nolisten tcp -ac </dev/null >/tmp/kubedroid-xvfb.log 2>&1 & XPID=${'$'}!
     i=0; while [ ! -S /tmp/.X11-unix/X1 ] && [ "${'$'}i" -lt 50 ]; do sleep 0.1; i=${'$'}((i + 1)); done
     if [ ! -S /tmp/.X11-unix/X1 ]; then kill "${'$'}XPID" 2>/dev/null || true; tail -n 12 /tmp/kubedroid-xvfb.log; exit 1; fi
-    DISPLAY=:1 fluxbox >/tmp/kubedroid-fluxbox.log 2>&1 & FPID=${'$'}!
-    DISPLAY=:1 x11vnc -display :1 -localhost -rfbport "${'$'}PORT" -rfbauth /tmp/kubedroid-gui.passwd -forever -shared -noxdamage -wait 15 -defer 15 >/tmp/kubedroid-x11vnc.log 2>&1 & VPID=${'$'}!
+    DISPLAY=:1 fluxbox </dev/null >/tmp/kubedroid-fluxbox.log 2>&1 & FPID=${'$'}!
+    DISPLAY=:1 x11vnc -display :1 -localhost -rfbport "${'$'}PORT" -rfbauth /tmp/kubedroid-gui.passwd -forever -shared -noxdamage -wait 15 -defer 15 </dev/null >/tmp/kubedroid-x11vnc.log 2>&1 & VPID=${'$'}!
     printf '%s\n%s\n%s\n%s\n' "${'$'}XPID" "${'$'}FPID" "${'$'}VPID" "${'$'}PORT" > /tmp/kubedroid-gui.pids
     unset KUBEDROID_VNC_PASS
     i=0; while [ "${'$'}i" -lt 60 ]; do

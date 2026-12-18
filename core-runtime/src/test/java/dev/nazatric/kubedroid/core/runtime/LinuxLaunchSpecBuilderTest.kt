@@ -23,6 +23,8 @@ class LinuxLaunchSpecBuilderTest {
             assertEquals(tmp.absolutePath, spec.environment["PROOT_TMP_DIR"])
             assertEquals("1", spec.environment["PROOT_NO_SECCOMP"])
             assertEquals(lib.absolutePath, spec.environment["LD_LIBRARY_PATH"])
+            assertEquals(":1", spec.environment["DISPLAY"])
+            assertTrue(spec.args.contains("DISPLAY=:1"))
         } finally { base.deleteRecursively() }
     }
 

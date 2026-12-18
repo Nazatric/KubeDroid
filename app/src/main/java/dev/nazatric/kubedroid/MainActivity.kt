@@ -81,12 +81,11 @@ import dev.chrisbanes.haze.ExperimentalHazeApi
 import dev.chrisbanes.haze.HazeDefaults
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.hazeEffect
-import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import dev.nazatric.kubedroid.agent.mcp.McpServerConfig
 import dev.nazatric.kubedroid.agent.mcp.McpWorkspaceTools
 import dev.nazatric.kubedroid.runtime.service.LoopbackMcpHttpServer
+import dev.nazatric.kubedroid.core.agent.AgentBatchCheckResult
 import dev.nazatric.kubedroid.core.agent.AgentInstallProbe
 import dev.nazatric.kubedroid.core.agent.AgentManager
 import dev.nazatric.kubedroid.agent.acp.AcpConnectionState
@@ -122,6 +121,7 @@ import dev.nazatric.kubedroid.core.ui.tactileClickable
 import dev.nazatric.kubedroid.gui.GuiDesktopController
 import dev.nazatric.kubedroid.gui.ScreenPreview
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicReference
 
@@ -223,6 +223,11 @@ private fun WorkspaceShell(
     val keyboardController = LocalSoftwareKeyboardController.current
     var headerSize by remember { mutableStateOf(IntSize.Zero) }
     var screenFullscreen by remember { mutableStateOf(false) }
+    val preferences = remember(context) { context.getSharedPreferences(PREFERENCES_FILE, 0) }
+    var startDesktopOnLaunch by remember { mutableStateOf(preferences.getBoolean(START_DESKTOP_ON_LAUNCH, false)) }
+    LaunchedEffect(Unit) {
+        if (startDesktopOnLaunch) viewModel.switchMode(WorkspaceMode.Screen)
+    }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val hazeState = rememberHazeState()
     val blurStyle = remember(colors.surface) {
@@ -234,12 +239,15 @@ private fun WorkspaceShell(
     }
     val scope = rememberCoroutineScope()
     val agentManager = remember(scope, commandRunner, state.activeProjectName, linuxState.activeDistro, linuxState.useBasicShell) {
-        AgentManager(scope, AgentInstallProbe { agent ->
-            if (linuxState.useBasicShell || linuxState.activeDistro == null) false
-            else withContext(kotlinx.coroutines.Dispatchers.IO) {
+        AgentManager(scope, AgentInstallProbe {
+            if (linuxState.useBasicShell || linuxState.activeDistro == null) {
+                AgentBatchCheckResult(false, "Linux is not ready")
+            } else withContext(kotlinx.coroutines.Dispatchers.IO) {
                 val directory = state.activeProjectName?.let(projectWorkspace::project)?.directory
                     ?: java.io.File(context.filesDir, "workspace")
-                commandRunner.run("command -v ${agent.binaryName} >/dev/null 2>&1", directory).success
+                val check = "for agent in opencode claude codex gemini; do if command -v \"${'$'}agent\" >/dev/null 2>&1; then printf '%s=1\\n' \"${'$'}agent\"; else printf '%s=0\\n' \"${'$'}agent\"; fi; done"
+                val result = commandRunner.run(check, directory, timeoutSeconds = 8)
+                AgentBatchCheckResult(result.success, result.output)
             }
         })
     }
@@ -249,10 +257,10 @@ private fun WorkspaceShell(
     }
     val guiController = remember(commandRunner, activeChatDirectory) {
         GuiDesktopController(runCommand = { command, environment ->
-            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                val result = commandRunner.run(command, activeChatDirectory, environment)
-                result.success to result.output
+            val result = runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
+                commandRunner.run(command, activeChatDirectory, environment)
             }
+            result.success to result.output
         })
     }
     DisposableEffect(guiController) { onDispose { guiController.close() } }
@@ -328,6 +336,7 @@ private fun WorkspaceShell(
         }
     }
     LaunchedEffect(state.mode) {
+        if (state.mode != WorkspaceMode.Screen) screenFullscreen = false
         if (previousMode == WorkspaceMode.Terminal && state.mode != WorkspaceMode.Terminal) agentManager.refresh()
         previousMode = state.mode
     }
@@ -466,13 +475,11 @@ private fun WorkspaceShell(
                 hazeState = hazeState,
                 blurStyle = blurStyle,
                 onHyperlinkClick = { url -> BrowserHelper.openHttps(context, url) },
-                modifier = Modifier.fillMaxSize().hazeSource(hazeState)
+                modifier = Modifier.fillMaxSize()
                     .padding(top = if (screenFullscreen) 0.dp else with(androidx.compose.ui.platform.LocalDensity.current) { (if (headerSize.height == 0) 100.dp.toPx() else headerSize.height.toFloat()).toDp() + 12.dp }, bottom = if (screenFullscreen) 0.dp else if (state.mode == WorkspaceMode.Chat) 108.dp else 24.dp),
             )
             if (!screenFullscreen) FloatingWorkspaceHeader(
                 mode = state.mode,
-                hazeState = hazeState,
-                blurStyle = blurStyle,
                 onMenu = ::openDrawer,
                 onMode = viewModel::switchMode,
                 modifier = Modifier.align(Alignment.TopCenter).onSizeChanged { headerSize = it },
@@ -491,8 +498,6 @@ private fun WorkspaceShell(
                     },
                     busy = chatState.connection == AcpConnectionState.BUSY,
                     onStop = chatController::cancel,
-                    hazeState = hazeState,
-                    blurStyle = blurStyle,
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }
@@ -576,6 +581,11 @@ private fun WorkspaceShell(
                     else { pendingShellSwitch = "basic"; viewModel.dismissDestination() }
                 },
                 onReset = { viewModel.dismissDestination(); resetLinuxConfirmation = true },
+                startDesktopOnLaunch = startDesktopOnLaunch,
+                onStartDesktopOnLaunchChange = { enabled ->
+                    startDesktopOnLaunch = enabled
+                    preferences.edit().putBoolean(START_DESKTOP_ON_LAUNCH, enabled).apply()
+                },
             )
         }
     }
@@ -626,12 +636,9 @@ private fun WorkspaceShell(
     }
 }
 
-@OptIn(ExperimentalHazeApi::class)
 @Composable
 private fun FloatingWorkspaceHeader(
     mode: WorkspaceMode,
-    hazeState: HazeState,
-    blurStyle: HazeStyle,
     onMenu: () -> Unit,
     onMode: (WorkspaceMode) -> Unit,
     modifier: Modifier = Modifier,
@@ -642,8 +649,7 @@ private fun FloatingWorkspaceHeader(
             .statusBarsPadding()
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .clip(WorkspaceShapes.composer)
-            .hazeEffect(state = hazeState, style = blurStyle)
-            .background(colors.surface.copy(alpha = 0.78f))
+            .background(colors.surface)
             .border(1.dp, colors.borderSubtle, WorkspaceShapes.composer)
             .padding(horizontal = 8.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -800,7 +806,6 @@ private fun WorkspaceContent(
     }
 }
 
-@OptIn(ExperimentalHazeApi::class)
 @Composable
 private fun FloatingCommandDock(
     onSubmit: (String) -> Unit,
@@ -808,8 +813,6 @@ private fun FloatingCommandDock(
     onSlashCommand: (String) -> Unit,
     busy: Boolean,
     onStop: () -> Unit,
-    hazeState: HazeState,
-    blurStyle: HazeStyle,
     modifier: Modifier = Modifier,
 ) {
     val colors = WorkspaceThemeColors
@@ -850,8 +853,7 @@ private fun FloatingCommandDock(
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
                 .clip(WorkspaceShapes.composer)
-                .hazeEffect(state = hazeState, style = blurStyle)
-                .background(colors.surface.copy(alpha = 0.9f))
+                .background(colors.surface)
                 .border(1.dp, colors.borderSubtle, WorkspaceShapes.composer)
                 .padding(start = 6.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1154,3 +1156,4 @@ private fun WorkspaceRuntimeFooter(
 private const val PREFERENCES_FILE = "workspace_preferences"
 private const val NOTIFICATIONS_ASKED = "notifications_permission_requested"
 private const val TOOLS_OFFER_DISMISSED = "linux_tools_offer_dismissed"
+private const val START_DESKTOP_ON_LAUNCH = "start_desktop_on_launch"

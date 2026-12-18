@@ -167,35 +167,52 @@ internal fun McpPluginList(
         tonalElevation = 0.dp,
         shape = WorkspaceShapes.sheet,
     ) {
-        Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Add server", color = colors.textPrimary, style = MaterialTheme.typography.titleLarge)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(ServerKind.WEB to "Web URL", ServerKind.COMMAND to "Command").forEach { (entry, label) ->
-                    Surface(Modifier.weight(1f).heightIn(min = 48.dp).tactileClickable { kind = entry }, color = if (kind == entry) colors.accent else colors.surfaceLow, shape = WorkspaceShapes.pill) {
-                        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(label, color = if (kind == entry) colors.onAccent else colors.textPrimary) }
+        LazyColumn(
+            Modifier.fillMaxWidth().imePadding().padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item { Text("Add server", color = colors.textPrimary, style = MaterialTheme.typography.titleLarge) }
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(Modifier.weight(1f).height(40.dp).tactileClickable { kind = ServerKind.WEB }, color = if (kind == ServerKind.WEB) colors.accent else colors.surfaceLow, shape = WorkspaceShapes.pill) {
+                        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("Web URL", color = if (kind == ServerKind.WEB) colors.onAccent else colors.textPrimary, maxLines = 1, softWrap = false)
+                        }
+                    }
+                    Surface(Modifier.weight(1f).height(40.dp).tactileClickable { kind = ServerKind.COMMAND }, color = if (kind == ServerKind.COMMAND) colors.accent else colors.surfaceLow, shape = WorkspaceShapes.pill) {
+                        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("Command", color = if (kind == ServerKind.COMMAND) colors.onAccent else colors.textPrimary, maxLines = 1, softWrap = false)
+                        }
                     }
                 }
             }
-            OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
-            if (kind == ServerKind.WEB) OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), label = { Text("Web URL") }, singleLine = true)
-            else {
-                OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), label = { Text("Executable") }, singleLine = true)
-                OutlinedTextField(args, { args = it }, Modifier.fillMaxWidth(), label = { Text("Arguments") }, singleLine = true)
-            }
-            Button(
-                onClick = {
-                    val server = if (kind == ServerKind.WEB) McpServerConfig(name.trim(), url = address.trim())
-                    else McpServerConfig(name.trim(), command = address.trim(), args = args.trim().split(Regex("\\s+")).filter(String::isNotBlank))
-                    if (server.name.isNotBlank() && (server.url?.isNotBlank() == true || server.command?.isNotBlank() == true)) {
-                        onChanged(servers.filterNot { it.name == server.name } + server)
-                        name = ""; address = ""; args = ""; showAdd = false
+            item { OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true, shape = WorkspaceShapes.composer) }
+            item {
+                if (kind == ServerKind.WEB) {
+                    OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), label = { Text("Web URL") }, singleLine = true, shape = WorkspaceShapes.composer)
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), label = { Text("Executable") }, singleLine = true, shape = WorkspaceShapes.composer)
+                        OutlinedTextField(args, { args = it }, Modifier.fillMaxWidth(), label = { Text("Arguments") }, singleLine = true, shape = WorkspaceShapes.composer)
                     }
-                },
-                enabled = name.isNotBlank() && address.isNotBlank(),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
-            ) { Text("Add") }
-            Spacer(Modifier.size(12.dp))
+                }
+            }
+            item {
+                Button(
+                    onClick = {
+                        val server = if (kind == ServerKind.WEB) McpServerConfig(name.trim(), url = address.trim())
+                        else McpServerConfig(name.trim(), command = address.trim(), args = args.trim().split(Regex("\\s+")).filter(String::isNotBlank))
+                        if (server.name.isNotBlank() && (server.url?.isNotBlank() == true || server.command?.isNotBlank() == true)) {
+                            onChanged(servers.filterNot { it.name == server.name } + server)
+                            name = ""; address = ""; args = ""; showAdd = false
+                        }
+                    },
+                    enabled = name.isNotBlank() && address.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+                ) { Text("Add") }
+            }
+            item { Spacer(Modifier.size(12.dp)) }
         }
     }
 }
