@@ -2,7 +2,7 @@
 
 ## Current handoff
 
-- **Phase:** Phase 10 was merged by PR #11 into `main` at `9f07ad7c169e9115afd7d010c7844a2f8d069376`; current branch `arena/6c825fae-kubedroid` was fast-forwarded to that commit before Phase 11 work. Phase 11 is implemented on this branch and open as PR #12 against `main`; latest completed required PR checks and signed ARM64 artifact passed in run `50296656010` / associated build run `50296645072`. No real-device checks have been performed. Phase 10 passed CI run `50282679212`, including its design gate, JVM tests, signed ARM64 APK, runtime binary verification, `apksigner verify`, and artifact upload.
+- **Phase:** Phase 10 was merged by PR #11 into `main` at `9f07ad7c169e9115afd7d010c7844a2f8d069376`; current branch `arena/6c825fae-kubedroid` was fast-forwarded to that commit before Phase 11 work. Phase 11 is implemented on this branch and open as PR #12 against `main`; verification record: required PR checks passed in run `50297330112`, with signed ARM64 artifact uploaded by that run. No real-device checks have been performed. Phase 10 passed CI run `50282679212`, including its design gate, JVM tests, signed ARM64 APK, runtime binary verification, `apksigner verify`, and artifact upload.
 - **Phase 4 verification:** PR #5 passed quality and Android CI in run `50059211058`; signed artifact `kubedroid-phase04-arm64-signed-apk` was confirmed uploaded (22,035,317 bytes). No on-device Linux/UI smoke test was run.
 - **Phase 1 status:** merged to `main` by PR #2; its gate passed in run `49892292357`.
 - **Phase 2 status:** merged to `main` by PR #3 at `de54a31`; its `unslop-gate`, JVM tests, signed ARM64 build, signature verification, and artifact upload passed in run `50011298714`.
@@ -139,7 +139,7 @@ WorkspaceTheme(darkTheme = true) {
 - JVM coverage added/updated: Node/helper synchronization and 0755/LF checks; RFB 3.3/3.7/3.8 negotiation, known VNC DES vector, pixel format, pointer/key framing, raw/copy/zlib rectangles and bounds checks; local authenticated fake RFB server; URL policy; port parser; MCP Phone Tool filtering/callbacks; and WorkspaceShellViewModel policy/state tests. Tests use only local fakes and loopback sockets, no external network calls.
 - Key changed paths: `.github/workflows/android-ci.yml`, `app/build.gradle.kts`, `app/src/main/AndroidManifest.xml`, `app/src/main/res/xml/network_security_config.xml`; app `AiToolsMcpPlugins.kt`, `AiToolsSheet.kt`, `ChatPanel.kt`, `ChatSwitcherAction.kt`, `LinuxSettingsSheet.kt`, `MainActivity.kt`, `PhoneToolRuntime.kt`, `PhoneToolsNotifications.kt`, `WorkspaceShellViewModel.kt` and `WorkspaceShellViewModelTest.kt`; core-agent `McpProtocol.kt`, `McpWorkspaceTools.kt`, `WorkspaceStateStore.kt` and `McpProtocolTest.kt`; core-runtime `LinuxRuntimeScriptsSynchronizer.kt`, `LinuxSetupScripts.kt`, `LinuxRuntimeScriptsSynchronizerTest.kt`, `LinuxSetupScriptsTest.kt`; feature-gui build file plus `GuiDesktopController.kt`, `GuiDisplayBackend.kt`, `GuiPortsParser.kt`, `LocalWebPreviewSecurity.kt`, `RfbProtocolCodec.kt`, `RfbVncClient.kt`, `ScreenPreview.kt`, and their JVM tests.
 - Module graph remains seven modules. `:app` depends on `:feature-gui`; `:feature-gui` depends on `:core-ui` and `:core-runtime`; no feature/core module depends on `:app`.
-- PR #12 is open against `main` on branch `arena/6c825fae-kubedroid`. Latest completed required PR checks passed in run `50296656010` (design/code quality and Android unit tests/ARM64 APK). Associated build run `50296645072` passed runtime binary checks and `apksigner verify`, and uploaded signed artifact `kubedroid-phase11-arm64-signed-apk` (artifact ID `17225709686`, 22,447,443 bytes; not expired). No real-device verification has been performed.
+- PR #12 is open against `main` on branch `arena/6c825fae-kubedroid`. Verification run `50297330112` passed both required PR checks (design/code quality and Android unit tests/ARM64 APK), the runtime binary checks, and `apksigner verify`; it uploaded signed artifact `kubedroid-phase11-arm64-signed-apk` (artifact ID `17227397005`, 22,447,457 bytes; not expired). No real-device verification has been performed.
 
 ## Phase checklist
 
@@ -153,7 +153,7 @@ WorkspaceTheme(darkTheme = true) {
 - [x] Phase 8 — Agent interaction and tool contracts; required CI and signed ARM64 artifact verified in run `50233507737` (PR #9 merged).
 - [x] Phase 9 — MCP integrations, device follow-ups, tests, CI and signed ARM64 artifact verified (PR #10 merged).
 - [x] Phase 10 — parallel ACP sessions, isolated Git worktrees, expanded Git review and GitHub PR workflow; PR #11 merged, Actions and signed artifact verified.
-- [x] Phase 11 — Node/npm, Chat, Phone Tools, Linux sheet device fixes and in-app Linux desktop/local web preview; PR #12 open, required checks and signed artifact verified (latest completed PR checks `50296656010`, artifact from run `50296645072`); no real-device verification.
+- [x] Phase 11 — Node/npm, Chat, Phone Tools, Linux sheet device fixes and in-app Linux desktop/local web preview; PR #12 open, required checks and signed artifact verified in PR run `50297330112`; no real-device verification.
 - [ ] Phase 12 — Sandbox feature.
 - [ ] Phase 13 — Security and permissions hardening.
 - [ ] Phase 14 — Polish, accessibility, and performance.
