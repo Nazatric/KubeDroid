@@ -2,7 +2,7 @@
 
 ## Current handoff
 
-- **Phase:** 7 of 15 — PR #7 was merged into `main` at `4bd029a`; working branch `arena/6c825fae-kubedroid` was fast-forwarded and Phase 7 is being implemented. Phase 7 CI, PR #8, and signed ARM64 artifact verification are pending. No on-device smoke test has been performed.
+- **Phase:** Phase 8 implementation and CI/artifact verification are complete; PR #9 is open against `main` and awaiting merge. PR #8 (Phase 7) is merged at `ec13c27`; active branch `arena/6c825fae-kubedroid` is pushed through `df7299c`. Phase 8 run `50233507737` passed both required checks and uploaded a signed ARM64 APK; artifact metadata is recorded below. No on-device smoke test has been performed.
 - **Phase 4 verification:** PR #5 passed quality and Android CI in run `50059211058`; signed artifact `kubedroid-phase04-arm64-signed-apk` was confirmed uploaded (22,035,317 bytes). No on-device Linux/UI smoke test was run.
 - **Phase 1 status:** merged to `main` by PR #2; its gate passed in run `49892292357`.
 - **Phase 2 status:** merged to `main` by PR #3 at `de54a31`; its `unslop-gate`, JVM tests, signed ARM64 build, signature verification, and artifact upload passed in run `50011298714`.
@@ -18,10 +18,10 @@
 ## Module graph
 
 - `:app` — `MainActivity`, `WorkspaceShellViewModel`, Compose shell, compact live ACP Chat, install-gated AI Tools, terminal destination, project/file/Git workflow, GitHub sign-in, and session drawer actions; depends on core modules.
-- `:core-ui` — semantic palettes, Material 3 bridge, typography, shape/motion/tactile tokens, icons, and reusable components.
+- `:core-ui` — semantic palettes, Material 3 bridge, typography, shape/motion/tactile tokens, icons, reusable components, Markdown parsing/rendering, and structured timeline UI; depends on `:core-agent` for serializable timeline contracts.
 - `:core-runtime` — `RuntimeEngine`/`RuntimeStatus`, Phase 2 lifecycle machine, Messenger IPC, wake-lock wrapper and private foreground service, Linux engine selection/launch specs, verified distro manifests, safe extraction, install/reset controller, persistent metadata, Phase 7 setup/wrapper script refresh, ACP stdio process transport, and workspace-only ACP file RPC.
 - `:core-terminal` — Phase 1 `TerminalKeyAction` contract plus termlib 0.4.0 integration, `NativePtyBridge`, `PtyLaunchSpec`, `TerminalSessionController`, `TerminalSessionManager`, color schemes, sticky modifiers, terminal renderer, touch key bar, and browser OAuth URL detection. It depends on `:core-ui` for shared theme tokens.
-- `:core-agent` — workspace/session persistence, secure project/file and Git contracts, provider catalog/probe and encrypted credential-vault abstractions, agent install-state management, and the Phase 7 pure-Kotlin ACP JSON-RPC 2.0 codec/session/reconnect/event contracts.
+- `:core-agent` — workspace/session persistence, secure project/file and Git contracts, provider catalog/probe and encrypted credential-vault abstractions, agent install-state management, ACP JSON-RPC 2.0 codec/session/reconnect/event contracts, and serializable chat timeline models/reducer.
 - `:feature-gui` — reserved Phase 11 feature module.
 - `:feature-sandbox` — reserved Phase 12 feature module.
 
@@ -106,9 +106,9 @@ WorkspaceTheme(darkTheme = true) {
 - All Phase 7 device follow-ups are being carried forward: atomic, executable Linux setup/profile/wrapper synchronization into installed rootfs images before terminal, command-runner, and ACP launches; concise install output; silent startup for install/sign-in commands; stable drawer destinations; one collapsed expandable Tools branch; compact single-open provider Keys accordion; explicit semantic popup/sheet surfaces; and everyday Chat wording.
 - `:core-agent` adds serializable assistant turns, tool-call/diff/plan models, a pure reducer, and backward-compatible chat persistence. ACP model metadata/switching is parsed and delegated only for advertised models; older agents gracefully report unsupported switching.
 - `:core-ui` adds a pure Kotlin streaming-safe Markdown block parser, reuses Phase 5 syntax highlighting, and renders compact threaded thinking/tool/diff/plan rows with copy support. `:app` adds smart bottom-aware chat scroll, agent/model switcher, Terminal action, searchable local/ACP slash-command picker, explicit permission bottom sheet, provider-key accordion, and reusable contextual haptics.
-- `:app` and `:core-runtime` add tests for drawer/tools/destinations, provider accordion, slash actions, model and permission state, timeline reducer and legacy JSON, Markdown block parsing, and rootfs script synchronization/executable output. These edits are uncompiled and unverified; do not treat the tests as passed.
-- App version is `8` / `0.8.0-alpha`. Workflow artifacts are named `kubedroid-phase08-arm64-signed-apk` and `kubedroid-phase08-arm64-debug-apk`. Keep the existing quality gate, JVM tests, runtime binary checks, signing verification, and debug fallback intact.
-- Do not mark Phase 8 complete until all GitHub Actions checks pass and the ARM64 APK artifact has been verified. Push the current branch and open PR #9 against `main` for CI verification.
+- `:app` and `:core-runtime` cover drawer/tools/destinations, provider accordion, slash actions, model and permission state, timeline reducer and legacy JSON, Markdown block parsing, and rootfs script synchronization/executable output. GitHub Actions run `50233507737` passed the design/code-quality gate, JVM tests, runtime preparation, signed ARM64 APK assembly, Linux runtime binary checks, signature verification, and artifact upload; the associated PR quality run `50233514206` passed as well.
+- App version is `8` / `0.8.0-alpha`. Artifact `kubedroid-phase08-arm64-signed-apk` (ID `17198203675`) is present, not expired, 22,259,563 bytes, and expires 2027-01-01. Workflow also preserves `kubedroid-phase08-arm64-debug-apk` as the signing-unavailable fallback.
+- PR #9 is open against `main`: https://github.com/Nazatric/KubeDroid/pull/9. Phase 8 implementation and CI/artifact gate are complete; awaiting merge. No device smoke test has been performed.
 
 ## Phase checklist
 
@@ -119,7 +119,7 @@ WorkspaceTheme(darkTheme = true) {
 - [x] Phase 5 — Secure projects/files, Linux commands, Git/GitHub workflow, device fixes, and signed ARM64 artifact; PR CI run `50105577022` passed.
 - [x] Phase 6 — AI provider foundation, device follow-ups, JVM tests, and signed ARM64 artifact; PR #7 run `50115606081` passed the quality gate, JVM tests, runtime checks, signature verification, and artifact upload.
 - [x] Phase 7 — ACP bridge, Chat UI, device fixes, tests, and signed ARM64 CI/artifact verification (PR #8 merged).
-- [ ] Phase 8 — Agent interaction and tool contracts (implementation in progress; CI/artifact gate pending).
+- [x] Phase 8 — Agent interaction and tool contracts; required CI and signed ARM64 artifact verified in run `50233507737` (PR #9 open, awaiting merge).
 - [ ] Phase 9 — MCP integrations.
 - [ ] Phase 10 — X11/GUI foundations.
 - [ ] Phase 11 — App GUI preview.
