@@ -139,6 +139,7 @@ class GuiDesktopController(
     private fun redactLog(value: String): String = value.lineSequence()
         .map { line -> line.replace(Regex("(?i)([A-Z0-9_]*(?:PASSWORD|PASS|TOKEN|SECRET)[A-Z0-9_]*\\s*[=:]\\s*)\\S+"), "${'$'}1[redacted]") }
         .filter { it.isNotBlank() }
+        .toList()
         .takeLast(12)
         .joinToString("\n")
 
