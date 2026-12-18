@@ -2,7 +2,7 @@
 
 ## Current handoff
 
-- **Phase:** PR #9 (Phase 8) merged into `main` at `552dfd8cf1bb49420f72de4f2bd2dad437ccbeb1`; working branch `arena/6c825fae-kubedroid` was fast-forwarded before Phase 9 work. Phase 9 is at `c468f4d` on the current branch, with PR #10 open against `main`. Required quality and Android CI gates passed in run `50243588986`; signed artifact `kubedroid-phase09-arm64-signed-apk` (ID `17203845301`, 22,291,622 bytes; expires 2027-01-01) was uploaded after signature verification. No on-device smoke test has been performed.
+- **Phase:** PR #9 (Phase 8) merged into `main` at `552dfd8cf1bb49420f72de4f2bd2dad437ccbeb1`; working branch `arena/6c825fae-kubedroid` was fast-forwarded before Phase 9 work. Phase 9 implementation code at `ca84442` passed both required gates in PR run `50244172579`; signed artifact `kubedroid-phase09-arm64-signed-apk` (ID `17204265096`, 22,291,614 bytes; expires 2027-01-01) was uploaded after signature verification. PR #10 is open against `main`. No on-device smoke test has been performed.
 - **Phase 4 verification:** PR #5 passed quality and Android CI in run `50059211058`; signed artifact `kubedroid-phase04-arm64-signed-apk` was confirmed uploaded (22,035,317 bytes). No on-device Linux/UI smoke test was run.
 - **Phase 1 status:** merged to `main` by PR #2; its gate passed in run `49892292357`.
 - **Phase 2 status:** merged to `main` by PR #3 at `de54a31`; its `unslop-gate`, JVM tests, signed ARM64 build, signature verification, and artifact upload passed in run `50011298714`.
@@ -112,7 +112,7 @@ WorkspaceTheme(darkTheme = true) {
 
 ## Phase 9 implementation status (implemented; CI and signed artifact verified)
 
-- PR #9 merged at `552dfd8cf1bb49420f72de4f2bd2dad437ccbeb1`; Phase 9 is on `arena/6c825fae-kubedroid`, and PR #10 is open against `main`. Commit `c468f4d` passed the design/code-quality gate and JVM tests, ARM64 assembly, runtime-content checks, signature verification, and upload in run `50243588986`. An earlier CI attempt hit exit 22 during runtime preparation; rerunning passed. Signed artifact `kubedroid-phase09-arm64-signed-apk` is ID `17203845301`, size 22,291,622 bytes, not expired, and expires 2027-01-01. No on-device smoke test was run.
+- PR #9 merged at `552dfd8cf1bb49420f72de4f2bd2dad437ccbeb1`; Phase 9 is on `arena/6c825fae-kubedroid`, and PR #10 is open against `main`. Implementation code at `ca84442` passed the design/code-quality gate and JVM tests, ARM64 assembly, runtime-content checks, signature verification, and upload in PR run `50244172579`. An earlier CI attempt hit exit 22 during runtime preparation; rerunning passed. Signed artifact `kubedroid-phase09-arm64-signed-apk` is ID `17204265096`, size 22,291,614 bytes, not expired, and expires 2027-01-01. No on-device smoke test was run.
 - App version is `9` / `0.9.0-alpha`. Workflow upload names changed to `kubedroid-phase09-arm64-signed-apk` and `kubedroid-phase09-arm64-debug-apk` without changing signing/build gates.
 - `:core-agent` adds `agent/mcp/McpProtocol.kt`: serializable server/tool configuration, minimal JSON-RPC initialize/ping/tools/list/tools/call, glob allow-list filtering, and configuration JSON codec. Workspace persisted state now stores `mcpServers`. ACP session creation accepts persisted server configs and encodes enabled entries into `session/new`.
 - `:core-runtime` adds `LoopbackMcpHttpServer.kt`, binding to `127.0.0.1` on an ephemeral port with per-start 256-bit bearer token, constant-time token comparison, origin allow-list, request-size limit, and close lifecycle. `MainActivity` starts/closes it and passes a built-in workspace server config to ACP; read-only project list/file/read tools are in `McpWorkspaceTools.kt`. Linux script sync includes a Python stdio-to-HTTP bridge that supplies the bearer token and origin header. Runtime launch/command specs refresh rootfs scripts and copy current agent/MCP scripts into each mounted workspace at `.kubedroid/bin`.
@@ -132,7 +132,7 @@ WorkspaceTheme(darkTheme = true) {
 - [x] Phase 6 — AI provider foundation, device follow-ups, JVM tests, and signed ARM64 artifact; PR #7 run `50115606081` passed the quality gate, JVM tests, runtime checks, signature verification, and artifact upload.
 - [x] Phase 7 — ACP bridge, Chat UI, device fixes, tests, and signed ARM64 CI/artifact verification (PR #8 merged).
 - [x] Phase 8 — Agent interaction and tool contracts; required CI and signed ARM64 artifact verified in run `50233507737` (PR #9 merged).
-- [x] Phase 9 — MCP integrations, device follow-ups, tests, required CI gates, and signed ARM64 artifact verified in run `50243588986` (PR #10 open).
+- [x] Phase 9 — MCP integrations, device follow-ups, tests, required CI gates, and signed ARM64 artifact verified in run `50244172579` (PR #10 open).
 - [ ] Phase 10 — X11/GUI foundations.
 - [ ] Phase 11 — App GUI preview.
 - [ ] Phase 12 — Sandbox feature.
