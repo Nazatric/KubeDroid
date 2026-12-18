@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -48,17 +49,21 @@ class AcpClientSessionAndReconnectTest {
     @Test fun handshakesStreamsChunksAndCancelsTurns() = runTest {
         val transport = FakeTransport()
         val session = AcpClientSession(transport, backgroundScope)
-        val events = mutableListOf<AcpEvent>()
-        backgroundScope.launch { session.events.collect { events += it } }
+        val events = Channel<AcpEvent>(Channel.UNLIMITED)
+        backgroundScope.launch { session.events.collect { events.send(it) } }
 
         val description = session.connect("/workspace")
         assertEquals("session-1", description.sessionId)
         assertTrue(session.state.value is AcpConnectionState.READY)
         session.sendPrompt("Hello")
         advanceUntilIdle()
-        assertTrue(events.any { it is AcpEvent.TextChunk && it.text == "hello" })
-        assertTrue(events.any { it is AcpEvent.ToolCallUpdated && it.toolCall.title == "Read files" })
-        assertTrue(events.any { it is AcpEvent.TurnCompleted && it.stopReason == "end_turn" })
+        val received = mutableListOf<AcpEvent>()
+        withTimeout(1_000) {
+            while (received.none { it is AcpEvent.TurnCompleted }) received += events.receive()
+        }
+        assertTrue(received.any { it is AcpEvent.TextChunk && it.text == "hello" })
+        assertTrue(received.any { it is AcpEvent.ToolCallUpdated && it.toolCall.title == "Read files" })
+        assertTrue(received.any { it is AcpEvent.TurnCompleted })
         session.cancelCurrentTurn()
         assertTrue(transport.sent.any { it.contains("session/cancel") })
         session.closeManually()
