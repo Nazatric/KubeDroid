@@ -25,8 +25,8 @@ internal object ChatAcpStateReducer {
         is AcpEvent.ConnectionStateChanged -> ChatStateUpdate(
             current.copy(
                 connection = event.state,
-                errorMessage = if (event.state == AcpConnectionState.READY) null else current.errorMessage,
-                technicalDetail = if (event.state == AcpConnectionState.READY) null else current.technicalDetail,
+                errorMessage = if (event.state == AcpConnectionState.CONNECTING || event.state == AcpConnectionState.READY) null else current.errorMessage,
+                technicalDetail = if (event.state == AcpConnectionState.CONNECTING || event.state == AcpConnectionState.READY) null else current.technicalDetail,
                 permission = if (event.state is AcpConnectionState.ERROR || event.state == AcpConnectionState.DISCONNECTED) null else current.permission,
             ),
             nextMessageId,
@@ -57,7 +57,7 @@ internal object ChatAcpStateReducer {
             current.copy(permission = ChatPermission(event.requestId, event.title, event.detail, event.options.map { it.optionId to it.name })),
             nextMessageId,
         )
-        is AcpEvent.ErrorOccurred -> ChatStateUpdate(current.copy(errorMessage = event.userMessage, technicalDetail = event.technicalDetail?.take(500)), nextMessageId)
+        is AcpEvent.ErrorOccurred -> ChatStateUpdate(current.copy(errorMessage = event.userMessage, technicalDetail = event.technicalDetail?.take(3_500)), nextMessageId)
         else -> ChatStateUpdate(current, nextMessageId)
     }
 

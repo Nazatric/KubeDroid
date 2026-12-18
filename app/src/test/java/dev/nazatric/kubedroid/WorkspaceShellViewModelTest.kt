@@ -150,7 +150,7 @@ class WorkspaceShellViewModelTest {
 
     @Test fun persistsMcpServerConfigurationAcrossModelRestart() {
         val store = WorkspaceStateStore(temporaryFolder.newFolder("mcp-config"))
-        val config = McpServerConfig("local-tools", command = "mcp-local", args = listOf("--stdio"))
+        val config = McpServerConfig("local-tools", command = "/usr/bin/mcp-local", args = listOf("--stdio"))
         WorkspaceShellViewModel(store = store).setMcpServers(listOf(config))
         assertEquals(listOf(config), WorkspaceShellViewModel(store = store).state.value.mcpServers)
     }
@@ -202,6 +202,46 @@ class WorkspaceShellViewModelTest {
         listOf(WorkspaceMode.Terminal, WorkspaceMode.Screen, WorkspaceMode.Chat).forEach { mode ->
             model.switchMode(mode); assertEquals(mode, model.state.value.mode)
         }
+    }
+
+    @Test fun chatConnectingClearsStaleErrorAndTechnicalDetailsImmediately() {
+        val stale = ChatAgentState(
+            connection = dev.nazatric.kubedroid.agent.acp.AcpConnectionState.ERROR("Could not connect"),
+            errorMessage = "Could not connect",
+            technicalDetail = "-32602 Invalid params",
+        )
+        val connecting = ChatAgentUiPolicy.beginConnecting(stale)
+        assertEquals(dev.nazatric.kubedroid.agent.acp.AcpConnectionState.CONNECTING, connecting.connection)
+        assertNull(connecting.errorMessage)
+        assertNull(connecting.technicalDetail)
+    }
+
+    @Test fun devToolsBannerHidesAfterDetectionOrTap() {
+        val model = WorkspaceShellViewModel()
+        assertFalse(model.state.value.shouldShowInstallToolsOffer)
+        model.setHasDevTools(false)
+        assertTrue(model.state.value.shouldShowInstallToolsOffer)
+        model.dismissInstallToolsOffer()
+        assertFalse(model.state.value.shouldShowInstallToolsOffer)
+        model.setHasDevTools(true)
+        assertFalse(model.state.value.shouldShowInstallToolsOffer)
+        model.setHasDevTools(null)
+        model.setHasDevTools(false)
+        assertTrue(model.state.value.shouldShowInstallToolsOffer)
+    }
+
+    @Test fun changingWorkspaceTabsAndAiToolsNeverRestartsTheLiveTerminal() {
+        val sessions = RecordingTerminalSessionDisposer()
+        val model = WorkspaceShellViewModel(terminalSessions = sessions)
+        model.switchMode(WorkspaceMode.Terminal)
+        model.switchMode(WorkspaceMode.Chat)
+        model.switchMode(WorkspaceMode.Screen)
+        model.openAiTools()
+        model.dismissDestination()
+        model.switchMode(WorkspaceMode.Terminal)
+        assertEquals(0, sessions.restartCalls)
+        model.restartTerminalForShellChange()
+        assertEquals(1, sessions.restartCalls)
     }
 
     @Test fun leavingScreenExitsFullscreenAndKeepsWebAddressEditable() {
@@ -284,7 +324,9 @@ class WorkspaceShellViewModelTest {
 
     private class RecordingTerminalSessionDisposer : TerminalSessionDisposer {
         val closed = mutableListOf<String>()
+        var restartCalls = 0
         override fun closeSession(sessionId: String) { closed += sessionId }
+        override fun restartAll() { restartCalls++ }
     }
 
     private class RecordingRuntimeController : RuntimeController {

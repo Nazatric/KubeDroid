@@ -16,7 +16,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -79,6 +81,7 @@ internal fun ChatPanel(
     var parallelOpen by remember { mutableStateOf(false) }
     var parallelPrompt by remember { mutableStateOf("") }
     var selectedParallelId by remember { mutableStateOf<String?>(null) }
+    var detailsExpanded by remember(chatState.agentId) { mutableStateOf(false) }
     LaunchedEffect(parallelSessionIds) { selectedParallelId = parallelSessionIds.lastOrNull() }
     val messageListState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
@@ -99,13 +102,14 @@ internal fun ChatPanel(
         if (chatState.errorMessage != null || chatState.permission != null) haptics.attention()
     }
 
-    Column(modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 10.dp)) {
+    Column(modifier.fillMaxSize().padding(horizontal = 18.dp)) {
         if (installedChatAgents.isNotEmpty()) StatusSwitcherPill(
             state = chatState.connection,
             title = selectedAgent.name,
             modelName = chatState.availableModels.firstOrNull { it.id == chatState.currentModelId }?.let { it.name ?: it.id } ?: chatState.currentModelId,
             onClick = { switcherOpen = true },
         )
+        val connecting = chatState.connection == AcpConnectionState.CONNECTING || chatState.connection == AcpConnectionState.RECONNECTING
         when {
             !canUseChat -> Column(
                 Modifier.fillMaxWidth().weight(1f), horizontalAlignment = Alignment.CenterHorizontally,
@@ -128,17 +132,28 @@ internal fun ChatPanel(
                     colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
                 ) { Text("Open AI Tools") }
             }
+            chatState.messages.isEmpty() && connecting -> ChatConnectingIndicator(Modifier.fillMaxWidth().weight(1f))
+            chatState.messages.isEmpty() && chatState.errorMessage != null -> Box(
+                Modifier.fillMaxWidth().weight(1f),
+                contentAlignment = Alignment.Center,
+            ) {
+                ChatConnectionErrorCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    details = chatState.technicalDetail.orEmpty(),
+                    expanded = detailsExpanded,
+                    onDetails = { detailsExpanded = !detailsExpanded },
+                    onRetry = onConnect,
+                    onOpenTerminal = onOpenTerminal,
+                )
+            }
             chatState.messages.isEmpty() -> Column(
                 Modifier.fillMaxWidth().weight(1f), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Text(if (chatState.errorMessage != null) "Could not connect" else "Start a conversation", color = colors.textPrimary, style = MaterialTheme.typography.titleMedium)
-                Text(chatState.technicalDetail ?: "Your messages will show here.", Modifier.padding(top = 6.dp), color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
-                if (chatState.connection == AcpConnectionState.DISCONNECTED || chatState.connection is AcpConnectionState.ERROR) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = onConnect, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (chatState.connection is AcpConnectionState.ERROR) "Reconnect" else "Connect") }
-                        if (chatState.connection is AcpConnectionState.ERROR) TextButton(onClick = onOpenTerminal, modifier = Modifier.heightIn(min = 48.dp)) { Text("Open Terminal") }
-                    }
+                Text("Start a conversation", color = colors.textPrimary, style = MaterialTheme.typography.titleMedium)
+                Text("Your messages will show here.", Modifier.padding(top = 6.dp), color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
+                if (chatState.connection == AcpConnectionState.DISCONNECTED) {
+                    TextButton(onClick = onConnect, modifier = Modifier.heightIn(min = 48.dp)) { Text("Connect") }
                 }
             }
             else -> Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -166,18 +181,20 @@ internal fun ChatPanel(
                 ) {
                     Box(contentAlignment = Alignment.Center) { WorkspaceIconView(WorkspaceIcons.ArrowDown, "Jump to latest message") }
                 }
+                if (connecting) ChatConnectingIndicator(Modifier.align(Alignment.TopCenter).padding(top = 8.dp))
             }
         }
-        if (chatState.errorMessage != null && chatState.messages.isNotEmpty() && installedChatAgents.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(chatState.errorMessage ?: "Connection lost", color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
-                    chatState.technicalDetail?.let { Text(it, color = colors.textMuted, style = MaterialTheme.typography.labelSmall, maxLines = 2) }
-                }
-                TextButton(onClick = onOpenTerminal, modifier = Modifier.heightIn(min = 48.dp)) { Text("Terminal") }
-                TextButton(onClick = onConnect, modifier = Modifier.heightIn(min = 48.dp)) { Text("Reconnect") }
-            }
+        if (chatState.errorMessage != null && chatState.messages.isNotEmpty() && installedChatAgents.isNotEmpty() && !connecting) {
+            ChatConnectionErrorCard(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                details = chatState.technicalDetail.orEmpty(),
+                expanded = detailsExpanded,
+                onDetails = { detailsExpanded = !detailsExpanded },
+                onRetry = onConnect,
+                onOpenTerminal = onOpenTerminal,
+            )
         }
+
     }
 
     if (switcherOpen && chatState.permission == null) {
@@ -203,8 +220,12 @@ internal fun ChatPanel(
                         Text("Install OpenCode or Gemini to chat here.", color = colors.textSecondary)
                         SwitcherActionRow("Open AI Tools", WorkspaceIcons.Plug) { switcherOpen = false; onOpenAiTools() }
                     }
-                    if (installedChatAgents.isNotEmpty() && (chatState.connection == AcpConnectionState.DISCONNECTED || chatState.connection is AcpConnectionState.ERROR)) {
-                        SwitcherActionRow("Reconnect", WorkspaceIcons.ArrowClockwise) { switcherOpen = false; onConnect() }
+                    if (installedChatAgents.isNotEmpty() && (chatState.connection == AcpConnectionState.DISCONNECTED || chatState.connection is AcpConnectionState.ERROR || chatState.connection == AcpConnectionState.CONNECTING || chatState.connection == AcpConnectionState.RECONNECTING)) {
+                        SwitcherActionRow(
+                            "Reconnect",
+                            WorkspaceIcons.ArrowClockwise,
+                            enabled = chatState.connection != AcpConnectionState.CONNECTING && chatState.connection != AcpConnectionState.RECONNECTING,
+                        ) { switcherOpen = false; onConnect() }
                     }
                     SwitcherActionRow(if (parallelSessionIds.isEmpty()) "Other sessions" else "Other sessions (${parallelSessionIds.size})", WorkspaceIcons.ChatsTeardrop) {
                         switcherOpen = false; parallelOpen = true
@@ -347,6 +368,63 @@ private fun StatusSwitcherPill(
         modelName?.let { Text("· $it", Modifier.weight(1f), color = colors.textMuted, style = MaterialTheme.typography.labelSmall, maxLines = 1) }
         if (modelName == null) Spacer(Modifier.weight(1f))
         WorkspaceIconView(WorkspaceIcons.CaretDown, "Choose agent or model", size = 18.dp)
+    }
+}
+
+@Composable
+private fun ChatConnectingIndicator(modifier: Modifier = Modifier) {
+    val colors = WorkspaceThemeColors
+    Row(modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
+        CircularProgressIndicator(Modifier.size(18.dp), color = colors.accent, strokeWidth = 2.dp)
+        Text("Connecting...", color = colors.textSecondary, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun ChatConnectionErrorCard(
+    modifier: Modifier,
+    details: String,
+    expanded: Boolean,
+    onDetails: () -> Unit,
+    onRetry: () -> Unit,
+    onOpenTerminal: () -> Unit,
+) {
+    val colors = WorkspaceThemeColors
+    Surface(
+        modifier = modifier,
+        color = colors.surface,
+        shape = WorkspaceShapes.panel,
+        border = androidx.compose.foundation.BorderStroke(1.dp, colors.danger),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                WorkspaceIconView(WorkspaceIcons.WarningCircle, "Connection error", tint = colors.danger)
+                Text("Could not connect", color = colors.textPrimary, style = MaterialTheme.typography.titleSmall)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onRetry,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+                ) { Text("Retry") }
+                OutlinedButton(
+                    onClick = onOpenTerminal,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.borderSubtle),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textPrimary),
+                ) { Text("Open Terminal", maxLines = 1, softWrap = false) }
+            }
+            TextButton(onClick = onDetails, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(if (expanded) "Hide details" else "Details")
+            }
+            if (expanded) Text(
+                details.ifBlank { "No diagnostic details." },
+                color = colors.textMuted,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 8,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

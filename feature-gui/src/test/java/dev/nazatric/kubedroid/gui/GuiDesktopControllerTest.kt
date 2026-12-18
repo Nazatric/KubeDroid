@@ -16,6 +16,7 @@ class GuiDesktopControllerTest {
                 when {
                     command.endsWith(" stop") -> true to "STOPPED"
                     command.endsWith(" status") -> true to "INSTALLED\nSTOPPED"
+                    command.startsWith("for log in") -> true to "xvfb tail\nx11vnc tail"
                     else -> { delay(500); true to "READY 5901" }
                 }
             },
@@ -23,8 +24,10 @@ class GuiDesktopControllerTest {
         )
         val result = controller.start(768, 1024)
         assertFalse(result.isSuccess)
-        assertTrue(result.exceptionOrNull()?.message?.contains("Try again") == true)
-        assertTrue(controller.lastStartLog().contains("20 seconds"))
+        assertEquals("Desktop took too long to start", result.exceptionOrNull()?.message)
+        assertTrue(controller.lastStartLog().contains("Desktop took too long to start"))
+        assertTrue(controller.lastStartLog().contains("xvfb tail"))
+        assertTrue(controller.lastStartLog().contains("x11vnc tail"))
         controller.close()
         assertEquals(20_000L, GuiDesktopController.START_TIMEOUT_MILLIS)
     }
@@ -76,6 +79,31 @@ class GuiDesktopControllerTest {
         assertTrue(result.exceptionOrNull()?.message?.contains("Try again") == true)
         assertFalse(controller.lastStartLog().contains("private-value"))
         assertTrue(controller.lastStartLog().contains("[redacted]"))
+        controller.close()
+    }
+
+    @Test fun refreshStatusKeepsVerifiedInstallAcrossTransientTabChecks() = runBlocking {
+        var success = true
+        var throwStatus = false
+        var output = "INSTALLED\nRUNNING 5901"
+        val controller = GuiDesktopController(runCommand = { command, _ ->
+            if (command.endsWith(" status")) {
+                if (throwStatus) error("offline") else success to output
+            } else true to "STOPPED"
+        })
+        assertTrue(controller.refreshStatus().installed)
+        success = false
+        output = ""
+        val cached = controller.refreshStatus()
+        assertTrue(cached.installed)
+        assertTrue(cached.running)
+        assertEquals(5901, cached.port ?: -1)
+        throwStatus = true
+        assertTrue(controller.refreshStatus().running)
+        throwStatus = false
+        success = true
+        output = "NOT_INSTALLED\nSTOPPED"
+        assertFalse(controller.refreshStatus().installed)
         controller.close()
     }
 

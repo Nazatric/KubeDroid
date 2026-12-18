@@ -123,19 +123,17 @@ jobs:
         if: steps.signing.outputs.available == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: kubedroid-phase11-5-arm64-signed-apk
+          name: kubedroid-phase11-6-arm64-signed-apk
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 14
-      - name: Assemble ARM64 debug fallback
-        if: steps.signing.outputs.available != 'true'
+      - name: Assemble ARM64 debug APK
         run: |
           set +e
           gradle assembleDebug --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/gradle-debug.log"
           exit_code=${PIPESTATUS[0]}
           exit "$exit_code"
       - name: Verify Linux runtime files in debug APK
-        if: steps.signing.outputs.available != 'true'
         shell: bash
         run: |
           apk="app/build/outputs/apk/debug/app-debug.apk"
@@ -149,11 +147,18 @@ jobs:
           unzip -l "$apk" | grep -F 'lib/arm64-v8a/libkubedroid_pty.so'
           unzip -l "$apk" | grep -F 'assets/third-party/proot/COPYING'
           unzip -l "$apk" | grep -F 'assets/third-party/shroot/LICENSE'
-      - name: Upload debug fallback APK
-        if: steps.signing.outputs.available != 'true'
+      - name: Verify debug APK signature
+        shell: bash
+        run: |
+          apk="app/build/outputs/apk/debug/app-debug.apk"
+          apksigner="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner -print | sort -V | tail -n 1)"
+          test -n "$apksigner"
+          test -f "$apk"
+          "$apksigner" verify --verbose --print-certs "$apk"
+      - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: kubedroid-phase11-5-arm64-debug-apk
+          name: kubedroid-phase11-6-arm64-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14

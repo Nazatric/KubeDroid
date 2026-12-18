@@ -34,6 +34,7 @@ class AcpClientSession(
     private val requestIds = AtomicLong(1)
     private val pending = ConcurrentHashMap<String, CompletableDeferred<AcpInboundFrame.Response>>()
     private val permissionIds = ConcurrentHashMap<String, kotlinx.serialization.json.JsonElement>()
+    private val handshakeDiagnostics = mutableListOf<String>()
     private var readerJob: Job? = null
     @Volatile private var sessionId: String? = null
     @Volatile private var availableModelIds: Set<String> = emptySet()
@@ -42,18 +43,25 @@ class AcpClientSession(
     suspend fun connect(cwd: String, mcpServers: List<McpServerConfig> = emptyList()): AcpSessionDescription {
         manuallyClosed = false
         updateState(AcpConnectionState.CONNECTING)
+        handshakeDiagnostics.clear()
         readerJob = scope.launch { readIncoming() }
         try {
-            val initialized = requireResult(request("initialize", codec.encodeInitialize(nextId()))).jsonObjectOrNull()
+            val initialized = requestResult("initialize", codec.encodeInitialize(nextId())).jsonObjectOrNull()
             val info = initialized?.get("serverInfo") ?: initialized?.get("agentInfo")
-            mutableEvents.emit(
-                AcpEvent.Initialized(
-                    agentName = info?.jsonObjectOrNull()?.string("name"),
-                    agentVersion = info?.jsonObjectOrNull()?.string("version"),
-                    protocolVersion = initialized?.int("protocolVersion") ?: 1,
-                ),
-            )
-            val created = requireResult(request("session/new", codec.encodeSessionNew(nextId(), cwd, mcpServers)))
+            mutableEvents.emit(AcpEvent.Initialized(
+                agentName = info?.jsonObjectOrNull()?.string("name"),
+                agentVersion = info?.jsonObjectOrNull()?.string("version"),
+                protocolVersion = initialized?.int("protocolVersion") ?: 1,
+            ))
+            val created = try {
+                requestResult("session/new", codec.encodeSessionNew(nextId(), cwd, mcpServers))
+            } catch (timeout: TimeoutCancellationException) {
+                if (mcpServers.none { it.enabled }) throw timeout
+                requestResult("session/new", codec.encodeSessionNew(nextId(), cwd, emptyList()))
+            } catch (failure: Exception) {
+                if (failure is CancellationException || mcpServers.none { it.enabled }) throw failure
+                requestResult("session/new", codec.encodeSessionNew(nextId(), cwd, emptyList()))
+            }
             val description = codec.parseSessionDescription(created)
                 ?: error("The agent did not create a session")
             sessionId = description.sessionId
@@ -68,13 +76,15 @@ class AcpClientSession(
             ))
             return description
         } catch (timeout: TimeoutCancellationException) {
-            fail("The agent took too long to respond", "ACP handshake timed out")
-            throw IllegalStateException("ACP handshake timed out", timeout)
+            val detail = diagnosticText("Handshake timed out")
+            fail("The agent took too long to respond", detail)
+            throw IllegalStateException(detail, timeout)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            fail("Could not connect to this agent", failure.message)
-            throw failure
+            val detail = diagnosticText(failure.message ?: "Handshake failed")
+            fail("Could not connect to this agent", detail)
+            throw IllegalStateException(detail, failure)
         }
     }
 
@@ -114,7 +124,7 @@ class AcpClientSession(
         val response = request("session/set_model", codec.encodeSessionSetModel(nextId(), currentSession, modelId))
         val error = response.error
         if (error?.code == -32601) return false
-        if (error != null) throw IllegalStateException("${error.code}: ${error.message}")
+        if (error != null) throw IllegalStateException(redactedError(error))
         mutableEvents.emit(AcpEvent.ModelChanged(modelId))
         return true
     }
@@ -178,10 +188,48 @@ class AcpClientSession(
         transport.sendLine(encoded)
     }
 
-    private fun requireResult(response: AcpInboundFrame.Response): kotlinx.serialization.json.JsonElement {
-        response.error?.let { throw IllegalStateException("${it.code}: ${it.message}") }
+    private suspend fun requestResult(method: String, frame: String): kotlinx.serialization.json.JsonElement {
+        val response = try {
+            request(method, frame)
+        } catch (timeout: TimeoutCancellationException) {
+            handshakeDiagnostics += diagnostic(method, codec.redactedRequestShape(frame), "Timed out")
+            throw timeout
+        }
+        response.error?.let { error ->
+            val errorDetail = buildString {
+                append("{ code: ${error.code}, message: \"${codec.redactText(error.message)}\"")
+                error.data?.let { append(", data: ${codec.redactedJson(it)}") }
+                append(" }")
+            }
+            val detail = diagnostic(method, codec.redactedRequestShape(frame), errorDetail)
+            handshakeDiagnostics += detail
+            throw IllegalStateException(detail)
+        }
         return response.result ?: JsonNull
     }
+
+    private fun requireResult(response: AcpInboundFrame.Response): kotlinx.serialization.json.JsonElement {
+        response.error?.let { throw IllegalStateException(redactedError(it)) }
+        return response.result ?: JsonNull
+    }
+
+    private fun redactedError(error: AcpRpcError): String = buildString {
+        append("${error.code}: ${codec.redactText(error.message)}")
+        error.data?.let { append("; data: ").append(codec.redactedJson(it)) }
+    }.take(MAX_DIAGNOSTIC_LENGTH)
+
+    private fun diagnostic(method: String, params: String, error: String): String = buildString {
+        append("method: ").append(method).append('\n')
+        append("outgoing: ").append(params).append('\n')
+        append("error: ").append(error).append('\n')
+        val stderr = transport.stderrTail(8)
+        append("stderr:")
+        if (stderr.isEmpty()) append(" (empty)") else stderr.forEach { append("\n").append(codec.redactText(it)) }
+    }.take(MAX_DIAGNOSTIC_LENGTH)
+
+    private fun diagnosticText(fallback: String): String =
+        (handshakeDiagnostics.takeIf { it.isNotEmpty() }?.joinToString("\n--- retry ---\n") ?: codec.redactText(fallback))
+            .take(MAX_DIAGNOSTIC_LENGTH)
 
     private suspend fun fail(userMessage: String, technicalDetail: String?) {
         updateState(AcpConnectionState.ERROR(userMessage))
@@ -200,6 +248,8 @@ class AcpClientSession(
         return codec.idKey(frame.id)
     }
 }
+
+private const val MAX_DIAGNOSTIC_LENGTH = 3_500
 
 private fun kotlinx.serialization.json.JsonElement.jsonObjectOrNull() = this as? kotlinx.serialization.json.JsonObject
 private fun kotlinx.serialization.json.JsonObject.string(key: String) = this[key]?.let { (it as? JsonPrimitive)?.content }

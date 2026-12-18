@@ -62,7 +62,7 @@ class AcpJsonRpcCodec(
         } else AcpInboundFrame.IgnoredNonJsonLine(rawLine)
     }
 
-    fun encodeInitialize(id: Long, clientName: String = "KubeDroid", clientVersion: String = "0.9.0-alpha"): String =
+    fun encodeInitialize(id: Long, clientName: String = "KubeDroid", clientVersion: String = "0.11.2-alpha"): String =
         encodeRequest(
             id,
             "initialize",
@@ -79,20 +79,79 @@ class AcpJsonRpcCodec(
         id,
         "session/new",
         buildJsonObject {
-            put("cwd", cwd)
+            put("cwd", normalizeWorkspaceCwd(cwd))
             put("mcpServers", buildJsonArray {
                 mcpServers.filter { it.enabled }.forEach { server ->
                     add(buildJsonObject {
                         put("name", server.name)
-                        server.command?.let { put("command", it) }
-                        if (server.args.isNotEmpty()) put("args", buildJsonArray { server.args.forEach { add(JsonPrimitive(it)) } })
-                        if (server.env.isNotEmpty()) put("env", buildJsonObject { server.env.forEach { (key, value) -> put(key, value) } })
-                        server.url?.let { put("url", it) }
+                        if (server.url != null) {
+                            put("type", "http")
+                            put("url", server.url)
+                            put("headers", buildJsonArray {
+                                server.headers.forEach { (name, value) ->
+                                    add(buildJsonObject { put("name", name); put("value", value) })
+                                }
+                            })
+                        } else {
+                            val command = server.command.orEmpty()
+                            require(command.isNotBlank()) { "MCP command is required" }
+                            if (command.startsWith('/')) put("command", command) else put("command", "/usr/bin/env")
+                            put("args", buildJsonArray {
+                                if (!command.startsWith('/')) add(JsonPrimitive(command))
+                                server.args.forEach { add(JsonPrimitive(it)) }
+                            })
+                            put("env", buildJsonArray {
+                                server.env.forEach { (name, value) ->
+                                    add(buildJsonObject { put("name", name); put("value", value) })
+                                }
+                            })
+                        }
                     })
                 }
             })
         },
     )
+
+    fun redactedRequestShape(frame: String): String {
+        val root = runCatching { json.parseToJsonElement(frame).jsonObject }.getOrNull() ?: return "<invalid JSON-RPC frame>"
+        val method = root.string("method") ?: "unknown"
+        val params = root["params"] ?: JsonObject(emptyMap())
+        return "$method params=${encodeRaw(redactElement(params))}"
+    }
+
+    fun redactedJson(element: JsonElement): String = encodeRaw(redactElement(element))
+
+    fun redactText(value: String): String = value
+        .replace(
+            Regex("""(?i)(["']?(?:authorization|auth|password|token|secret|api[_-]?key)["']?\s*[:=]\s*["']?)(?:bearer\s+)?[^,\s"'}]+"""),
+            "${'$'}1[redacted]",
+        )
+
+    fun normalizeWorkspaceCwd(cwd: String): String {
+        require(cwd.startsWith("/workspace") && (cwd == "/workspace" || cwd.startsWith("/workspace/"))) {
+            "ACP working directory must be inside /workspace"
+        }
+        require(!cwd.endsWith('/') && !cwd.contains("//") && cwd.split('/').none { it == "." || it == ".." }) {
+            "ACP working directory must be normalized"
+        }
+        return cwd
+    }
+
+    private fun redactElement(element: JsonElement): JsonElement = when (element) {
+        is JsonObject -> {
+            val namedSensitiveValue = element.string("name")?.contains(Regex("(?i)(password|token|secret|api.?key|authorization)")) == true
+            buildJsonObject {
+                element.forEach { (childKey, child) ->
+                    val sensitive = childKey.contains(Regex("(?i)(password|token|secret|api.?key|authorization)")) ||
+                        (namedSensitiveValue && childKey == "value")
+                    put(childKey, if (sensitive) JsonPrimitive("[redacted]") else redactElement(child))
+                }
+            }
+        }
+        is JsonArray -> JsonArray(element.map(::redactElement))
+        is JsonPrimitive -> if (element.isString) JsonPrimitive(redactText(element.content)) else element
+        else -> element
+    }
 
     fun encodeSessionPrompt(id: Long, sessionId: String, text: String): String = encodeRequest(
         id,

@@ -26,6 +26,7 @@ class AcpBridgeSupervisor(
     private val pause: suspend (Long) -> Unit = { delay(it) },
     private val responseTimeoutMillis: Long = 45_000,
     private val mcpServers: () -> List<McpServerConfig> = { emptyList() },
+    private val handshakeRecovery: suspend (AcpAgentCapability, String) -> Boolean = { _, _ -> false },
 ) : AutoCloseable {
     private val mutableState = MutableStateFlow<AcpConnectionState>(AcpConnectionState.DISCONNECTED)
     val state = mutableState.asStateFlow()
@@ -39,6 +40,7 @@ class AcpBridgeSupervisor(
     private var reconnectJob: Job? = null
     private var eventJob: Job? = null
     @Volatile private var generation = 0L
+    @Volatile private var connectedGeneration = -1L
 
     suspend fun connect(agent: AcpAgentCapability, cwd: String, protocolCwd: String = cwd) {
         require(agent.supportsAcp) { "This agent uses Terminal mode" }
@@ -52,13 +54,7 @@ class AcpBridgeSupervisor(
         manuallyDisconnected = false
         mutableState.value = AcpConnectionState.CONNECTING
         publishState(AcpConnectionState.CONNECTING)
-        try {
-            establish(agent, cwd, protocolCwd, selectedGeneration)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            setError("Could not connect to this agent", failure.message)
-        }
+        establishWithRecovery(agent, cwd, protocolCwd, selectedGeneration)
     }
 
     suspend fun reconnect() {
@@ -71,9 +67,7 @@ class AcpBridgeSupervisor(
         current?.closeManually()
         manuallyDisconnected = false
         publishState(AcpConnectionState.CONNECTING)
-        try { establish(agent, cwd, protocolCwd, selectedGeneration) }
-        catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { setError("Could not connect to this agent", failure.message) }
+        establishWithRecovery(agent, cwd, protocolCwd, selectedGeneration)
     }
 
     suspend fun sendPrompt(text: String) = requireNotNull(current) { "Agent is not connected" }.sendPrompt(text)
@@ -94,8 +88,51 @@ class AcpBridgeSupervisor(
 
     override fun close() = disconnect()
 
+    private suspend fun establishWithRecovery(
+        agent: AcpAgentCapability,
+        cwd: String,
+        protocolCwd: String,
+        selectedGeneration: Long,
+    ) {
+        try {
+            establish(agent, cwd, protocolCwd, selectedGeneration)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            val repaired = try {
+                handshakeRecovery(agent, cwd)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+            if (selectedGeneration != generation || manuallyDisconnected) return
+            if (!repaired) {
+                setError("Could not connect to this agent", failure.message)
+                return
+            }
+            current?.closeManually()
+            current = null
+            publishState(AcpConnectionState.CONNECTING)
+            try {
+                establish(agent, cwd, protocolCwd, selectedGeneration)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (retryFailure: Exception) {
+                if (selectedGeneration == generation && !manuallyDisconnected) {
+                    setError("Could not connect to this agent", retryFailure.message ?: failure.message)
+                }
+            }
+        }
+    }
+
     private suspend fun establish(agent: AcpAgentCapability, cwd: String, protocolCwd: String, selectedGeneration: Long) {
+        if (selectedGeneration != generation || manuallyDisconnected) return
         val transport = transportFactory.create(agent, cwd)
+        if (selectedGeneration != generation || manuallyDisconnected) {
+            transport.close()
+            return
+        }
         val session = AcpClientSession(transport, scope, requestHandler, codec, responseTimeoutMillis)
         current = session
         eventJob?.cancel()
@@ -108,13 +145,25 @@ class AcpBridgeSupervisor(
                     if (event.state != AcpConnectionState.DISCONNECTED || manuallyDisconnected) {
                         mutableState.value = event.state
                     }
-                    if (event.state is AcpConnectionState.ERROR && !manuallyDisconnected) {
+                    if (event.state is AcpConnectionState.ERROR && !manuallyDisconnected && selectedGeneration == connectedGeneration) {
                         scheduleReconnect(selectedGeneration)
                     }
                 }
             }
         }
-        session.connect(protocolCwd, mcpServers())
+        var connected = false
+        try {
+            session.connect(protocolCwd, mcpServers())
+            if (selectedGeneration == generation && !manuallyDisconnected) {
+                connected = true
+                connectedGeneration = selectedGeneration
+            }
+        } finally {
+            if (!connected) {
+                session.closeManually()
+                if (current === session) current = null
+            }
+        }
     }
 
     private fun scheduleReconnect(selectedGeneration: Long) {
