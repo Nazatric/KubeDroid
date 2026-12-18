@@ -28,6 +28,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +48,7 @@ import dev.nazatric.kubedroid.core.ui.WorkspaceShapes
 import dev.nazatric.kubedroid.core.ui.WorkspaceThemeColors
 import dev.nazatric.kubedroid.core.ui.rememberWorkspaceHaptics
 import dev.nazatric.kubedroid.core.ui.tactileClickable
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -68,6 +70,7 @@ internal fun ChatPanel(
     val haptics = rememberWorkspaceHaptics()
     var switcherOpen by remember { mutableStateOf(false) }
     val messageListState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
     val atBottom by remember {
         derivedStateOf {
             val lastVisible = messageListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
@@ -138,7 +141,9 @@ internal fun ChatPanel(
                 }
                 if (!atBottom) Surface(
                     Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp).size(48.dp)
-                        .tactileClickable(onClick = { if (chatState.messages.isNotEmpty()) messageListState.animateScrollToItem(chatState.messages.lastIndex) })
+                        .tactileClickable(onClick = {
+                            if (chatState.messages.isNotEmpty()) coroutineScope.launch { messageListState.animateScrollToItem(chatState.messages.lastIndex) }
+                        })
                         .semantics { contentDescription = "Jump to latest message" },
                     color = colors.surfaceRaised,
                     shape = WorkspaceShapes.pill,

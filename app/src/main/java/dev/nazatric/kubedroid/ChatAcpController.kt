@@ -72,7 +72,7 @@ internal class ChatAcpController(
     private val activeDirectory: () -> File,
     initialMessages: List<WorkspaceMessage> = emptyList(),
 ) {
-    private val mutableState = MutableStateFlow(ChatAgentState(messages = initialMessages.map(WorkspaceMessage::toChatLine)))
+    private val mutableState = MutableStateFlow(ChatAgentState(messages = initialMessages.map { it.toChatLine() }))
     val state: StateFlow<ChatAgentState> = mutableState.asStateFlow()
     private var promptJob: Job? = null
     private var eventJob: Job? = null
