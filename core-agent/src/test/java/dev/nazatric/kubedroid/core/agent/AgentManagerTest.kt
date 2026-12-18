@@ -28,7 +28,7 @@ class AgentManagerTest {
         var opencodeInstalled = false
         val manager = AgentManager(backgroundScope, AgentInstallProbe {
             val installed = if (opencodeInstalled) 1 else 0
-            AgentBatchCheckResult(true, "opencode=${'$'}installed\nclaude=0\ncodex=0\ngemini=0\n")
+            AgentBatchCheckResult(true, "opencode=$installed\nclaude=0\ncodex=0\ngemini=0\n")
         })
         assertEquals(AgentInstallStatus.CHECKING, manager.statuses.value[AgentId("opencode")])
         manager.refresh().join()
