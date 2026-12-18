@@ -4,10 +4,6 @@ import android.graphics.Typeface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -74,9 +70,7 @@ fun WorkspaceTerminal(
     val focusRequester = androidx.compose.runtime.remember(controller) { FocusRequester() }
 
     Column(
-        modifier.fillMaxSize().background(colors.canvas)
-            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
-            .imePadding().navigationBarsPadding(),
+        modifier.fillMaxSize().background(colors.canvas).imePadding().navigationBarsPadding(),
     ) {
         Box(Modifier.fillMaxWidth().weight(1f).background(colors.canvas)) {
             if (emulator != null) {
