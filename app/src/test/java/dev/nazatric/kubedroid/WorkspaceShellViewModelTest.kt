@@ -244,7 +244,7 @@ class WorkspaceShellViewModelTest {
             10L,
         ).state
         assertEquals("model-1", withModels.currentModelId)
-        assertEquals("model-1", ChatAcpStateReducer.apply(withModels, AcpEvent.ModelChanged("model-2"), 10L).state.currentModelId)
+        assertEquals("model-2", ChatAcpStateReducer.apply(withModels, AcpEvent.ModelChanged("model-2"), 10L).state.currentModelId)
         val permissionState = ChatAcpStateReducer.apply(
             withModels,
             AcpEvent.PermissionRequested("request-1", "s1", "Run command", "Run tests", listOf(AcpPermissionOption("allow_once", "Allow once"))),
