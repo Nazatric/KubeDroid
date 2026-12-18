@@ -495,6 +495,7 @@ private fun WorkspaceShell(
                     val sessionId = state.activeSessionId ?: state.sessions.firstOrNull()?.id ?: "session-1"
                     terminalSessions.sendToSession(sessionId, "kubedroid-setup-tools")
                 },
+                toolsSetupRunning = toolsSetupRunning,
                 chatState = chatState,
                 agentStatuses = agentStatuses,
                 parallelSessionIds = parallelSessionIds,
@@ -759,6 +760,7 @@ private fun WorkspaceContent(
     viewModel: WorkspaceShellViewModel,
     terminalSessions: TerminalSessionManager,
     onInstallTools: () -> Unit,
+    toolsSetupRunning: Boolean,
     guiController: GuiDesktopController,
     workspaceDirectory: File,
     onFullscreenChanged: (Boolean) -> Unit,
