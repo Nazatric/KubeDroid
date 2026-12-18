@@ -99,9 +99,13 @@ class AcpBridgeSupervisor(
         eventJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             session.events.collect { event ->
                 mutableEvents.emit(event)
-                if (event is AcpEvent.ConnectionStateChanged) {
-                    mutableState.value = event.state
-                    if (event.state is AcpConnectionState.ERROR && !manuallyDisconnected && selectedGeneration == generation) {
+                if (event is AcpEvent.ConnectionStateChanged && selectedGeneration == generation) {
+                    // Reconnect closes the previous session deliberately. Do not let its
+                    // DISCONNECTED event overwrite RECONNECTING or the terminal retry error.
+                    if (event.state != AcpConnectionState.DISCONNECTED || manuallyDisconnected) {
+                        mutableState.value = event.state
+                    }
+                    if (event.state is AcpConnectionState.ERROR && !manuallyDisconnected) {
                         scheduleReconnect(selectedGeneration)
                     }
                 }
