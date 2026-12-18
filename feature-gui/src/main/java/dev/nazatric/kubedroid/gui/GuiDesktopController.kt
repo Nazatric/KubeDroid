@@ -68,6 +68,7 @@ class GuiDesktopController(
             .filter { port -> port in 1..65_535 }
             .distinct()
             .sorted()
+            .toList()
     }
 
     fun currentClient(): RfbVncClient? = client
