@@ -2,6 +2,7 @@ package dev.nazatric.kubedroid.core.ui
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,7 +28,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.FontStyle
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -118,7 +119,7 @@ private fun MarkdownCodeBlock(language: String?, code: String) {
 }
 
 private fun Modifier.borderSubtle(colors: WorkspaceColors) =
-    androidx.compose.foundation.border(1.dp, colors.borderSubtle, WorkspaceShapes.panel)
+    border(1.dp, colors.borderSubtle, WorkspaceShapes.panel)
 
 private fun inlineMarkdown(text: String, colors: WorkspaceColors): AnnotatedString {
     val tokens = Regex("\\*\\*[^*]+\\*\\*|\\*[^*]+\\*|`[^`]+`")
