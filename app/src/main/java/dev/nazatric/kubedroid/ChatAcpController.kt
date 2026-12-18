@@ -52,12 +52,20 @@ internal data class ChatPermission(
     val detail: String?,
     val options: List<Pair<String, String>>,
 )
+internal data class ParallelChatSessionState(
+    val id: String,
+    val connection: AcpConnectionState = AcpConnectionState.CONNECTING,
+    val output: String = "",
+    val error: String? = null,
+)
+
 internal data class ChatAgentState(
     val agentId: AgentId = AcpAgentSpec.OPENCODE.agentId,
     val connection: AcpConnectionState = AcpConnectionState.DISCONNECTED,
     val messages: List<ChatLine> = emptyList(),
     val permission: ChatPermission? = null,
     val errorMessage: String? = null,
+    val technicalDetail: String? = null,
     val availableModels: List<AcpModelInfo> = emptyList(),
     val currentModelId: String? = null,
     val commands: List<AcpSlashCommand> = emptyList(),
@@ -71,7 +79,7 @@ internal class ChatAcpController(
     private val vault: ProviderKeyVault,
     private val activeDirectory: () -> File,
     initialMessages: List<WorkspaceMessage> = emptyList(),
-    mcpServers: () -> List<dev.nazatric.kubedroid.agent.mcp.McpServerConfig> = { emptyList() },
+    private val mcpServers: () -> List<dev.nazatric.kubedroid.agent.mcp.McpServerConfig> = { emptyList() },
 ) {
     private val mutableState = MutableStateFlow(ChatAgentState(messages = initialMessages.map { it.toChatLine() }))
     val state: StateFlow<ChatAgentState> = mutableState.asStateFlow()
@@ -79,16 +87,26 @@ internal class ChatAcpController(
     private var eventJob: Job? = null
     private var pendingPrompt: String? = null
     private var nextId = initialMessages.maxOfOrNull { it.id }?.plus(1L) ?: 1L
-    private val supervisor = AcpBridgeSupervisor(
+    private val supervisorPool = dev.nazatric.kubedroid.agent.acp.AcpSessionPool<AcpBridgeSupervisor>()
+    private val supervisor = supervisorPool.add("primary") { createSupervisor(activeDirectory()) }
+    private val parallelEventJobs = mutableMapOf<String, Job>()
+    private val mutableParallelSessionIds = MutableStateFlow<List<String>>(emptyList())
+    val parallelSessionIdsState: StateFlow<List<String>> = mutableParallelSessionIds.asStateFlow()
+    private val mutableParallelSessions = MutableStateFlow<List<ParallelChatSessionState>>(emptyList())
+    val parallelSessions: StateFlow<List<ParallelChatSessionState>> = mutableParallelSessions.asStateFlow()
+    private val mutableParallelEvents = kotlinx.coroutines.flow.MutableSharedFlow<Pair<String, AcpEvent>>(extraBufferCapacity = 128)
+    val parallelEvents: kotlinx.coroutines.flow.SharedFlow<Pair<String, AcpEvent>> = mutableParallelEvents
+
+    private fun createSupervisor(workspaceDirectory: File) = AcpBridgeSupervisor(
         scope = scope,
         transportFactory = dev.nazatric.kubedroid.agent.acp.AcpTransportFactory { agent, cwd ->
             val catalogAgent = AgentCatalog.get(agent.agentId)
-            check(commandRunner.run("command -v ${catalogAgent.binaryName} >/dev/null 2>&1", activeDirectory()).success) {
+            check(commandRunner.run("command -v ${catalogAgent.binaryName} >/dev/null 2>&1", File(cwd)).success) {
                 "${catalogAgent.name} is not installed"
             }
             AcpProcessTransport.launch(linux, agent, File(cwd), vault.environment(), vault::redact)
         },
-        requestHandler = AcpWorkspaceFsHandler(activeDirectory()),
+        requestHandler = AcpWorkspaceFsHandler(workspaceDirectory),
         mcpServers = mcpServers,
     )
 
@@ -106,6 +124,7 @@ internal class ChatAcpController(
             connection = AcpConnectionState.DISCONNECTED,
             permission = null,
             errorMessage = null,
+            technicalDetail = null,
             availableModels = emptyList(),
             currentModelId = null,
             commands = emptyList(),
@@ -139,9 +158,53 @@ internal class ChatAcpController(
         scope.launch(Dispatchers.IO) { runCatching { supervisor.setModel(modelId) } }
     }
 
-    fun clear() { mutableState.value = mutableState.value.copy(messages = emptyList(), errorMessage = null) }
+    fun clear() { mutableState.value = mutableState.value.copy(messages = emptyList(), errorMessage = null, technicalDetail = null) }
 
     fun cancel() { scope.launch { supervisor.cancelCurrentTurn() } }
+
+    /** Opens another independent ACP connection on an already isolated Git worktree. */
+    fun openParallelSession(sessionId: String, agentId: AgentId, worktreeDirectory: File): Boolean {
+        if (!AcpAgentSpec.forAgent(agentId).supportsAcp || !worktreeDirectory.isDirectory) return false
+        val capability = AcpAgentSpec.forAgent(agentId)
+        val bridge = runCatching { supervisorPool.add(sessionId) { createSupervisor(worktreeDirectory.canonicalFile) } }.getOrNull() ?: return false
+        mutableParallelSessionIds.value = supervisorPool.ids().filterNot { it == "primary" }
+        mutableParallelSessions.value = mutableParallelSessions.value + ParallelChatSessionState(sessionId)
+        parallelEventJobs[sessionId] = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            bridge.events.collect { event ->
+                mutableParallelEvents.emit(sessionId to event)
+                mutableParallelSessions.value = mutableParallelSessions.value.map { session ->
+                    if (session.id != sessionId) session else when (event) {
+                        is AcpEvent.ConnectionStateChanged -> session.copy(connection = event.state, error = if (event.state == AcpConnectionState.READY) null else session.error)
+                        is AcpEvent.TextChunk -> session.copy(output = (session.output + event.text).takeLast(4_000))
+                        is AcpEvent.ErrorOccurred -> session.copy(error = event.userMessage)
+                        else -> session
+                    }
+                }
+            }
+        }
+        scope.launch(Dispatchers.IO) { bridge.connect(capability, worktreeDirectory.canonicalPath, protocolCwd = "/workspace") }
+        return true
+    }
+
+    fun parallelSessionIds(): List<String> = supervisorPool.ids().filterNot { it == "primary" }
+
+    fun sendParallelPrompt(sessionId: String, text: String) {
+        if (text.isBlank()) return
+        val bridge = supervisorPool.get(sessionId) ?: return
+        mutableParallelSessions.value = mutableParallelSessions.value.map { if (it.id == sessionId) it.copy(output = "", error = null) else it }
+        scope.launch(Dispatchers.IO) { runCatching { bridge.sendPrompt(text.trim()) }.onFailure { failure ->
+            mutableParallelSessions.value = mutableParallelSessions.value.map { if (it.id == sessionId) it.copy(error = failure.message ?: "The agent could not finish") else it }
+        } }
+    }
+
+    fun closeParallelSession(sessionId: String): Boolean {
+        if (sessionId == "primary") return false
+        parallelEventJobs.remove(sessionId)?.cancel()
+        val removed = supervisorPool.remove(sessionId)
+        mutableParallelSessionIds.value = supervisorPool.ids().filterNot { it == "primary" }
+        mutableParallelSessions.value = mutableParallelSessions.value.filterNot { it.id == sessionId }
+        return removed
+    }
 
     fun answerPermission(optionId: String?) {
         val permission = mutableState.value.permission ?: return
@@ -149,20 +212,21 @@ internal class ChatAcpController(
         scope.launch { supervisor.respondToPermission(permission.requestId, optionId) }
     }
 
-    fun close() { supervisor.close(); promptJob?.cancel(); eventJob?.cancel() }
+    fun close() { parallelEventJobs.values.forEach { it.cancel() }; parallelEventJobs.clear(); supervisorPool.close(); promptJob?.cancel(); eventJob?.cancel() }
 
     private fun sendReadyPrompt(text: String) {
         val current = mutableState.value
-        mutableState.value = current.copy(messages = current.messages + ChatLine(nextId++, text, assistant = false), errorMessage = null)
+        mutableState.value = current.copy(messages = current.messages + ChatLine(nextId++, text, assistant = false), errorMessage = null, technicalDetail = null)
         promptJob?.cancel()
         promptJob = scope.launch {
             runCatching { supervisor.sendPrompt(text) }
-                .onFailure { failure -> mutableState.value = mutableState.value.copy(errorMessage = failure.message ?: "The agent could not finish that message") }
+                .onFailure { failure -> mutableState.value = mutableState.value.copy(errorMessage = failure.message ?: "The agent could not finish that message", technicalDetail = failure.message?.let(vault::redact)?.take(500)) }
         }
     }
 
     private fun handleEvent(event: AcpEvent) {
-        val update = ChatAcpStateReducer.apply(mutableState.value, event, nextId)
+        val safeEvent = if (event is AcpEvent.ErrorOccurred) event.copy(technicalDetail = event.technicalDetail?.let(vault::redact)) else event
+        val update = ChatAcpStateReducer.apply(mutableState.value, safeEvent, nextId)
         mutableState.value = update.state
         nextId = update.nextMessageId
         if (event is AcpEvent.ConnectionStateChanged && event.state == AcpConnectionState.READY) {

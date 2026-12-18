@@ -20,6 +20,16 @@ class LinuxGitCommandExecutor(private val commands: LinuxCommandRunner) : GitCom
                 if (targetIndex > 0 && File(mappedArguments[targetIndex]).isAbsolute) {
                     mappedArguments[targetIndex] = File(mappedArguments[targetIndex]).name
                 }
+            } else {
+                val root = directory.canonicalFile.toPath()
+                mappedArguments.indices.forEach { index ->
+                    val value = mappedArguments[index]
+                    val path = runCatching { File(value).canonicalFile.toPath() }.getOrNull()
+                    if (File(value).isAbsolute && path != null && path.startsWith(root)) {
+                        val relative = root.relativize(path).toString().replace(File.separatorChar, '/')
+                        mappedArguments[index] = if (relative.isEmpty()) "/workspace" else "/workspace/$relative"
+                    }
+                }
             }
             val commandEnvironment = mutableMapOf(
                 "GIT_TERMINAL_PROMPT" to "0",

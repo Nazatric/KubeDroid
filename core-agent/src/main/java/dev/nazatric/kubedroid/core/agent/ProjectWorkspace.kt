@@ -40,7 +40,7 @@ class ProjectWorkspace(filesDirectory: File) {
         return project.directory.walkTopDown()
             .onEnter { dir ->
                 dir.canonicalFile.toPath().startsWith(project.directory.canonicalFile.toPath()) &&
-                    (dir == project.directory || dir.name != ".git")
+                    (dir == project.directory || dir.name !in setOf(".git", ".kubedroid"))
             }
             .filter { it.isFile && it.name != ".git" && it.canonicalFile.toPath().startsWith(project.directory.canonicalFile.toPath()) }
             .map { ProjectFile(it.relativeTo(project.directory).invariantSeparatorsPath, it.length()) }

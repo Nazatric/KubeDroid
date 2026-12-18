@@ -45,6 +45,8 @@ import androidx.compose.ui.unit.dp
 import dev.nazatric.kubedroid.core.agent.ProjectEntry
 import dev.nazatric.kubedroid.core.agent.ProjectWorkspace
 import dev.nazatric.kubedroid.core.agent.WorkspaceGit
+import dev.nazatric.kubedroid.core.agent.GitCommandExecutor
+import dev.nazatric.kubedroid.core.runtime.GitWorktreeManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -61,6 +63,7 @@ import java.io.File
 fun ProjectWorkspaceSheet(
     workspace: ProjectWorkspace,
     git: WorkspaceGit,
+    gitExecutor: GitCommandExecutor,
     commandRunner: LinuxCommandRunner,
     activeProject: String?,
     onProjectSelected: (String?) -> Unit,
@@ -76,13 +79,18 @@ fun ProjectWorkspaceSheet(
     var newProjectName by remember { mutableStateOf("") }
     var cloneUrl by remember { mutableStateOf("") }
     var gitOutput by remember { mutableStateOf<String?>(null) }
+    var diffReview by remember { mutableStateOf<String?>(null) }
     var commitMessage by remember { mutableStateOf("") }
+    var worktreeName by remember { mutableStateOf("") }
+    var worktreeBranch by remember { mutableStateOf("") }
     var commandText by remember { mutableStateOf("") }
     var commandOutput by remember { mutableStateOf<String?>(null) }
     var gitWorking by remember { mutableStateOf(false) }
     var editingFile by remember { mutableStateOf<String?>(null) }
     var editorText by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var confirmRevert by remember { mutableStateOf(false) }
+    var createPullRequest by remember { mutableStateOf(false) }
     fun runGit(action: () -> dev.nazatric.kubedroid.core.agent.GitResult) {
         scope.launch {
             gitWorking = true
@@ -213,12 +221,40 @@ fun ProjectWorkspaceSheet(
                     ) { Text(if (gitWorking) "Running" else "Run") }
                 }
                 commandOutput?.let { Text(it, color = colors.textSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 5, overflow = TextOverflow.Ellipsis) }
+                if (selected!!.isGitRepository) TextButton(
+                    enabled = !gitWorking, onClick = { createPullRequest = true },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) { Text("Create GitHub pull request") }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(enabled = !gitWorking, onClick = { runGit { git.status(selected!!.directory) } }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Status") }
-                    TextButton(enabled = !gitWorking, onClick = { runGit { git.diff(selected!!.directory) } }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Diff") }
+                    TextButton(enabled = !gitWorking, onClick = {
+                        val project = selected!!
+                        scope.launch {
+                            gitWorking = true
+                            val result = withContext(Dispatchers.IO) { git.diff(project.directory) }
+                            gitOutput = result.message
+                            gitWorking = false
+                            if (result.success) diffReview = result.message
+                        }
+                    }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Diff") }
+                    TextButton(enabled = !gitWorking && selected!!.isGitRepository, onClick = {
+                        val project = selected!!
+                        scope.launch {
+                            gitWorking = true
+                            val result = withContext(Dispatchers.IO) { git.stagedDiff(project.directory) }
+                            gitOutput = result.message
+                            gitWorking = false
+                            if (result.success) diffReview = result.message
+                        }
+                    }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Staged") }
                     if (!selected!!.isGitRepository) {
                         TextButton(enabled = !gitWorking, onClick = { runGit { git.initialize(selected!!.directory) } }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Start Git") }
                     }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(enabled = !gitWorking && selected!!.isGitRepository, onClick = { runGit { git.addAll(selected!!.directory) } }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Stage all") }
+                    TextButton(enabled = !gitWorking && selected!!.isGitRepository, onClick = { runGit { git.unstageAll(selected!!.directory) } }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Unstage all") }
+                    TextButton(enabled = !gitWorking && selected!!.isGitRepository, onClick = { confirmRevert = true }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Discard") }
                 }
                 OutlinedTextField(
                     value = commitMessage,
@@ -230,11 +266,44 @@ fun ProjectWorkspaceSheet(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(
                         enabled = !gitWorking && selected!!.isGitRepository && commitMessage.isNotBlank(),
-                        onClick = { runGit { git.addAll(selected!!.directory).let { added -> if (added.success) git.commit(selected!!.directory, commitMessage.trim()) else added } } },
+                        onClick = { runGit { git.commit(selected!!.directory, commitMessage.trim()) } },
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     ) { Text("Commit") }
                     TextButton(enabled = !gitWorking && selected!!.isGitRepository, onClick = { runGit { git.pull(selected!!.directory, tokenStore.read()) } }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Pull") }
                     TextButton(enabled = !gitWorking && selected!!.isGitRepository, onClick = { runGit { git.push(selected!!.directory, tokenStore.read()) } }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Push") }
+                }
+                if (selected!!.isGitRepository) {
+                    Text("Worktrees", color = colors.textSecondary, style = MaterialTheme.typography.labelLarge)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(worktreeName, { worktreeName = it.take(48) }, Modifier.weight(1f), label = { Text("Name") }, singleLine = true)
+                        OutlinedTextField(worktreeBranch, { worktreeBranch = it.take(80) }, Modifier.weight(1f), label = { Text("Branch") }, singleLine = true)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(
+                            enabled = !gitWorking && worktreeName.isNotBlank() && worktreeBranch.isNotBlank(),
+                            onClick = {
+                                val project = selected!!
+                                val manager = GitWorktreeManager(gitExecutor, File(project.directory, ".kubedroid/worktrees"))
+                                runGit { manager.add(project.directory, worktreeName.trim(), worktreeBranch.trim(), tokenStore.read()) }
+                            }, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        ) { Text("Create") }
+                        TextButton(
+                            enabled = !gitWorking,
+                            onClick = {
+                                val project = selected!!
+                                val manager = GitWorktreeManager(gitExecutor, File(project.directory, ".kubedroid/worktrees"))
+                                runGit { manager.list(project.directory) }
+                            }, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        ) { Text("List") }
+                        TextButton(
+                            enabled = !gitWorking && worktreeName.isNotBlank(),
+                            onClick = {
+                                val project = selected!!
+                                val manager = GitWorktreeManager(gitExecutor, File(project.directory, ".kubedroid/worktrees"))
+                                runGit { manager.remove(project.directory, worktreeName.trim()) }
+                            }, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        ) { Text("Remove") }
+                    }
                 }
                 gitOutput?.let { Text(it, color = colors.textSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 5, overflow = TextOverflow.Ellipsis) }
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -271,6 +340,16 @@ fun ProjectWorkspaceSheet(
         }
         }
     }
+    diffReview?.let { diff -> DiffReviewScreen(diff) { diffReview = null } }
+    if (createPullRequest) GitHubPullRequestDialog(tokenStore) { createPullRequest = false }
+    if (confirmRevert) AlertDialog(
+        onDismissRequest = { confirmRevert = false },
+        containerColor = colors.surface,
+        title = { Text("Discard unstaged changes?") },
+        text = { Text("This permanently removes uncommitted file edits in this project.") },
+        confirmButton = { TextButton(onClick = { confirmRevert = false; runGit { git.revertAll(selected!!.directory) } }) { Text("Discard changes") } },
+        dismissButton = { TextButton(onClick = { confirmRevert = false }) { Text("Cancel") } },
+    )
     editingFile?.let { path ->
         AlertDialog(
             onDismissRequest = { editingFile = null },

@@ -63,12 +63,22 @@ internal fun ChatPanel(
     onPermission: (String?) -> Unit,
     onOpenAiTools: () -> Unit,
     onOpenTerminal: () -> Unit,
+    parallelSessionIds: List<String>,
+    parallelSessions: List<ParallelChatSessionState>,
+    parallelMessage: String?,
+    onOpenParallelSession: () -> Unit,
+    onSendParallelPrompt: (String, String) -> Unit,
+    onCloseParallelSession: (String) -> Boolean,
 ) {
     val colors = WorkspaceThemeColors
     val selectedAgent = AgentCatalog.get(chatState.agentId)
     val canUseChat = canUseAcpChat(linuxReady, agentStatuses[chatState.agentId])
     val haptics = rememberWorkspaceHaptics()
     var switcherOpen by remember { mutableStateOf(false) }
+    var parallelOpen by remember { mutableStateOf(false) }
+    var parallelPrompt by remember { mutableStateOf("") }
+    var selectedParallelId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(parallelSessionIds) { selectedParallelId = parallelSessionIds.lastOrNull() }
     val messageListState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     val atBottom by remember {
@@ -121,9 +131,12 @@ internal fun ChatPanel(
                 verticalArrangement = Arrangement.Center,
             ) {
                 Text(if (chatState.errorMessage != null) "Could not connect" else "Start a conversation", color = colors.textPrimary, style = MaterialTheme.typography.titleMedium)
-                Text("Your messages will show here.", Modifier.padding(top = 6.dp), color = colors.textSecondary)
+                Text(chatState.technicalDetail ?: "Your messages will show here.", Modifier.padding(top = 6.dp), color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
                 if (chatState.connection == AcpConnectionState.DISCONNECTED || chatState.connection is AcpConnectionState.ERROR) {
-                    TextButton(onClick = onConnect, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (chatState.connection is AcpConnectionState.ERROR) "Reconnect" else "Connect") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = onConnect, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (chatState.connection is AcpConnectionState.ERROR) "Reconnect" else "Connect") }
+                        if (chatState.connection is AcpConnectionState.ERROR) TextButton(onClick = onOpenTerminal, modifier = Modifier.heightIn(min = 48.dp)) { Text("Open Terminal") }
+                    }
                 }
             }
             else -> Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -155,7 +168,11 @@ internal fun ChatPanel(
         }
         if (chatState.errorMessage != null && chatState.messages.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Connection lost", Modifier.weight(1f), color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
+                Column(Modifier.weight(1f)) {
+                    Text(chatState.errorMessage ?: "Connection lost", color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
+                    chatState.technicalDetail?.let { Text(it, color = colors.textMuted, style = MaterialTheme.typography.labelSmall, maxLines = 2) }
+                }
+                TextButton(onClick = onOpenTerminal, modifier = Modifier.heightIn(min = 48.dp)) { Text("Terminal") }
                 TextButton(onClick = onConnect, modifier = Modifier.heightIn(min = 48.dp)) { Text("Reconnect") }
             }
         }
@@ -187,6 +204,9 @@ internal fun ChatPanel(
                     if (chatState.connection == AcpConnectionState.DISCONNECTED || chatState.connection is AcpConnectionState.ERROR) {
                         TextButton(onClick = { switcherOpen = false; onConnect() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Reconnect") }
                     }
+                    TextButton(onClick = { switcherOpen = false; parallelOpen = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(if (parallelSessionIds.isEmpty()) "Other sessions" else "Other sessions (${parallelSessionIds.size})")
+                    }
                     if (chatState.availableModels.isNotEmpty()) {
                         Text("Model", color = colors.textSecondary, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
                         chatState.availableModels.forEach { model ->
@@ -208,6 +228,46 @@ internal fun ChatPanel(
                     }
                 }
             }
+        }
+    }
+
+    if (parallelOpen) ModalBottomSheet(
+        onDismissRequest = { parallelOpen = false },
+        containerColor = colors.surface,
+        shape = WorkspaceShapes.sheet,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Other sessions", color = colors.textPrimary, style = MaterialTheme.typography.titleMedium)
+            Text("Each uses its own project folder.", color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
+            parallelMessage?.let { Text(it, color = colors.danger, style = MaterialTheme.typography.bodySmall) }
+            parallelSessions.forEach { session ->
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(session.id, Modifier.weight(1f), color = colors.textPrimary)
+                        Text(session.connection.toString().substringBefore('('), color = colors.textMuted, style = MaterialTheme.typography.labelSmall)
+                        TextButton(onClick = { selectedParallelId = session.id }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (selectedParallelId == session.id) "Selected" else "Select") }
+                        TextButton(onClick = { onCloseParallelSession(session.id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Close") }
+                    }
+                    session.error?.let { Text(it, color = colors.danger, style = MaterialTheme.typography.bodySmall) }
+                    if (session.output.isNotBlank()) Text(session.output, color = colors.textSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 5)
+                }
+            }
+            if (selectedParallelId != null) {
+                androidx.compose.material3.OutlinedTextField(
+                    value = parallelPrompt, onValueChange = { parallelPrompt = it },
+                    modifier = Modifier.fillMaxWidth(), label = { Text("Message this session") },
+                )
+                TextButton(
+                    enabled = parallelPrompt.isNotBlank(),
+                    onClick = { selectedParallelId?.let { onSendParallelPrompt(it, parallelPrompt); parallelPrompt = "" } },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("Send") }
+            }
+            TextButton(
+                enabled = parallelSessionIds.size < 2,
+                onClick = onOpenParallelSession,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) { Text(if (parallelSessionIds.size < 2) "New session" else "Close a session first") }
         }
     }
 

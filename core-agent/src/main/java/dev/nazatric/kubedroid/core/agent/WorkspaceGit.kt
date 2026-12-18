@@ -26,13 +26,24 @@ class WorkspaceGit(
     fun initialize(directory: File) = run(listOf("init"), directory)
     fun status(directory: File, token: String? = null) = run(listOf("status", "--short", "--branch"), directory, token)
     fun diff(directory: File) = run(listOf("diff", "--"), directory)
+    fun stagedDiff(directory: File) = run(listOf("diff", "--cached", "--"), directory)
     fun addAll(directory: File) = run(listOf("add", "--all"), directory)
+    fun stage(directory: File, paths: List<String>): GitResult = run(pathCommand(listOf("add"), paths), directory)
+    fun unstage(directory: File, paths: List<String>): GitResult = run(pathCommand(listOf("restore", "--staged"), paths), directory)
+    fun unstageAll(directory: File): GitResult = run(listOf("restore", "--staged", "--", "."), directory)
+    fun revert(directory: File, paths: List<String>): GitResult = run(pathCommand(listOf("restore"), paths), directory)
+    fun revertAll(directory: File): GitResult = run(listOf("restore", "--worktree", "--", "."), directory)
     fun commit(directory: File, message: String): GitResult {
         require(message.isNotBlank() && message.length <= 200) { "Enter a short commit message" }
         return run(listOf("-c", "user.name=KubeDroid", "-c", "user.email=kubedroid@localhost", "commit", "-m", message), directory)
     }
     fun pull(directory: File, token: String? = null) = run(listOf("pull", "--ff-only"), directory, token)
     fun push(directory: File, token: String? = null) = run(listOf("push"), directory, token)
+
+    private fun pathCommand(prefix: List<String>, paths: List<String>): List<String> {
+        require(paths.isNotEmpty() && paths.all { it.isNotBlank() && '\u0000' !in it }) { "Choose at least one file" }
+        return prefix + "--" + paths
+    }
 
     private fun run(args: List<String>, directory: File, token: String? = null): GitResult {
         require(directory.isDirectory) { "Project folder is missing" }

@@ -18,6 +18,26 @@ jobs:
         uses: erkamyaman/unslop-anything@v4.0.0
         with:
           path: .
+      - name: Surface detailed design gate findings
+        if: failure()
+        shell: bash
+        run: |
+          git clone --quiet --depth 1 --branch v4.0.0 https://github.com/erkamyaman/unslop-anything.git "$RUNNER_TEMP/unslop-diagnostics"
+          set +e
+          node "$RUNNER_TEMP/unslop-diagnostics/skills/unslop-anything/scripts/detect.js" . --fail-on minor > "$RUNNER_TEMP/unslop-findings.txt" 2>&1
+          set -e
+          python3 - <<'PY'
+          import os, re
+          report = os.path.join(os.environ["RUNNER_TEMP"], "unslop-findings.txt")
+          pattern = re.compile(r"^(.+?):(\d+)\s+(critical|noticeable|minor)\s+(\S+)\s+(.*)$")
+          for raw in open(report, encoding="utf-8", errors="replace"):
+              match = pattern.match(raw.rstrip())
+              if not match:
+                  continue
+              path, line, severity, rule, message = match.groups()
+              message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              print(f"::{ 'error' if severity in ('critical', 'noticeable', 'minor') else 'warning' } file={path},line={line},title={rule}::{message}")
+          PY
 
   build-and-test:
     name: Unit tests and ARM64 APK
@@ -103,7 +123,7 @@ jobs:
         if: steps.signing.outputs.available == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: kubedroid-phase09-arm64-signed-apk
+          name: kubedroid-phase10-arm64-signed-apk
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 14
@@ -133,7 +153,7 @@ jobs:
         if: steps.signing.outputs.available != 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: kubedroid-phase09-arm64-debug-apk
+          name: kubedroid-phase10-arm64-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
