@@ -172,6 +172,10 @@ private fun AgentList(
                                 colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
                             ) { Text("Install") }
                         }
+                        AgentInstallStatus.ERROR -> {
+                            Text("Could not check", color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = { manager.refresh() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Retry") }
+                        }
                         AgentInstallStatus.INSTALLED -> Row(
                             Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),

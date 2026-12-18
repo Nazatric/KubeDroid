@@ -105,6 +105,7 @@ internal fun ChatPanel(
                     when {
                         !linuxReady -> "Set up Linux to start chatting."
                         agentStatuses[chatState.agentId] == AgentInstallStatus.CHECKING -> "Checking your agents."
+                        agentStatuses[chatState.agentId] == AgentInstallStatus.ERROR -> "Could not check agents."
                         else -> "Install OpenCode or Gemini to chat here."
                     },
                     Modifier.padding(top = 8.dp), color = colors.textSecondary, style = MaterialTheme.typography.bodyMedium,

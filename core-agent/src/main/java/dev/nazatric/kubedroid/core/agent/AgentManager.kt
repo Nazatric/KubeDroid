@@ -12,7 +12,7 @@ fun interface AgentInstallProbe {
     suspend fun isInstalled(agent: CodingAgent): Boolean
 }
 
-enum class AgentInstallStatus { CHECKING, NOT_INSTALLED, INSTALLED }
+enum class AgentInstallStatus { CHECKING, NOT_INSTALLED, INSTALLED, ERROR }
 
 class AgentManager(
     private val scope: CoroutineScope,
@@ -28,8 +28,11 @@ class AgentManager(
         mutableStatuses.value = AgentCatalog.all.associate { it.id to AgentInstallStatus.CHECKING }
         return scope.launch {
             AgentCatalog.all.forEach { agent ->
-                val status = runCatching { probe.isInstalled(agent) }.getOrDefault(false)
-                    .let { installed -> if (installed) AgentInstallStatus.INSTALLED else AgentInstallStatus.NOT_INSTALLED }
+                val status = runCatching { probe.isInstalled(agent) }
+                    .fold(
+                        onSuccess = { installed -> if (installed) AgentInstallStatus.INSTALLED else AgentInstallStatus.NOT_INSTALLED },
+                        onFailure = { AgentInstallStatus.ERROR },
+                    )
                 mutableStatuses.value = mutableStatuses.value + (agent.id to status)
             }
         }.also { refreshJob = it }

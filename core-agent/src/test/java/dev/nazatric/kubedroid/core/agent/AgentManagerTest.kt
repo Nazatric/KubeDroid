@@ -17,6 +17,12 @@ class AgentManagerTest {
         assertEquals(AgentCatalog.all.size, probes)
     }
 
+    @Test fun probeFailuresUseVisibleErrorState() = runTest {
+        val manager = AgentManager(backgroundScope, AgentInstallProbe { throw IllegalStateException("runtime unavailable") })
+        manager.refresh().join()
+        assertEquals(AgentInstallStatus.ERROR, manager.statuses.value[AgentId("opencode")])
+    }
+
     @Test fun statusStaysCheckingUntilProbeConfirmsAndRefreshesInstalledState() = runTest {
         var opencodeInstalled = false
         val manager = AgentManager(backgroundScope, AgentInstallProbe { agent ->
