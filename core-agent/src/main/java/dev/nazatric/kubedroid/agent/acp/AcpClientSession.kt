@@ -64,9 +64,10 @@ class AcpClientSession(
                 currentModeId = description.currentModeId,
             ))
             return description
-        } catch (cancelled: CancellationException) {
-            if (cancelled !is TimeoutCancellationException) throw cancelled
+        } catch (timeout: TimeoutCancellationException) {
             fail("The agent took too long to respond", "ACP handshake timed out")
+            throw IllegalStateException("ACP handshake timed out", timeout)
+        } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
             fail("Could not connect to this agent", failure.message)
@@ -82,9 +83,10 @@ class AcpClientSession(
             val result = requireResult(request("session/prompt", codec.encodeSessionPrompt(nextId(), currentSession, text)))
             mutableEvents.emit(AcpEvent.TurnCompleted(currentSession, result.jsonObjectOrNull()?.string("stopReason") ?: "completed"))
             updateState(AcpConnectionState.READY)
-        } catch (cancelled: CancellationException) {
-            if (cancelled !is TimeoutCancellationException) throw cancelled
+        } catch (timeout: TimeoutCancellationException) {
             fail("The agent stopped responding", "ACP prompt timed out")
+            throw IllegalStateException("ACP prompt timed out", timeout)
+        } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
             fail("The agent could not finish that message", failure.message)
