@@ -273,7 +273,7 @@ fun ProjectWorkspaceSheet(
                     TextButton(enabled = !gitWorking && selected!!.isGitRepository, onClick = { runGit { git.push(selected!!.directory, tokenStore.read()) } }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Push") }
                 }
                 if (selected!!.isGitRepository) {
-                    Text("Isolated worktree", color = colors.textSecondary, style = MaterialTheme.typography.labelLarge)
+                    Text("Worktrees", color = colors.textSecondary, style = MaterialTheme.typography.labelLarge)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(worktreeName, { worktreeName = it.take(48) }, Modifier.weight(1f), label = { Text("Name") }, singleLine = true)
                         OutlinedTextField(worktreeBranch, { worktreeBranch = it.take(80) }, Modifier.weight(1f), label = { Text("Branch") }, singleLine = true)

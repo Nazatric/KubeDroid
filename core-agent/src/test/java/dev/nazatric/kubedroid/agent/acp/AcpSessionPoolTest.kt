@@ -15,7 +15,7 @@ class AcpSessionPoolTest {
         pool.add("three") { Session() }
         assertEquals(listOf("one", "two", "three"), pool.ids())
         try { pool.add("four") { Session() }; error("Expected capacity failure") }
-        catch (expected: IllegalArgumentException) { assertTrue(expected.message.orEmpty().contains("three")) }
+        catch (expected: IllegalArgumentException) { assertTrue(expected.message.orEmpty().contains("Close a session")) }
         assertTrue(pool.remove("one"))
         assertTrue(first.closed)
         assertFalse(pool.remove("one"))

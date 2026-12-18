@@ -204,7 +204,7 @@ internal fun ChatPanel(
                         TextButton(onClick = { switcherOpen = false; onConnect() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Reconnect") }
                     }
                     TextButton(onClick = { switcherOpen = false; parallelOpen = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(if (parallelSessionIds.isEmpty()) "Parallel worktrees" else "Parallel worktrees (${parallelSessionIds.size})")
+                        Text(if (parallelSessionIds.isEmpty()) "Other sessions" else "Other sessions (${parallelSessionIds.size})")
                     }
                     if (chatState.availableModels.isNotEmpty()) {
                         Text("Model", color = colors.textSecondary, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
@@ -236,8 +236,8 @@ internal fun ChatPanel(
         shape = WorkspaceShapes.sheet,
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Parallel worktrees", color = colors.textPrimary, style = MaterialTheme.typography.titleMedium)
-            Text("Each session runs in an isolated Git worktree. Up to two parallel sessions can run beside this chat.", color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
+            Text("Other sessions", color = colors.textPrimary, style = MaterialTheme.typography.titleMedium)
+            Text("Each uses its own project folder.", color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
             parallelSessions.forEach { session ->
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -265,7 +265,7 @@ internal fun ChatPanel(
                 enabled = parallelSessionIds.size < 2,
                 onClick = onOpenParallelSession,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            ) { Text(if (parallelSessionIds.size < 2) "Create isolated session" else "Maximum parallel sessions reached") }
+            ) { Text(if (parallelSessionIds.size < 2) "New session" else "Close a session first") }
         }
     }
 
