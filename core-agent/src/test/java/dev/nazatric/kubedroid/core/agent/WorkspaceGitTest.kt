@@ -23,6 +23,23 @@ class WorkspaceGitTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun stageUnstageRevertAndStagedDiffUsePathSafeGitArguments() {
+        val root = Files.createTempDirectory("git-ops").toFile()
+        try {
+            val captured = mutableListOf<List<String>>()
+            val runner = WorkspaceGit(commandExecutor = GitCommandExecutor { args, _, _ -> captured += args; GitResult(true, "ok") })
+            runner.stage(root, listOf("src/Main.kt"))
+            runner.unstage(root, listOf("src/Main.kt"))
+            runner.revert(root, listOf("src/Main.kt"))
+            runner.stagedDiff(root)
+            assertTrue(captured[0].containsAll(listOf("add", "--", "src/Main.kt")))
+            assertTrue(captured[1].containsAll(listOf("restore", "--staged", "--", "src/Main.kt")))
+            assertTrue(captured[2].containsAll(listOf("restore", "--", "src/Main.kt")))
+            assertTrue(captured[3].containsAll(listOf("diff", "--cached", "--")))
+            assertFalse(runCatching { runner.stage(root, emptyList()) }.isSuccess)
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun rejectsNonHttpsCloneUrlsAndBlankCommits() {
         val root = Files.createTempDirectory("git-runner").toFile()
         try {

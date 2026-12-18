@@ -31,6 +31,7 @@ class ProjectWorkspaceTest {
             val project = workspace.create("repo")
             File(project.directory, ".git").mkdirs()
             File(project.directory, ".git/config").writeText("secret")
+            File(project.directory, ".kubedroid/worktrees/task").apply { mkdirs(); resolve("README.md").writeText("isolated") }
             File(project.directory, "README.md").writeText("Hello")
             assertEquals(listOf("README.md"), workspace.files("repo").map { it.path })
             assertFalse(workspace.project("missing") != null)

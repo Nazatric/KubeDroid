@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import java.io.File
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -23,6 +24,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
@@ -96,11 +99,13 @@ import dev.nazatric.kubedroid.core.agent.WorkspaceMode
 import dev.nazatric.kubedroid.core.agent.WorkspaceSession
 import dev.nazatric.kubedroid.core.agent.WorkspaceStateStore
 import dev.nazatric.kubedroid.core.agent.ProjectWorkspace
+import dev.nazatric.kubedroid.core.agent.GitCommandExecutor
 import dev.nazatric.kubedroid.core.agent.WorkspaceGit
 import dev.nazatric.kubedroid.core.agent.ProviderKeyVault
 import dev.nazatric.kubedroid.core.runtime.LinuxDistro
 import dev.nazatric.kubedroid.core.runtime.LinuxRuntimeScriptsSynchronizer
 import dev.nazatric.kubedroid.core.runtime.LinuxEnvironmentController
+import dev.nazatric.kubedroid.core.runtime.GitWorktreeManager
 import dev.nazatric.kubedroid.core.runtime.LinuxEnvironmentState
 import dev.nazatric.kubedroid.core.runtime.RuntimeLifecycleState
 import dev.nazatric.kubedroid.core.runtime.RuntimeServiceClient
@@ -140,7 +145,8 @@ class MainActivity : ComponentActivity() {
         val mcpEndpoint = mcpServer.start()
         mcpHttpServer = mcpServer
         val commandRunner = LinuxCommandRunner(linuxEnvironment, providerVault)
-        val workspaceGit = WorkspaceGit(commandExecutor = LinuxGitCommandExecutor(commandRunner))
+        val gitExecutor = LinuxGitCommandExecutor(commandRunner)
+        val workspaceGit = WorkspaceGit(commandExecutor = gitExecutor)
         terminalSessions = TerminalSessionManager(
             context = applicationContext,
             clipboardCopy = { text -> clipboard.setPrimaryClip(ClipData.newPlainText("Terminal", text)) },
@@ -161,6 +167,7 @@ class MainActivity : ComponentActivity() {
                     terminalSessions = terminalSessions,
                     projectWorkspace = projectWorkspace,
                     workspaceGit = workspaceGit,
+                    gitExecutor = gitExecutor,
                     commandRunner = commandRunner,
                     providerVault = providerVault,
                     linuxEnvironment = linuxEnvironment,
@@ -190,6 +197,7 @@ private fun WorkspaceShell(
     terminalSessions: TerminalSessionManager,
     projectWorkspace: ProjectWorkspace,
     workspaceGit: WorkspaceGit,
+    gitExecutor: GitCommandExecutor,
     commandRunner: LinuxCommandRunner,
     providerVault: ProviderKeyVault,
     linuxEnvironment: LinuxEnvironmentController,
@@ -242,6 +250,8 @@ private fun WorkspaceShell(
         }
     }
     val chatState by chatController.state.collectAsState()
+    val parallelSessions by chatController.parallelSessions.collectAsState()
+    val parallelSessionIds = parallelSessions.map { it.id }
     LaunchedEffect(chatState.messages, state.activeSessionId) {
         viewModel.updateChatMessages(chatState.messages.map { line ->
             WorkspaceMessage(
@@ -431,6 +441,7 @@ private fun WorkspaceShell(
         ProjectWorkspaceSheet(
             workspace = projectWorkspace,
             git = workspaceGit,
+            gitExecutor = gitExecutor,
             commandRunner = commandRunner,
             activeProject = state.activeProjectName,
             onProjectSelected = { name ->
@@ -668,6 +679,32 @@ private fun WorkspaceContent(
             onPermission = onChatPermission,
             onOpenAiTools = onOpenAiTools,
             onOpenTerminal = onOpenTerminal,
+            parallelSessionIds = parallelSessionIds,
+            parallelSessions = parallelSessions,
+            onOpenParallelSession = {
+                if (parallelSessionIds.size >= 2) {
+                    android.widget.Toast.makeText(context, "Close a parallel session first", android.widget.Toast.LENGTH_SHORT).show()
+                } else {
+                    scope.launch {
+                        val id = "parallel-${System.currentTimeMillis()}"
+                        val directory = File(activeChatDirectory, ".kubedroid/worktrees")
+                        val manager = GitWorktreeManager(gitExecutor, directory)
+                        val result = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            manager.add(activeChatDirectory, id, "kubedroid/$id", GitHubTokenStore().read())
+                        }
+                        val worktree = File(directory, id)
+                        if (result.success && chatController.openParallelSession(id, chatState.agentId, worktree)) {
+                            android.widget.Toast.makeText(context, "Parallel session ready", android.widget.Toast.LENGTH_SHORT).show()
+                        } else {
+                            if (result.success) withContext(kotlinx.coroutines.Dispatchers.IO) { manager.remove(activeChatDirectory, id, force = true) }
+                            val failureMessage = if (result.success) "Could not start another ACP session" else result.message.ifBlank { "Could not open a parallel session" }
+                            android.widget.Toast.makeText(context, failureMessage, android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            },
+            onSendParallelPrompt = chatController::sendParallelPrompt,
+            onCloseParallelSession = chatController::closeParallelSession,
         )
     } else {
         Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -820,7 +857,7 @@ private fun WorkspaceDrawer(
 ) {
     val colors = WorkspaceThemeColors
     Column(
-        Modifier.fillMaxSize().background(colors.surfaceLow).statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp),
+        Modifier.fillMaxSize().background(colors.surfaceLow).statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
     ) {
         Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 28.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("KubeDroid", Modifier.weight(1f), color = colors.textPrimary, style = MaterialTheme.typography.titleLarge)
@@ -918,7 +955,6 @@ private fun WorkspaceDrawer(
                 }
             }
         }
-        Spacer(Modifier.weight(1f))
         Spacer(Modifier.size(10.dp))
         WorkspaceRuntimeFooter(
             runtime = runtime,
