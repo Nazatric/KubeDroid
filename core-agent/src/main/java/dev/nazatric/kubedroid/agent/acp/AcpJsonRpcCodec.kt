@@ -61,7 +61,7 @@ class AcpJsonRpcCodec(
         } else AcpInboundFrame.IgnoredNonJsonLine(rawLine)
     }
 
-    fun encodeInitialize(id: Long, clientName: String = "KubeDroid", clientVersion: String = "0.7.0-alpha"): String =
+    fun encodeInitialize(id: Long, clientName: String = "KubeDroid", clientVersion: String = "0.8.0-alpha"): String =
         encodeRequest(
             id,
             "initialize",
@@ -95,6 +95,12 @@ class AcpJsonRpcCodec(
     fun encodeSessionCancel(sessionId: String): String = encodeNotification(
         "session/cancel",
         buildJsonObject { put("sessionId", sessionId) },
+    )
+
+    fun encodeSessionSetModel(id: Long, sessionId: String, modelId: String): String = encodeRequest(
+        id,
+        "session/set_model",
+        buildJsonObject { put("sessionId", sessionId); put("modelId", modelId) },
     )
 
     fun encodePermissionResponse(id: JsonElement, optionId: String?): String = encodeResponse(

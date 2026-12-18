@@ -262,6 +262,7 @@ fun ProjectWorkspaceSheet(
             error?.let { message ->
                 AlertDialog(
                     onDismissRequest = { error = null },
+                    containerColor = colors.surface,
                     title = { Text("Could not finish") },
                     text = { Text(message) },
                     confirmButton = { TextButton(onClick = { error = null }) { Text("OK") } },
@@ -273,6 +274,7 @@ fun ProjectWorkspaceSheet(
     editingFile?.let { path ->
         AlertDialog(
             onDismissRequest = { editingFile = null },
+            containerColor = colors.surface,
             title = { Text(path) },
             text = {
                 Column(Modifier.imePadding(), verticalArrangement = Arrangement.spacedBy(8.dp)) {

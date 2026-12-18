@@ -2,10 +2,20 @@ package dev.nazatric.kubedroid
 
 import dev.nazatric.kubedroid.agent.acp.AcpConnectionState
 import dev.nazatric.kubedroid.agent.acp.AcpEvent
+import dev.nazatric.kubedroid.agent.acp.AcpModelInfo
+import dev.nazatric.kubedroid.agent.acp.AcpSlashCommand
 import dev.nazatric.kubedroid.core.agent.AgentInstallStatus
+import dev.nazatric.kubedroid.core.agent.AssistantTurn
+import dev.nazatric.kubedroid.core.agent.ChatTimelineReducer
 
 internal fun canUseAcpChat(linuxReady: Boolean, installStatus: AgentInstallStatus?): Boolean =
     linuxReady && installStatus == AgentInstallStatus.INSTALLED
+
+internal fun permissionOptionForAction(options: List<Pair<String, String>>, allowAlways: Boolean): String? {
+    if (allowAlways) return options.firstOrNull { it.first == "allow_always" }?.first
+    return options.firstOrNull { it.first.contains("allow", true) || it.second.contains("allow", true) }?.first
+        ?: options.firstOrNull { !it.first.contains("deny", true) && !it.first.contains("reject", true) }?.first
+}
 
 internal data class ChatStateUpdate(val state: ChatAgentState, val nextMessageId: Long)
 
@@ -20,18 +30,44 @@ internal object ChatAcpStateReducer {
             ),
             nextMessageId,
         )
-        is AcpEvent.TextChunk -> {
+        is AcpEvent.SessionReady -> ChatStateUpdate(
+            current.copy(availableModels = event.availableModels, currentModelId = event.currentModelId), nextMessageId,
+        )
+        is AcpEvent.ModelChanged -> ChatStateUpdate(current.copy(currentModelId = event.modelId), nextMessageId)
+        is AcpEvent.CommandsUpdated -> ChatStateUpdate(current.copy(commands = event.commands), nextMessageId)
+        is AcpEvent.TextChunk, is AcpEvent.ThoughtChunk, is AcpEvent.ToolCallUpdated, is AcpEvent.PlanUpdated, is AcpEvent.TurnCompleted -> {
+            val turnEvent = event
             val messages = current.messages.toMutableList()
-            val last = messages.lastOrNull()
-            if (last?.assistant == true) messages[messages.lastIndex] = last.copy(text = last.text + event.text)
-            else messages += ChatLine(nextMessageId, event.text, assistant = true)
-            ChatStateUpdate(current.copy(messages = messages, errorMessage = null), if (last?.assistant == true) nextMessageId else nextMessageId + 1)
+            val lastUserIndex = messages.indexOfLast { !it.assistant }
+            val latestAssistantIndex = messages.indexOfLast { it.assistant }
+            val index = latestAssistantIndex.takeIf { it > lastUserIndex } ?: -1
+            val existing = messages.getOrNull(index)
+            val turn = existing?.toAssistantTurn() ?: AssistantTurn(
+                id = nextMessageId.toString(),
+                agentName = dev.nazatric.kubedroid.core.agent.AgentCatalog.get(current.agentId).name,
+                modelName = current.availableModels.firstOrNull { it.id == current.currentModelId }?.name ?: current.currentModelId,
+            )
+            val updated = ChatTimelineReducer.apply(turn, turnEvent)
+            val line = updated.toChatLine(existing?.id ?: nextMessageId)
+            if (index >= 0) messages[index] = line else messages += line
+            ChatStateUpdate(current.copy(messages = messages, errorMessage = null), if (existing == null) nextMessageId + 1 else nextMessageId)
         }
         is AcpEvent.PermissionRequested -> ChatStateUpdate(
-            current.copy(permission = ChatPermission(event.requestId, event.title, event.options.map { it.optionId to it.name })),
+            current.copy(permission = ChatPermission(event.requestId, event.title, event.detail, event.options.map { it.optionId to it.name })),
             nextMessageId,
         )
         is AcpEvent.ErrorOccurred -> ChatStateUpdate(current.copy(errorMessage = event.userMessage), nextMessageId)
         else -> ChatStateUpdate(current, nextMessageId)
     }
+
+    private fun ChatLine.toAssistantTurn() = AssistantTurn(
+        id = id.toString(), agentName = agentName, modelName = modelName, thoughtText = thoughtText,
+        toolCalls = toolCalls, planSteps = planSteps, text = text, isStreaming = isStreaming, stopReason = stopReason,
+    )
+
+    private fun AssistantTurn.toChatLine(messageId: Long) = ChatLine(
+        id = messageId, text = text, assistant = true, agentName = agentName, modelName = modelName,
+        thoughtText = thoughtText, toolCalls = toolCalls, planSteps = planSteps, isStreaming = isStreaming,
+        stopReason = stopReason,
+    )
 }

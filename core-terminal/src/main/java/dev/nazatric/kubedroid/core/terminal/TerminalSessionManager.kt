@@ -28,10 +28,10 @@ class TerminalSessionManager(
     }
 
     /** Starts a fresh shell with current credentials before sending a catalog-owned agent command. */
-    fun restartAndSend(sessionId: String, command: String) {
+    fun restartAndSend(sessionId: String, command: String, autoShowKeyboard: Boolean = false) {
         val controller = session(sessionId)
-        controller.restartWith(launchSpecProvider(sessionId))
-        controller.send((command + "\r").toByteArray(Charsets.UTF_8))
+        controller.restartWith(launchSpecProvider(sessionId), autoShowKeyboard = autoShowKeyboard)
+        controller.sendAfterStartup(command)
     }
 
     fun restartAll() {

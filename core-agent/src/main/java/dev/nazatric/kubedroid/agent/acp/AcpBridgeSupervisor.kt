@@ -75,6 +75,7 @@ class AcpBridgeSupervisor(
     }
 
     suspend fun sendPrompt(text: String) = requireNotNull(current) { "Agent is not connected" }.sendPrompt(text)
+    suspend fun setModel(modelId: String): Boolean = current?.setModel(modelId) ?: false
     suspend fun respondToPermission(requestId: String, optionId: String?) = current?.respondToPermission(requestId, optionId) ?: Unit
     suspend fun cancelCurrentTurn() = current?.cancelCurrentTurn() ?: Unit
 

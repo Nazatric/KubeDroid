@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
@@ -33,8 +34,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -67,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -86,6 +86,7 @@ import dev.chrisbanes.haze.rememberHazeState
 import dev.nazatric.kubedroid.core.agent.AgentInstallProbe
 import dev.nazatric.kubedroid.core.agent.AgentManager
 import dev.nazatric.kubedroid.agent.acp.AcpConnectionState
+import dev.nazatric.kubedroid.agent.acp.AcpSlashCommand
 import dev.nazatric.kubedroid.core.agent.AgentId
 import dev.nazatric.kubedroid.core.agent.AgentInstallStatus
 import dev.nazatric.kubedroid.core.agent.WorkspaceMode
@@ -214,17 +215,22 @@ private fun WorkspaceShell(
         state.activeProjectName?.let(projectWorkspace::project)?.directory ?: java.io.File(context.filesDir, "workspace")
     }
     val chatController = remember(scope, linuxEnvironment, projectWorkspace, commandRunner, providerVault, activeChatDirectory, state.activeSessionId) {
-        ChatAcpController(scope, linuxEnvironment, commandRunner, providerVault) { activeChatDirectory }
+        ChatAcpController(scope, linuxEnvironment, commandRunner, providerVault, { activeChatDirectory }, state.messages)
     }
     val chatState by chatController.state.collectAsState()
+    LaunchedEffect(chatState.messages, state.activeSessionId) {
+        viewModel.updateChatMessages(chatState.messages.map { line ->
+            WorkspaceMessage(
+                id = line.id, text = line.text, isAssistant = line.assistant, agentName = line.agentName,
+                modelName = line.modelName, thoughtText = line.thoughtText, toolCalls = line.toolCalls,
+                planSteps = line.planSteps, isStreaming = line.isStreaming, stopReason = line.stopReason,
+            )
+        })
+    }
     DisposableEffect(chatController) { onDispose { chatController.close() } }
-    var linuxSettingsOpen by remember { mutableStateOf(false) }
     var resetLinuxConfirmation by remember { mutableStateOf(false) }
     var pendingShellSwitch by remember { mutableStateOf<String?>(null) }
     var pendingProjectSwitch by remember { mutableStateOf<String?>(null) }
-    var projectsOpen by remember { mutableStateOf(false) }
-    var githubOpen by remember { mutableStateOf(false) }
-    var aiToolsOpen by remember { mutableStateOf(false) }
     var pendingExportProject by remember { mutableStateOf<java.io.File?>(null) }
     var exportMessage by remember { mutableStateOf<String?>(null) }
     val exportDocument = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
@@ -318,12 +324,14 @@ private fun WorkspaceShell(
                     runtime = runtime,
                     notificationsOff = notificationsOff,
                     linuxState = linuxState,
-                    onLinuxSettings = {
-                        scope.launch { drawerState.close(); linuxSettingsOpen = true }
-                    },
-                    onProjects = { scope.launch { drawerState.close(); projectsOpen = true } },
-                    onAiTools = { scope.launch { drawerState.close(); aiToolsOpen = true } },
-                    onGitHub = { scope.launch { drawerState.close(); githubOpen = true } },
+                    toolsExpanded = state.toolsExpanded,
+                    activeProjectName = state.activeProjectName,
+                    installedAgentCount = agentStatuses.values.count { it == AgentInstallStatus.INSTALLED },
+                    onToggleTools = viewModel::toggleToolsBranch,
+                    onLinuxSettings = { viewModel.openLinux(); scope.launch { drawerState.close() } },
+                    onProjects = { viewModel.openProjects(); scope.launch { drawerState.close() } },
+                    onAiTools = { viewModel.openAiTools(); scope.launch { drawerState.close() } },
+                    onGitHub = { viewModel.openGitHub(); scope.launch { drawerState.close() } },
                     onThemeToggle = viewModel::toggleTheme,
                     onKeepAwakeChange = viewModel::setKeepAwake,
                     onStart = ::startRuntimeWithPermission,
@@ -354,8 +362,10 @@ private fun WorkspaceShell(
                 agentStatuses = agentStatuses,
                 onChatConnect = chatController::connect,
                 onChatAgentSelect = chatController::select,
+                onChatModelSelect = chatController::setModel,
                 onChatPermission = chatController::answerPermission,
-                onOpenAiTools = { aiToolsOpen = true },
+                onOpenAiTools = viewModel::openAiTools,
+                onOpenTerminal = { viewModel.switchMode(WorkspaceMode.Terminal) },
                 onRequestLinuxSwitch = { pendingShellSwitch = "linux" },
                 onRequestBasicShell = { pendingShellSwitch = "basic" },
                 hazeState = hazeState,
@@ -374,7 +384,16 @@ private fun WorkspaceShell(
             )
             if (state.mode == WorkspaceMode.Chat && linuxState.activeDistro != null && !linuxState.useBasicShell && agentStatuses[chatState.agentId] == AgentInstallStatus.INSTALLED) {
                 FloatingCommandDock(
-                    onSubmit = { text -> chatController.submit(text) },
+                    onSubmit = { text ->
+                        if (viewModel.executeLocalSlashCommand(text)) {
+                            if (text.trim().startsWith("/clear")) chatController.clear()
+                        } else chatController.submit(text)
+                    },
+                    commands = chatState.commands,
+                    onSlashCommand = { name ->
+                        val local = "/$name"
+                        if (viewModel.executeLocalSlashCommand(local) && name == "clear") chatController.clear()
+                    },
                     busy = chatState.connection == AcpConnectionState.BUSY,
                     onStop = chatController::cancel,
                     hazeState = hazeState,
@@ -384,7 +403,7 @@ private fun WorkspaceShell(
             }
         }
     }
-    if (projectsOpen) {
+    if (state.destination == WorkspaceDestination.PROJECTS) {
         ProjectWorkspaceSheet(
             workspace = projectWorkspace,
             git = workspaceGit,
@@ -394,60 +413,67 @@ private fun WorkspaceShell(
                 if (state.activeProjectName != name) pendingProjectSwitch = name
             },
             onExport = { project -> pendingExportProject = project; exportDocument.launch("${project.name}.zip") },
-            onDismiss = { projectsOpen = false },
+            onDismiss = viewModel::dismissDestination,
         )
     }
-    if (aiToolsOpen) {
+    if (state.destination == WorkspaceDestination.AI_TOOLS) {
         AiToolsSheet(
             vault = providerVault,
             agentManager = agentManager,
             linuxReady = linuxState.activeDistro != null && !linuxState.useBasicShell,
-            onOpenTerminal = { aiToolsOpen = false; viewModel.switchMode(WorkspaceMode.Terminal) },
+            onOpenTerminal = { viewModel.dismissDestination(); viewModel.switchMode(WorkspaceMode.Terminal) },
             onRunCommand = { command ->
                 val sessionId = state.activeSessionId ?: state.sessions.firstOrNull()?.id ?: "session-1"
-                terminalSessions.restartAndSend(sessionId, command)
+                terminalSessions.restartAndSend(sessionId, command, autoShowKeyboard = false)
                 viewModel.switchMode(WorkspaceMode.Terminal)
-                aiToolsOpen = false
+                viewModel.dismissDestination()
             },
-            onDismiss = { aiToolsOpen = false },
+            onDismiss = viewModel::dismissDestination,
         )
     }
-    if (githubOpen) GitHubSignInDialog(onDismiss = { githubOpen = false })
+    if (state.destination == WorkspaceDestination.GITHUB) GitHubSignInDialog(onDismiss = viewModel::dismissDestination)
     exportMessage?.let { message ->
         AlertDialog(
             onDismissRequest = { exportMessage = null },
+            containerColor = colors.surface,
             title = { Text("Export failed") },
             text = { Text(message) },
             confirmButton = { TextButton(onClick = { exportMessage = null }) { Text("OK") } },
         )
     }
-    if (linuxSettingsOpen) {
-        ModalBottomSheet(onDismissRequest = { linuxSettingsOpen = false }) {
+    if (state.destination == WorkspaceDestination.LINUX) {
+        ModalBottomSheet(
+            onDismissRequest = viewModel::dismissDestination,
+            containerColor = colors.surface,
+            tonalElevation = 0.dp,
+            shape = WorkspaceShapes.sheet,
+        ) {
             LinuxSettingsSheet(
                 state = linuxState,
                 onSelect = viewModel::selectLinuxDistro,
                 onInstall = {
                     if (linuxState.installedDistro == linuxState.selectedDistro) {
                         if (linuxState.activeDistro == linuxState.selectedDistro && !linuxState.useBasicShell) {
-                            linuxSettingsOpen = false
+                            viewModel.dismissDestination()
                         } else {
                             pendingShellSwitch = "linux"
-                            linuxSettingsOpen = false
+                            viewModel.dismissDestination()
                         }
                     } else viewModel.startLinuxInstall()
                 },
                 onCancel = viewModel::cancelLinuxInstall,
                 onBasicShell = {
-                    if (linuxState.useBasicShell) linuxSettingsOpen = false
-                    else { pendingShellSwitch = "basic"; linuxSettingsOpen = false }
+                    if (linuxState.useBasicShell) viewModel.dismissDestination()
+                    else { pendingShellSwitch = "basic"; viewModel.dismissDestination() }
                 },
-                onReset = { linuxSettingsOpen = false; resetLinuxConfirmation = true },
+                onReset = { viewModel.dismissDestination(); resetLinuxConfirmation = true },
             )
         }
     }
     pendingProjectSwitch?.let { projectName ->
         AlertDialog(
             onDismissRequest = { pendingProjectSwitch = null },
+            containerColor = colors.surface,
             title = { Text("Change project?") },
             text = { Text("The terminal will restart in this project.") },
             confirmButton = {
@@ -462,6 +488,7 @@ private fun WorkspaceShell(
     pendingShellSwitch?.let { target ->
         AlertDialog(
             onDismissRequest = { pendingShellSwitch = null },
+            containerColor = colors.surface,
             title = { Text("Restart terminal?") },
             text = { Text("Changing shells closes the current terminal.") },
             confirmButton = {
@@ -476,6 +503,7 @@ private fun WorkspaceShell(
     if (resetLinuxConfirmation) {
         AlertDialog(
             onDismissRequest = { resetLinuxConfirmation = false },
+            containerColor = colors.surface,
             title = { Text("Reset Linux") },
             text = { Text("Your workspace files will stay safe.") },
             confirmButton = {
@@ -545,8 +573,10 @@ private fun WorkspaceContent(
     agentStatuses: Map<AgentId, AgentInstallStatus>,
     onChatConnect: () -> Unit,
     onChatAgentSelect: (AgentId) -> Unit,
+    onChatModelSelect: (String) -> Unit,
     onChatPermission: (String?) -> Unit,
     onOpenAiTools: () -> Unit,
+    onOpenTerminal: () -> Unit,
     onRequestLinuxSwitch: () -> Unit,
     onRequestBasicShell: () -> Unit,
     hazeState: HazeState,
@@ -605,8 +635,10 @@ private fun WorkspaceContent(
             linuxReady = linuxState.activeDistro != null && !linuxState.useBasicShell,
             onAgentSelect = onChatAgentSelect,
             onConnect = onChatConnect,
+            onModelSelect = onChatModelSelect,
             onPermission = onChatPermission,
             onOpenAiTools = onOpenAiTools,
+            onOpenTerminal = onOpenTerminal,
         )
     } else {
         Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -634,6 +666,8 @@ private fun WorkspaceContent(
 @Composable
 private fun FloatingCommandDock(
     onSubmit: (String) -> Unit,
+    commands: List<AcpSlashCommand>,
+    onSlashCommand: (String) -> Unit,
     busy: Boolean,
     onStop: () -> Unit,
     hazeState: HazeState,
@@ -642,50 +676,89 @@ private fun FloatingCommandDock(
 ) {
     val colors = WorkspaceThemeColors
     var text by remember { mutableStateOf("") }
+    var slashPickerOpen by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
-    Row(
-        modifier.fillMaxWidth()
-            .imePadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .clip(WorkspaceShapes.composer)
-            .hazeEffect(state = hazeState, style = blurStyle)
-            .background(colors.surface.copy(alpha = 0.9f))
-            .border(1.dp, colors.borderSubtle, WorkspaceShapes.composer)
-            .padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        TextField(
-            value = text,
-            onValueChange = { text = it },
-            modifier = Modifier.weight(1f),
-            placeholder = { Text("Ask or type anything...", color = colors.textMuted) },
-            textStyle = MaterialTheme.typography.bodyLarge,
-            singleLine = false,
-            maxLines = 4,
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = Color.Transparent,
-                unfocusedContainerColor = Color.Transparent,
-                disabledContainerColor = Color.Transparent,
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent,
-                cursorColor = colors.accent,
-            ),
-        )
-        Surface(
-            modifier = Modifier.size(48.dp).tactileClickable {
-                if (busy) onStop() else if (text.isNotBlank()) {
-                    onSubmit(text)
-                    text = ""
-                    focusManager.clearFocus()
-                }
-            }.semantics { contentDescription = if (busy) "Stop response" else "Send" },
-            color = if (busy) colors.surfaceRaised else colors.accent,
-            shape = WorkspaceShapes.pill,
+    val localCommands = remember { listOf(AcpSlashCommand("new", "New session"), AcpSlashCommand("clear", "Clear chat"), AcpSlashCommand("terminal", "Open Terminal")) }
+    val allCommands = remember(commands) { (localCommands + commands).distinctBy { it.name } }
+    val query = text.removePrefix("/").substringBefore(' ').lowercase()
+    val filtered = allCommands.filter { query.isBlank() || it.name.lowercase().startsWith(query) }
+    Column(modifier.fillMaxWidth().imePadding().navigationBarsPadding()) {
+        if (slashPickerOpen) Surface(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 6.dp)
+                .border(1.dp, colors.borderSubtle, WorkspaceShapes.panel),
+            color = colors.surface,
+            shape = WorkspaceShapes.panel,
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                if (busy) Text("Stop", color = colors.textPrimary, style = MaterialTheme.typography.labelSmall)
-                else WorkspaceIconView(WorkspaceIcons.PaperPlaneRight, contentDescription = "Send")
+            LazyColumn(Modifier.heightIn(max = 240.dp)) {
+                if (filtered.isEmpty()) item { Text("No matching commands", Modifier.padding(16.dp), color = colors.textMuted) }
+                items(filtered, key = { it.name }) { command ->
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).tactileClickable {
+                            if (command in localCommands) {
+                                onSlashCommand(command.name)
+                                text = ""
+                            } else text = "/${command.name} "
+                            slashPickerOpen = false
+                        }.padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text("/${command.name}", color = colors.textPrimary, style = MaterialTheme.typography.labelLarge)
+                        Text(command.description.orEmpty(), Modifier.weight(1f), color = colors.textMuted, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                    }
+                }
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                .clip(WorkspaceShapes.composer)
+                .hazeEffect(state = hazeState, style = blurStyle)
+                .background(colors.surface.copy(alpha = 0.9f))
+                .border(1.dp, colors.borderSubtle, WorkspaceShapes.composer)
+                .padding(start = 6.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                Modifier.size(48.dp).tactileClickable {
+                    slashPickerOpen = !slashPickerOpen
+                    if (slashPickerOpen) text = text.takeIf { it.startsWith("/") } ?: "/"
+                }.semantics { contentDescription = "Open slash commands" },
+                color = colors.surfaceRaised,
+                shape = WorkspaceShapes.pill,
+            ) { Box(contentAlignment = Alignment.Center) { Text("/", color = colors.textPrimary, style = MaterialTheme.typography.titleLarge) } }
+            TextField(
+                value = text,
+                onValueChange = { value -> text = value; slashPickerOpen = value.startsWith("/") },
+                modifier = Modifier.weight(1f),
+                placeholder = { Text("Ask or type anything...", color = colors.textMuted) },
+                textStyle = MaterialTheme.typography.bodyLarge,
+                singleLine = false,
+                maxLines = 4,
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
+                    disabledContainerColor = Color.Transparent,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                    cursorColor = colors.accent,
+                ),
+            )
+            Surface(
+                modifier = Modifier.size(48.dp).tactileClickable {
+                    if (busy) onStop() else if (text.isNotBlank()) {
+                        onSubmit(text)
+                        text = ""
+                        slashPickerOpen = false
+                        focusManager.clearFocus()
+                    }
+                }.semantics { contentDescription = if (busy) "Stop response" else "Send" },
+                color = if (busy) colors.surfaceRaised else colors.accent,
+                shape = WorkspaceShapes.pill,
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (busy) Text("Stop", color = colors.textPrimary, style = MaterialTheme.typography.labelSmall)
+                    else WorkspaceIconView(WorkspaceIcons.PaperPlaneRight, contentDescription = "Send")
+                }
             }
         }
     }
@@ -700,6 +773,10 @@ private fun WorkspaceDrawer(
     runtime: RuntimeSnapshot,
     notificationsOff: Boolean,
     linuxState: LinuxEnvironmentState,
+    toolsExpanded: Boolean,
+    activeProjectName: String?,
+    installedAgentCount: Int,
+    onToggleTools: () -> Unit,
     onLinuxSettings: () -> Unit,
     onProjects: () -> Unit,
     onAiTools: () -> Unit,
@@ -765,19 +842,33 @@ private fun WorkspaceDrawer(
             }
         }
         Spacer(Modifier.size(8.dp))
-        WorkspaceDrawerAction("Projects", "Browse files and repositories", { WorkspaceIconView(WorkspaceIcons.FolderSimple, contentDescription = null) }, onProjects)
-        WorkspaceDrawerAction("AI Tools", "Manage agents and provider keys", { WorkspaceIconView(WorkspaceIcons.Plug, contentDescription = null) }, onAiTools)
-        WorkspaceDrawerAction("GitHub", "Connect your account", { WorkspaceIconView(WorkspaceIcons.GitBranch, contentDescription = null) }, onGitHub)
-        WorkspaceDrawerAction(
-            title = "Linux",
-            detail = when {
-                linuxState.useBasicShell -> "Basic shell"
-                linuxState.installedDistro != null -> linuxState.installedDistro?.title ?: "Not installed"
-                else -> "Not installed"
-            },
-            icon = { WorkspaceIconView(WorkspaceIcons.Cpu, contentDescription = null) },
-            onClick = onLinuxSettings,
-        )
+        val toolsRotation by androidx.compose.animation.core.animateFloatAsState(if (toolsExpanded) 180f else 0f, label = "toolsChevron")
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).tactileClickable(onClick = onToggleTools)
+                .semantics { contentDescription = if (toolsExpanded) "Collapse tools" else "Expand tools" },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            WorkspaceIconView(WorkspaceIcons.SquaresFour, contentDescription = null)
+            Text("Tools", Modifier.weight(1f), color = colors.textPrimary, style = MaterialTheme.typography.bodyLarge)
+            WorkspaceIconView(WorkspaceIcons.CaretDown, if (toolsExpanded) "Collapse tools" else "Expand tools", Modifier.rotate(toolsRotation), size = 18.dp)
+        }
+        androidx.compose.animation.AnimatedVisibility(toolsExpanded) {
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 2.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(Modifier.width(1.dp).height(192.dp).background(colors.borderSubtle))
+                Column(Modifier.weight(1f)) {
+                    DrawerToolRow("Projects", activeProjectName ?: "None", WorkspaceIcons.FolderSimple, onProjects)
+                    DrawerToolRow("AI Tools", if (installedAgentCount > 0) "$installedAgentCount installed" else "Set up", WorkspaceIcons.Cpu, onAiTools)
+                    DrawerToolRow("GitHub", "Connect", WorkspaceIcons.GitBranch, onGitHub)
+                    DrawerToolRow(
+                        "Linux",
+                        when { linuxState.useBasicShell -> "Basic shell"; linuxState.installedDistro != null -> linuxState.installedDistro?.title ?: "Set up"; else -> "Set up" },
+                        WorkspaceIcons.TerminalWindow,
+                        onLinuxSettings,
+                    )
+                }
+            }
+        }
         Spacer(Modifier.weight(1f))
         Spacer(Modifier.size(10.dp))
         WorkspaceRuntimeFooter(
@@ -792,25 +883,17 @@ private fun WorkspaceDrawer(
 }
 
 @Composable
-private fun WorkspaceDrawerAction(
-    title: String,
-    detail: String,
-    icon: @Composable () -> Unit,
-    onClick: () -> Unit,
-) {
+private fun DrawerToolRow(title: String, detail: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
     val colors = WorkspaceThemeColors
-    Surface(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).tactileClickable(onClick = onClick),
-        color = colors.surfaceRaised,
-        shape = WorkspaceShapes.composer,
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).tactileClickable(onClick = onClick)
+            .semantics { contentDescription = "$title, $detail" },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            icon()
-            Column(Modifier.weight(1f)) {
-                Text(title, color = colors.textPrimary, style = MaterialTheme.typography.bodyLarge)
-                Text(detail, color = colors.textMuted, style = MaterialTheme.typography.bodySmall)
-            }
-        }
+        WorkspaceIconView(icon, contentDescription = null, size = 19.dp)
+        Text(title, Modifier.weight(1f), color = colors.textPrimary, style = MaterialTheme.typography.bodyMedium)
+        Text(detail, color = colors.textMuted, style = MaterialTheme.typography.labelSmall, maxLines = 1)
     }
 }
 

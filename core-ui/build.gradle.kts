@@ -27,6 +27,7 @@ dependencies {
     implementation(libs.haze)
     implementation(libs.haze.materials)
     implementation(libs.squircle.shape)
+    implementation(project(":core-agent"))
     testImplementation(libs.junit)
 }
 

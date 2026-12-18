@@ -3,6 +3,8 @@ package dev.nazatric.kubedroid
 import dev.nazatric.kubedroid.agent.acp.AcpConnectionState
 import dev.nazatric.kubedroid.agent.acp.AcpEvent
 import dev.nazatric.kubedroid.agent.acp.AcpPermissionOption
+import dev.nazatric.kubedroid.agent.acp.AcpModelInfo
+import dev.nazatric.kubedroid.agent.acp.AcpSlashCommand
 import dev.nazatric.kubedroid.core.agent.AcpAgentSpec
 import dev.nazatric.kubedroid.core.agent.AgentInstallStatus
 import org.junit.Assert.assertEquals
@@ -16,6 +18,38 @@ class ChatAcpStateTest {
         assertFalse(canUseAcpChat(true, AgentInstallStatus.CHECKING))
         assertFalse(canUseAcpChat(true, AgentInstallStatus.NOT_INSTALLED))
         assertTrue(canUseAcpChat(true, AgentInstallStatus.INSTALLED))
+    }
+
+    @Test fun modelAndSlashCommandUpdatesReachTheChatSwitcherAndPicker() {
+        val initial = ChatAgentState()
+        val ready = ChatAcpStateReducer.apply(
+            initial,
+            AcpEvent.SessionReady("s1", availableModels = listOf(AcpModelInfo("m1", "Model One")), currentModelId = "m1"),
+            1L,
+        ).state
+        assertEquals("m1", ready.currentModelId)
+        assertEquals("Model One", ready.availableModels.single().name)
+        val switched = ChatAcpStateReducer.apply(ready, AcpEvent.ModelChanged("m2"), 1L).state
+        assertEquals("m2", switched.currentModelId)
+        val commands = ChatAcpStateReducer.apply(
+            switched,
+            AcpEvent.CommandsUpdated("s1", listOf(AcpSlashCommand("review", "Review changes"))),
+            1L,
+        ).state
+        assertEquals("review", commands.commands.single().name)
+        assertEquals("Review changes", commands.commands.single().description)
+    }
+
+    @Test fun newAssistantTurnDoesNotOverwriteEarlierAssistantReply() {
+        val history = ChatAgentState(messages = listOf(
+            ChatLine(1L, "First answer", assistant = true),
+            ChatLine(2L, "Next question", assistant = false),
+        ))
+        val updated = ChatAcpStateReducer.apply(history, AcpEvent.TextChunk("s1", "Second answer"), 3L).state
+        assertEquals(3, updated.messages.size)
+        assertEquals("First answer", updated.messages[0].text)
+        assertEquals("Next question", updated.messages[1].text)
+        assertEquals("Second answer", updated.messages[2].text)
     }
 
     @Test fun liveTextChunksStreamIntoOneAssistantMessageAndPermissionsRemainActionable() {

@@ -34,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -197,6 +198,7 @@ private fun AgentList(
     removeAgent?.let { agent ->
         AlertDialog(
             onDismissRequest = { removeAgent = null },
+            containerColor = colors.surface,
             title = { Text("Remove ${agent.name}?") },
             text = { Text("This removes the agent tools.") },
             confirmButton = {
@@ -215,19 +217,32 @@ private fun AgentList(
     }
 }
 
+internal object ProviderAccordionReducer {
+    fun toggle(openProvider: AiProvider?, tappedProvider: AiProvider): AiProvider? =
+        if (openProvider == tappedProvider) null else tappedProvider
+}
+
 @Composable
 private fun ProviderList(vault: ProviderKeyVault) {
     val colors = WorkspaceThemeColors
-    val scope = rememberCoroutineScope()
     var refresh by remember { mutableStateOf(0) }
     var message by remember { mutableStateOf<String?>(null) }
+    var expandedProvider by remember { mutableStateOf<AiProvider?>(null) }
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        item { Text("Keys are encrypted on this device and passed to Linux agents through their environment.", color = colors.textSecondary, modifier = Modifier.padding(top = 18.dp, bottom = 4.dp)) }
+        item { Text("Your keys stay encrypted on this device.", color = colors.textSecondary, modifier = Modifier.padding(top = 18.dp, bottom = 4.dp)) }
         items(AiProvider.entries, key = { it.name }) { provider ->
-            ProviderKeyRow(provider, vault, refresh, onChanged = { refresh++ }, onMessage = { message = it })
+            ProviderKeyRow(
+                provider = provider,
+                vault = vault,
+                refresh = refresh,
+                expanded = expandedProvider == provider,
+                onToggle = { expandedProvider = ProviderAccordionReducer.toggle(expandedProvider, provider) },
+                onChanged = { refresh++ },
+                onMessage = { message = it },
+            )
         }
         item { message?.let { Text(it, color = colors.textSecondary, modifier = Modifier.padding(vertical = 12.dp)) } }
         item { Spacer(Modifier.size(12.dp)) }
@@ -239,6 +254,8 @@ private fun ProviderKeyRow(
     provider: AiProvider,
     vault: ProviderKeyVault,
     refresh: Int,
+    expanded: Boolean,
+    onToggle: () -> Unit,
     onChanged: () -> Unit,
     onMessage: (String?) -> Unit,
 ) {
@@ -251,56 +268,73 @@ private fun ProviderKeyRow(
     var baseUrl by remember(provider, refresh) { mutableStateOf(status.baseUrl.orEmpty()) }
     var visible by remember(provider) { mutableStateOf(false) }
     var probing by remember { mutableStateOf(false) }
-    Surface(Modifier.fillMaxWidth(), color = colors.surfaceLow, shape = RoundedCornerShape(20.dp)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(provider.displayName, color = colors.textPrimary, style = MaterialTheme.typography.titleMedium)
-                    Text(status.maskedHint ?: if (status.configured) "Key saved" else "No key saved", color = colors.textSecondary)
-                }
+    val statusLabel = when {
+        status.probeStatus == ProbeStatus.CONNECTED -> "Connected"
+        status.configured && status.probeStatus in setOf(ProbeStatus.INVALID_KEY, ProbeStatus.INVALID_URL) -> "Needs attention"
+        status.configured -> "Saved"
+        else -> "Not set"
+    }
+    val statusColor = when {
+        status.probeStatus == ProbeStatus.CONNECTED -> colors.success
+        status.configured && statusLabel != "Saved" -> colors.danger
+        status.configured -> colors.accent
+        else -> colors.textMuted
+    }
+    Column(Modifier.fillMaxWidth()) {
+        val rotation by androidx.compose.animation.core.animateFloatAsState(if (expanded) 180f else 0f, label = "keyRowChevron")
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 56.dp).tactileClickable(onClick = onToggle)
+                .semantics { contentDescription = "${provider.displayName}, $statusLabel" },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(provider.displayName, Modifier.weight(1f), color = colors.textPrimary, style = MaterialTheme.typography.titleSmall)
+            Text(statusLabel, color = statusColor, style = MaterialTheme.typography.labelSmall)
+            WorkspaceIconView(WorkspaceIcons.CaretDown, if (expanded) "Collapse ${provider.displayName}" else "Expand ${provider.displayName}", Modifier.rotate(rotation), size = 18.dp)
+        }
+        androidx.compose.animation.AnimatedVisibility(expanded) {
+            Column(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (provider.keyPortalUrl != null) TextButton(
                     onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(provider.keyPortalUrl))) } },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) { Text("Get key") }
-            }
-            if (provider == AiProvider.CUSTOM) {
-                OutlinedTextField(
-                    value = baseUrl, onValueChange = { baseUrl = it }, label = { Text("API base URL") },
+                if (provider == AiProvider.CUSTOM) OutlinedTextField(
+                    value = baseUrl, onValueChange = { baseUrl = it }, label = { Text("Server URL") },
                     modifier = Modifier.fillMaxWidth(), singleLine = true,
                 )
-            }
-            OutlinedTextField(
-                value = key, onValueChange = { key = it }, label = { Text(if (status.configured) "Replace API key" else "API key") },
-                modifier = Modifier.fillMaxWidth(), singleLine = true,
-                visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
-                trailingIcon = {
-                    TextButton(onClick = { visible = !visible }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (visible) "Hide" else "Show") }
-                },
-            )
-            Text("Connection: ${status.probeStatus.toCalmLabel()}", color = colors.textSecondary)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = {
-                        runCatching { vault.set(provider, key, baseUrl.takeIf { provider == AiProvider.CUSTOM }) }
-                            .onSuccess { key = ""; onChanged(); onMessage("Key saved securely") }
-                            .onFailure { onMessage("Could not save key. Check the value and try again.") }
+                OutlinedTextField(
+                    value = key, onValueChange = { key = it }, label = { Text(if (status.configured) "Replace API key" else "API key") },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true,
+                    visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        TextButton(onClick = { visible = !visible }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (visible) "Hide" else "Show") }
                     },
-                    enabled = key.isNotBlank(), modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
-                ) { Text("Save") }
-                OutlinedButton(
-                    onClick = {
-                        probing = true
-                        scope.launch(Dispatchers.IO) {
-                            val result = ProviderProbe(vault).probe(provider)
-                            withContext(Dispatchers.Main) { probing = false; onChanged(); onMessage("Connection: ${result.toCalmLabel()}") }
-                        }
-                    },
-                    enabled = status.configured && !probing,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                ) { Text(if (probing) "Checking…" else "Test") }
+                )
+                Text("Connection · ${status.probeStatus.toCalmLabel()}", color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button(
+                        onClick = {
+                            runCatching { vault.set(provider, key, baseUrl.takeIf { provider == AiProvider.CUSTOM }) }
+                                .onSuccess { key = ""; onChanged(); onMessage("Key saved") }
+                                .onFailure { onMessage("Check the key and try again") }
+                        },
+                        enabled = key.isNotBlank(), modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+                    ) { Text("Save") }
+                    TextButton(
+                        onClick = {
+                            probing = true
+                            scope.launch(Dispatchers.IO) {
+                                val result = ProviderProbe(vault).probe(provider)
+                                withContext(Dispatchers.Main) { probing = false; onChanged(); onMessage("Connection · ${result.toCalmLabel()}") }
+                            }
+                        },
+                        enabled = status.configured && !probing,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) { Text(if (probing) "Checking..." else "Test") }
+                    if (status.configured) TextButton(onClick = { vault.remove(provider); onChanged(); onMessage("Key removed") }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove") }
+                }
             }
-            if (status.configured) TextButton(onClick = { vault.remove(provider); onChanged(); onMessage("Key removed") }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove key") }
         }
     }
 }

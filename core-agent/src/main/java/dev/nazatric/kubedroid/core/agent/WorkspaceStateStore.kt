@@ -8,7 +8,18 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 @Serializable
-data class PersistedChatMessage(val id: Long, val text: String, val role: String = "user")
+data class PersistedChatMessage(
+    val id: Long,
+    val text: String,
+    val role: String = "user",
+    val agentName: String? = null,
+    val modelName: String? = null,
+    val thoughtText: String = "",
+    val toolCalls: List<TimelineToolCall> = emptyList(),
+    val planSteps: List<TimelinePlanStep> = emptyList(),
+    val isStreaming: Boolean = false,
+    val stopReason: String? = null,
+)
 
 @Serializable
 data class PersistedWorkspaceSession(

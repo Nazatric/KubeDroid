@@ -1,6 +1,8 @@
 package dev.nazatric.kubedroid
 
 import dev.nazatric.kubedroid.core.agent.PersistedChatMessage
+import dev.nazatric.kubedroid.core.agent.TimelinePlanStep
+import dev.nazatric.kubedroid.core.agent.TimelineToolCall
 import dev.nazatric.kubedroid.core.agent.PersistedWorkspaceSession
 import dev.nazatric.kubedroid.core.agent.PersistedWorkspaceState
 import dev.nazatric.kubedroid.core.agent.WorkspaceMode
@@ -16,7 +18,20 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-data class WorkspaceMessage(val id: Long, val text: String, val isAssistant: Boolean = false)
+data class WorkspaceMessage(
+    val id: Long,
+    val text: String,
+    val isAssistant: Boolean = false,
+    val agentName: String? = null,
+    val modelName: String? = null,
+    val thoughtText: String = "",
+    val toolCalls: List<TimelineToolCall> = emptyList(),
+    val planSteps: List<TimelinePlanStep> = emptyList(),
+    val isStreaming: Boolean = false,
+    val stopReason: String? = null,
+)
+
+enum class WorkspaceDestination { PROJECTS, AI_TOOLS, GITHUB, LINUX }
 
 data class WorkspaceShellState(
     val sessions: List<WorkspaceSession> = emptyList(),
@@ -26,6 +41,8 @@ data class WorkspaceShellState(
     val keepAwake: Boolean = false,
     val messages: List<WorkspaceMessage> = emptyList(),
     val activeProjectName: String? = null,
+    val toolsExpanded: Boolean = false,
+    val destination: WorkspaceDestination? = null,
 )
 
 /** Local workspace state is saved atomically; runtime actions are delegated to the service client. */
@@ -90,6 +107,39 @@ class WorkspaceShellViewModel(
         mutableState.value = mutableState.value.copy(mode = mode)
     }
 
+    fun toggleToolsBranch() {
+        mutableState.value = mutableState.value.copy(toolsExpanded = !mutableState.value.toolsExpanded)
+    }
+
+    fun openDestination(destination: WorkspaceDestination) {
+        mutableState.value = mutableState.value.copy(destination = destination)
+    }
+
+    fun openProjects() = openDestination(WorkspaceDestination.PROJECTS)
+    fun openAiTools() = openDestination(WorkspaceDestination.AI_TOOLS)
+    fun openGitHub() = openDestination(WorkspaceDestination.GITHUB)
+    fun openLinux() = openDestination(WorkspaceDestination.LINUX)
+
+    fun dismissDestination() {
+        mutableState.value = mutableState.value.copy(destination = null)
+    }
+
+    fun clearChat() {
+        updateChatMessages(emptyList())
+    }
+
+    fun executeLocalSlashCommand(input: String): Boolean = when (input.trim().substringBefore(' ').lowercase()) {
+        "/clear" -> { clearChat(); true }
+        "/new" -> { createSession(); true }
+        "/terminal" -> { switchMode(WorkspaceMode.Terminal); true }
+        else -> false
+    }
+
+    fun updateChatMessages(messages: List<WorkspaceMessage>) {
+        mutableState.value = mutableState.value.copy(messages = messages)
+        persist()
+    }
+
     fun setActiveProject(name: String?) {
         mutableState.value = mutableState.value.copy(activeProjectName = name)
         persist()
@@ -135,9 +185,9 @@ class WorkspaceShellViewModel(
         val activeId = current.activeSessionId ?: current.sessions.first().id
         val sessionsWithCurrentMessages = current.sessions.map { session ->
             val messages = if (session.id == activeId) {
-                current.messages.map { PersistedChatMessage(it.id, it.text, if (it.isAssistant) "assistant" else "user") }
+                current.messages.map { it.toPersisted() }
             } else {
-                loadMessagesFor(session.id).map { PersistedChatMessage(it.id, it.text, if (it.isAssistant) "assistant" else "user") }
+                loadMessagesFor(session.id).map { it.toPersisted() }
             }
             PersistedWorkspaceSession(session.id, session.title, messages)
         }
@@ -155,8 +205,18 @@ class WorkspaceShellViewModel(
         runtimeController.updateSessionCount(current.sessions.size)
     }
 
+    private fun WorkspaceMessage.toPersisted() = PersistedChatMessage(
+        id = id, text = text, role = if (isAssistant) "assistant" else "user", agentName = agentName,
+        modelName = modelName, thoughtText = thoughtText, toolCalls = toolCalls, planSteps = planSteps,
+        isStreaming = isStreaming, stopReason = stopReason,
+    )
+
     private fun loadMessagesFor(sessionId: String): List<WorkspaceMessage> =
-        store?.load()?.sessions?.firstOrNull { it.id == sessionId }?.messages?.map { WorkspaceMessage(it.id, it.text, isAssistant = it.role == "assistant") }
+        store?.load()?.sessions?.firstOrNull { it.id == sessionId }?.messages?.map { WorkspaceMessage(
+            id = it.id, text = it.text, isAssistant = it.role == "assistant", agentName = it.agentName,
+            modelName = it.modelName, thoughtText = it.thoughtText, toolCalls = it.toolCalls,
+            planSteps = it.planSteps, isStreaming = it.isStreaming, stopReason = it.stopReason,
+        ) }
             ?: emptyList()
 
     private fun PersistedWorkspaceState.toShellState(): WorkspaceShellState {
@@ -167,7 +227,11 @@ class WorkspaceShellViewModel(
             activeSessionId = active.id,
             darkTheme = safe.darkTheme,
             keepAwake = safe.keepAwake,
-            messages = active.messages.map { WorkspaceMessage(it.id, it.text, isAssistant = it.role == "assistant") },
+            messages = active.messages.map { WorkspaceMessage(
+            id = it.id, text = it.text, isAssistant = it.role == "assistant", agentName = it.agentName,
+            modelName = it.modelName, thoughtText = it.thoughtText, toolCalls = it.toolCalls,
+            planSteps = it.planSteps, isStreaming = it.isStreaming, stopReason = it.stopReason,
+        ) },
             activeProjectName = safe.activeProjectName,
         )
     }

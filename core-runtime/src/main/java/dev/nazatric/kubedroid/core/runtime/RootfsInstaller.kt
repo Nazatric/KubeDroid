@@ -170,16 +170,14 @@ class RootfsInstaller(context: Context) {
         tmp.setReadable(true, false)
         tmp.setWritable(true, false)
         tmp.setExecutable(true, false)
-        File(profileDir, "kubedroid.sh").writeText(PROFILE_TEXT)
-        writeRootfsTools(root, distro)
+        LinuxRuntimeScriptsSynchronizer.sync(root, distro)
     }
 
     /** Rewrites app-owned helper scripts on every Linux launch/tool call, including old installs. */
     fun refreshTools(distro: LinuxDistro): Boolean {
         val root = File(filesDir, "$LINUX_DIRECTORY/${distro.name.lowercase()}")
         if (!root.isDirectory) return false
-        writeRootfsTools(root, distro)
-        return true
+        return LinuxRuntimeScriptsSynchronizer.sync(root, distro)
     }
 
     private suspend fun installShrootIfAvailable(archive: File, checksum: String, linuxDirectory: File, distro: LinuxDistro) {
@@ -223,16 +221,6 @@ class RootfsInstaller(context: Context) {
         } finally {
             log.delete()
         }
-    }
-
-    private fun writeRootfsTools(root: File, distro: LinuxDistro) {
-        val binaryDirectory = File(root, "usr/local/bin").apply { mkdirs() }
-        val setup = File(binaryDirectory, "kubedroid-setup-tools")
-        setup.writeText(LinuxSetupScripts.setupToolsScript(distro))
-        setup.setExecutable(true, false)
-        val agent = File(binaryDirectory, "kubedroid-agent")
-        agent.writeText(LinuxSetupScripts.agentWrapperScript())
-        agent.setExecutable(true, false)
     }
 
     private fun shrootSetupCommand(distro: LinuxDistro): String {
@@ -297,7 +285,6 @@ class RootfsInstaller(context: Context) {
         private const val SHROOT_CLI = "libshroot_cli.so"
         private const val NETWORK_TIMEOUT_MS = 20_000
         private const val RESOLVER_TEXT = "nameserver 1.1.1.1\nnameserver 8.8.8.8\n"
-        private const val PROFILE_TEXT = "export HOME=/workspace\nexport TERM=xterm-256color\nexport PS1='~/workspace $ '\ncd /workspace\n"
 
     }
 }
