@@ -56,14 +56,21 @@ class AgentManager(
     @Synchronized
     fun refresh(): Job {
         refreshJob?.takeIf { it.isActive }?.let { return it }
-        mutableStatuses.value = AgentCatalog.all.associate { it.id to AgentInstallStatus.CHECKING }
+        val previous = mutableStatuses.value
         return scope.launch {
             val result = runCatching { probe.checkAll() }
                 .fold(
                     onSuccess = { AgentManagerBatchCheck.parse(it.success, it.output) },
-                    onFailure = { AgentCatalog.all.associate { agent -> agent.id to AgentInstallStatus.ERROR } },
+                    onFailure = { AgentCatalog.all.associate { agent ->
+                        agent.id to (previous[agent.id]?.takeUnless { status -> status == AgentInstallStatus.CHECKING || status == AgentInstallStatus.ERROR }
+                            ?: AgentInstallStatus.ERROR)
+                    } },
                 )
-            mutableStatuses.value = result
+            mutableStatuses.value = result.mapValues { (agentId, status) ->
+                if (status == AgentInstallStatus.ERROR) {
+                    previous[agentId]?.takeUnless { it == AgentInstallStatus.CHECKING || it == AgentInstallStatus.ERROR } ?: status
+                } else status
+            }
         }.also { refreshJob = it }
     }
 

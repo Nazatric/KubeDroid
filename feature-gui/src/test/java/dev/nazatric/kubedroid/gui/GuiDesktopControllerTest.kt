@@ -16,7 +16,7 @@ class GuiDesktopControllerTest {
                 when {
                     command.endsWith(" stop") -> true to "STOPPED"
                     command.endsWith(" status") -> true to "INSTALLED\nSTOPPED"
-                    command.startsWith("for log in") -> true to "xvfb tail\nx11vnc tail"
+                    command.startsWith("for log in") -> true to "xvnc tail\nxvfb tail\nx11vnc tail"
                     else -> { delay(500); true to "READY 5901" }
                 }
             },
@@ -26,6 +26,7 @@ class GuiDesktopControllerTest {
         assertFalse(result.isSuccess)
         assertEquals("Desktop took too long to start", result.exceptionOrNull()?.message)
         assertTrue(controller.lastStartLog().contains("Desktop took too long to start"))
+        assertTrue(controller.lastStartLog().contains("xvnc tail"))
         assertTrue(controller.lastStartLog().contains("xvfb tail"))
         assertTrue(controller.lastStartLog().contains("x11vnc tail"))
         controller.close()
@@ -44,6 +45,15 @@ class GuiDesktopControllerTest {
         delay(50)
         job.cancelAndJoin()
         assertTrue(job.isCancelled)
+        controller.close()
+    }
+
+    @Test fun desktopQuickAppsUseOnlyTheSupportedAllowlist() = runBlocking {
+        val commands = mutableListOf<String>()
+        val controller = GuiDesktopController(runCommand = { command, _ -> commands += command; true to "OPENED terminal" })
+        assertTrue(controller.launchQuickApp("terminal").first)
+        assertTrue(commands.single().endsWith(" app terminal"))
+        assertFalse(runCatching { controller.launchQuickApp("; id") }.isSuccess)
         controller.close()
     }
 

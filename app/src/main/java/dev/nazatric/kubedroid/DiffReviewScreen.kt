@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,6 +32,7 @@ internal fun DiffReviewScreen(diff: String, onDismiss: () -> Unit) {
     var split by remember { mutableStateOf(false) }
     val colors = WorkspaceThemeColors
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = colors.canvas) {
         Column(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Review changes", Modifier.weight(1f), color = colors.textPrimary, style = MaterialTheme.typography.titleLarge)
@@ -57,6 +59,7 @@ internal fun DiffReviewScreen(diff: String, onDismiss: () -> Unit) {
                     }
                 }
             }
+        }
         }
     }
 }

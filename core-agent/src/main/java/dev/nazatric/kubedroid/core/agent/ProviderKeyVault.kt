@@ -66,7 +66,20 @@ class ProviderKeyVault(
         buildMap {
             load().forEach { (provider, credential) ->
                 put(provider.envVar, credential.apiKey)
-                credential.baseUrl?.let { put("${provider.envVar.removeSuffix("_API_KEY")}_BASE_URL", it) }
+                when (provider) {
+                    AiProvider.GEMINI -> put("GOOGLE_API_KEY", credential.apiKey)
+                    else -> Unit
+                }
+                credential.baseUrl?.let { baseUrl ->
+                    val baseUrlNames = when (provider) {
+                        AiProvider.ANTHROPIC -> listOf("ANTHROPIC_BASE_URL")
+                        AiProvider.OPENAI -> listOf("OPENAI_BASE_URL")
+                        AiProvider.GEMINI -> listOf("GEMINI_BASE_URL", "GOOGLE_API_BASE_URL")
+                        AiProvider.OPENROUTER -> listOf("OPENROUTER_BASE_URL")
+                        AiProvider.CUSTOM -> listOf("CUSTOM_BASE_URL")
+                    }
+                    baseUrlNames.forEach { put(it, baseUrl) }
+                }
             }
         }
     }

@@ -306,6 +306,7 @@ private fun WorkspaceShell(
     var resetLinuxConfirmation by remember { mutableStateOf(false) }
     var pendingShellSwitch by remember { mutableStateOf<String?>(null) }
     var pendingProjectSwitch by remember { mutableStateOf<String?>(null) }
+    var pendingProjectInstructions by remember { mutableStateOf<Pair<java.io.File, String>?>(null) }
     var pendingExportProject by remember { mutableStateOf<java.io.File?>(null) }
     var exportMessage by remember { mutableStateOf<String?>(null) }
     val exportDocument = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
@@ -363,7 +364,7 @@ private fun WorkspaceShell(
             }
             if (toolsSetupRunning) kotlinx.coroutines.delay(1_000)
         }
-        if (toolsSetupRunning) viewModel.setHasDevTools(null)
+        if (toolsSetupRunning) viewModel.setHasDevTools(false)
         toolsSetupRunning = false
     }
     var previousMode by remember { mutableStateOf(state.mode) }
@@ -377,14 +378,8 @@ private fun WorkspaceShell(
         if (previousMode == WorkspaceMode.Terminal && state.mode != WorkspaceMode.Terminal) agentManager.refresh()
         previousMode = state.mode
     }
-    LaunchedEffect(state.mode) {
-        if (state.mode != WorkspaceMode.Chat) {
-            keyboardController?.hide()
-            focusManager.clearFocus()
-        }
-    }
-    LaunchedEffect(drawerState.isOpen) {
-        if (drawerState.isOpen) {
+    LaunchedEffect(state.mode, drawerState.isOpen, state.destination) {
+        if (WorkspaceInteractionPolicy.shouldDismissKeyboard(state.mode, drawerState.isOpen, state.destination)) {
             keyboardController?.hide()
             focusManager.clearFocus()
         }
@@ -496,7 +491,6 @@ private fun WorkspaceShell(
                 onFullscreenChanged = { screenFullscreen = it },
                 terminalSessions = terminalSessions,
                 onInstallTools = {
-                    viewModel.dismissInstallToolsOffer()
                     toolsSetupRunning = true
                     val sessionId = state.activeSessionId ?: state.sessions.firstOrNull()?.id ?: "session-1"
                     terminalSessions.sendToSession(sessionId, "kubedroid-setup-tools")
@@ -515,8 +509,12 @@ private fun WorkspaceShell(
                 onChatPermission = chatController::answerPermission,
                 onOpenAiTools = viewModel::openAiTools,
                 onOpenTerminal = { viewModel.switchMode(WorkspaceMode.Terminal) },
-                onRequestLinuxSwitch = { pendingShellSwitch = "linux" },
-                onRequestBasicShell = { pendingShellSwitch = "basic" },
+                onRequestLinuxSwitch = {
+                    if (WorkspaceInteractionPolicy.shouldPromptForRuntimeSwitch(linuxState, targetBasicShell = false)) pendingShellSwitch = "linux"
+                },
+                onRequestBasicShell = {
+                    if (WorkspaceInteractionPolicy.shouldPromptForRuntimeSwitch(linuxState, targetBasicShell = true)) pendingShellSwitch = "basic"
+                },
                 hazeState = hazeState,
                 blurStyle = blurStyle,
                 onHyperlinkClick = { url -> BrowserHelper.openHttps(context, url) },
@@ -562,6 +560,16 @@ private fun WorkspaceShell(
             activeProject = state.activeProjectName,
             onProjectSelected = { name ->
                 if (state.activeProjectName != name) pendingProjectSwitch = name
+            },
+            onInjectInstructions = { projectDirectory, instructions ->
+                if (state.activeProjectName == projectDirectory.name) {
+                    chatController.setProjectInstructions(projectDirectory, instructions)
+                    viewModel.dismissDestination()
+                    viewModel.switchMode(WorkspaceMode.Chat)
+                } else {
+                    pendingProjectInstructions = projectDirectory to instructions
+                    pendingProjectSwitch = projectDirectory.name
+                }
             },
             onExport = { project -> pendingExportProject = project; exportDocument.launch("${project.name}.zip") },
             onDismiss = viewModel::dismissDestination,
@@ -618,18 +626,18 @@ private fun WorkspaceShell(
                 onSelect = viewModel::selectLinuxDistro,
                 onInstall = {
                     if (linuxState.installedDistro == linuxState.selectedDistro) {
-                        if (linuxState.activeDistro == linuxState.selectedDistro && !linuxState.useBasicShell) {
-                            viewModel.dismissDestination()
-                        } else {
+                        if (WorkspaceInteractionPolicy.shouldPromptForRuntimeSwitch(linuxState, targetBasicShell = false)) {
                             pendingShellSwitch = "linux"
-                            viewModel.dismissDestination()
                         }
+                        viewModel.dismissDestination()
                     } else viewModel.startLinuxInstall()
                 },
                 onCancel = viewModel::cancelLinuxInstall,
                 onBasicShell = {
-                    if (linuxState.useBasicShell) viewModel.dismissDestination()
-                    else { pendingShellSwitch = "basic"; viewModel.dismissDestination() }
+                    if (WorkspaceInteractionPolicy.shouldPromptForRuntimeSwitch(linuxState, targetBasicShell = true)) {
+                        pendingShellSwitch = "basic"
+                    }
+                    viewModel.dismissDestination()
                 },
                 onReset = { viewModel.dismissDestination(); resetLinuxConfirmation = true },
                 startDesktopOnLaunch = startDesktopOnLaunch,
@@ -642,7 +650,10 @@ private fun WorkspaceShell(
     }
     pendingProjectSwitch?.let { projectName ->
         AlertDialog(
-            onDismissRequest = { pendingProjectSwitch = null },
+            onDismissRequest = {
+                pendingProjectSwitch = null
+                pendingProjectInstructions = null
+            },
             containerColor = colors.surface,
             title = { Text("Change project?") },
             text = { Text("The terminal will restart in this project.") },
@@ -650,9 +661,21 @@ private fun WorkspaceShell(
                 TextButton(onClick = {
                     viewModel.setActiveProject(projectName)
                     pendingProjectSwitch = null
+                    val instructions = pendingProjectInstructions?.takeIf { it.first.name == projectName }
+                    pendingProjectInstructions = null
+                    if (instructions != null) {
+                        chatController.setProjectInstructions(instructions.first, instructions.second)
+                        viewModel.dismissDestination()
+                        viewModel.switchMode(WorkspaceMode.Chat)
+                    }
                 }) { Text("Switch") }
             },
-            dismissButton = { TextButton(onClick = { pendingProjectSwitch = null }) { Text("Cancel") } },
+            dismissButton = {
+                TextButton(onClick = {
+                    pendingProjectSwitch = null
+                    pendingProjectInstructions = null
+                }) { Text("Cancel") }
+            },
         )
     }
     pendingShellSwitch?.let { target ->
@@ -791,7 +814,12 @@ private fun WorkspaceContent(
                     }
                 },
                 onHyperlinkClick = onHyperlinkClick,
-                showInstallToolsOffer = linuxState.installedDistro != null && !linuxState.useBasicShell && state.shouldShowInstallToolsOffer,
+                showInstallToolsOffer = WorkspaceInteractionPolicy.shouldShowInstallToolsOffer(
+                    linuxReady = linuxState.installedDistro != null && !linuxState.useBasicShell,
+                    setupRunning = toolsSetupRunning,
+                    hasDevTools = state.hasDevTools,
+                    dismissed = state.installToolsOfferDismissed,
+                ),
                 onInstallTools = onInstallTools,
                 modifier = modifier.padding(horizontal = 6.dp),
             )
@@ -864,6 +892,7 @@ private fun FloatingCommandDock(
     var text by remember { mutableStateOf("") }
     var slashPickerOpen by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val localCommands = remember { listOf(AcpSlashCommand("new", "New session"), AcpSlashCommand("clear", "Clear chat"), AcpSlashCommand("terminal", "Open Terminal")) }
     val allCommands = remember(commands) { (localCommands + commands).distinctBy { it.name } }
     val query = text.removePrefix("/").substringBefore(' ').lowercase()
@@ -883,6 +912,8 @@ private fun FloatingCommandDock(
                             if (command in localCommands) {
                                 onSlashCommand(command.name)
                                 text = ""
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
                             } else text = "/${command.name} "
                             slashPickerOpen = false
                         }.padding(horizontal = 16.dp),
@@ -935,6 +966,7 @@ private fun FloatingCommandDock(
                         text = ""
                         slashPickerOpen = false
                         focusManager.clearFocus()
+                        keyboardController?.hide()
                     }
                 }.semantics { contentDescription = if (busy) "Stop response" else "Send" },
                 color = if (busy) colors.surfaceRaised else colors.accent,

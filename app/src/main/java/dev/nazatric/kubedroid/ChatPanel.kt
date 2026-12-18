@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -34,6 +33,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -73,6 +74,8 @@ internal fun ChatPanel(
     onCloseParallelSession: (String) -> Boolean,
 ) {
     val colors = WorkspaceThemeColors
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val selectedAgent = AgentCatalog.get(chatState.agentId)
     val installedChatAgents = ChatAgentUiPolicy.installedChatAgents(agentStatuses)
     val canUseChat = canUseAcpChat(linuxReady, agentStatuses[chatState.agentId])
@@ -107,7 +110,11 @@ internal fun ChatPanel(
             state = chatState.connection,
             title = selectedAgent.name,
             modelName = chatState.availableModels.firstOrNull { it.id == chatState.currentModelId }?.let { it.name ?: it.id } ?: chatState.currentModelId,
-            onClick = { switcherOpen = true },
+            onClick = {
+                keyboardController?.hide()
+                focusManager.clearFocus()
+                switcherOpen = true
+            },
         )
         val connecting = chatState.connection == AcpConnectionState.CONNECTING || chatState.connection == AcpConnectionState.RECONNECTING
         when {
@@ -139,6 +146,7 @@ internal fun ChatPanel(
             ) {
                 ChatConnectionErrorCard(
                     modifier = Modifier.fillMaxWidth(),
+                    message = chatState.errorMessage ?: "Could not connect to this agent",
                     details = chatState.technicalDetail.orEmpty(),
                     expanded = detailsExpanded,
                     onDetails = { detailsExpanded = !detailsExpanded },
@@ -184,9 +192,24 @@ internal fun ChatPanel(
                 if (connecting) ChatConnectingIndicator(Modifier.align(Alignment.TopCenter).padding(top = 8.dp))
             }
         }
+        if (chatState.errorMessage == null && chatState.technicalDetail != null && chatState.messages.isNotEmpty()) {
+            Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                TextButton(onClick = { detailsExpanded = !detailsExpanded }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(if (detailsExpanded) "Hide turn diagnostics" else "Turn diagnostics")
+                }
+                if (detailsExpanded) Text(
+                    chatState.technicalDetail.orEmpty(),
+                    color = colors.textMuted,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 8,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+            }
+        }
         if (chatState.errorMessage != null && chatState.messages.isNotEmpty() && installedChatAgents.isNotEmpty() && !connecting) {
             ChatConnectionErrorCard(
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                message = chatState.errorMessage ?: "The agent could not finish that message",
                 details = chatState.technicalDetail.orEmpty(),
                 expanded = detailsExpanded,
                 onDetails = { detailsExpanded = !detailsExpanded },
@@ -363,10 +386,11 @@ private fun StatusSwitcherPill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(status, color = tint, style = MaterialTheme.typography.labelMedium)
-        Text(title, color = colors.textPrimary, style = MaterialTheme.typography.titleSmall)
-        modelName?.let { Text("· $it", Modifier.weight(1f), color = colors.textMuted, style = MaterialTheme.typography.labelSmall, maxLines = 1) }
-        if (modelName == null) Spacer(Modifier.weight(1f))
+        Text(status, color = tint, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+        Column(Modifier.weight(1f)) {
+            Text(title, color = colors.textPrimary, style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            modelName?.let { Text(it, color = colors.textMuted, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
+        }
         WorkspaceIconView(WorkspaceIcons.CaretDown, "Choose agent or model", size = 18.dp)
     }
 }
@@ -383,6 +407,7 @@ private fun ChatConnectingIndicator(modifier: Modifier = Modifier) {
 @Composable
 private fun ChatConnectionErrorCard(
     modifier: Modifier,
+    message: String,
     details: String,
     expanded: Boolean,
     onDetails: () -> Unit,
@@ -399,7 +424,7 @@ private fun ChatConnectionErrorCard(
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 WorkspaceIconView(WorkspaceIcons.WarningCircle, "Connection error", tint = colors.danger)
-                Text("Could not connect", color = colors.textPrimary, style = MaterialTheme.typography.titleSmall)
+                Text(message, color = colors.textPrimary, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(

@@ -17,6 +17,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import dev.nazatric.kubedroid.agent.mcp.McpServerConfig
+import java.util.ArrayDeque
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
@@ -25,7 +26,7 @@ class AcpClientSession(
     private val scope: CoroutineScope,
     private val requestHandler: AcpClientRequestHandler = AcpClientRequestHandler { null },
     private val codec: AcpJsonRpcCodec = AcpJsonRpcCodec(),
-    private val responseTimeoutMillis: Long = 45_000,
+    private val responseTimeoutMillis: Long = 120_000,
 ) : AutoCloseable {
     private val mutableState = MutableStateFlow<AcpConnectionState>(AcpConnectionState.DISCONNECTED)
     val state = mutableState.asStateFlow()
@@ -35,6 +36,8 @@ class AcpClientSession(
     private val pending = ConcurrentHashMap<String, CompletableDeferred<AcpInboundFrame.Response>>()
     private val permissionIds = ConcurrentHashMap<String, kotlinx.serialization.json.JsonElement>()
     private val handshakeDiagnostics = mutableListOf<String>()
+    private val frameTrace = ArrayDeque<String>(MAX_TRACE_FRAMES)
+    @Volatile private var promptHadText = false
     private var readerJob: Job? = null
     @Volatile private var sessionId: String? = null
     @Volatile private var availableModelIds: Set<String> = emptySet()
@@ -44,6 +47,7 @@ class AcpClientSession(
         manuallyClosed = false
         updateState(AcpConnectionState.CONNECTING)
         handshakeDiagnostics.clear()
+        synchronized(frameTrace) { frameTrace.clear() }
         readerJob = scope.launch { readIncoming() }
         try {
             val initialized = requestResult("initialize", codec.encodeInitialize(nextId())).jsonObjectOrNull()
@@ -91,30 +95,60 @@ class AcpClientSession(
     suspend fun sendPrompt(text: String) {
         val currentSession = sessionId ?: error("Agent session is not ready")
         require(text.isNotBlank())
+        promptHadText = false
         updateState(AcpConnectionState.BUSY)
         try {
-            val result = requireResult(request("session/prompt", codec.encodeSessionPrompt(nextId(), currentSession, text)))
-            mutableEvents.emit(AcpEvent.TurnCompleted(currentSession, result.jsonObjectOrNull()?.string("stopReason") ?: "completed"))
+            val promptResponse = request("session/prompt", codec.encodeSessionPrompt(nextId(), currentSession, text))
+            promptResponse.error?.let { rpcError ->
+                val details = diagnosticDetails(redactedError(rpcError))
+                updateState(AcpConnectionState.READY)
+                mutableEvents.emit(AcpEvent.TurnFailed(currentSession, "The agent could not finish that message", details))
+                return
+            }
+            val result = promptResponse.result ?: JsonNull
+            val stopReason = codec.parsePromptStopReason(result)
+            if (stopReason.equals("error", ignoreCase = true) || stopReason.equals("failed", ignoreCase = true)) {
+                val details = diagnosticDetails("Agent reported stop reason: $stopReason")
+                updateState(AcpConnectionState.READY)
+                mutableEvents.emit(AcpEvent.TurnFailed(currentSession, "The agent could not finish that message", details))
+                return
+            }
             updateState(AcpConnectionState.READY)
+            if (!promptHadText) {
+                codec.parsePromptResultText(result)?.takeIf(String::isNotBlank)?.let { textResult ->
+                    promptHadText = true
+                    mutableEvents.emit(AcpEvent.TextChunk(currentSession, textResult))
+                }
+            }
+            val turnWasCancelled = stopReason.equals("cancelled", ignoreCase = true) || stopReason.equals("canceled", ignoreCase = true)
+            if (!promptHadText && codec.parsePromptResultText(result).isNullOrBlank() && !turnWasCancelled) {
+                val details = diagnosticDetails("Empty assistant turn")
+                mutableEvents.emit(AcpEvent.EmptyTurn(currentSession, stopReason, details))
+            }
+            mutableEvents.emit(AcpEvent.TurnCompleted(currentSession, stopReason))
         } catch (timeout: TimeoutCancellationException) {
-            fail("The agent stopped responding", "ACP prompt timed out")
+            val details = diagnosticDetails("ACP prompt timed out")
+            fail("The agent stopped responding", details)
+            mutableEvents.emit(AcpEvent.TurnFailed(currentSession, "The agent stopped responding", details))
             throw IllegalStateException("ACP prompt timed out", timeout)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            fail("The agent could not finish that message", failure.message)
+            val details = diagnosticDetails(failure.message ?: "ACP prompt failed")
+            fail("The agent could not finish that message", details)
+            mutableEvents.emit(AcpEvent.TurnFailed(currentSession, "The agent could not finish that message", details))
             throw failure
         }
     }
 
     suspend fun respondToPermission(requestId: String, optionId: String?) {
         val wireId = permissionIds.remove(requestId) ?: return
-        transport.sendLine(codec.encodePermissionResponse(wireId, optionId))
+        sendTracked(codec.encodePermissionResponse(wireId, optionId))
     }
 
     suspend fun cancelCurrentTurn() {
         val currentSession = sessionId ?: return
-        transport.sendLine(codec.encodeSessionCancel(currentSession))
+        sendTracked(codec.encodeSessionCancel(currentSession))
     }
 
     suspend fun setModel(modelId: String): Boolean {
@@ -147,7 +181,7 @@ class AcpClientSession(
         val deferred = CompletableDeferred<AcpInboundFrame.Response>()
         pending[id] = deferred
         try {
-            transport.sendLine(frame)
+            sendTracked(frame)
             return withTimeout(responseTimeoutMillis) { deferred.await() }
         } finally {
             pending.remove(id)
@@ -157,10 +191,14 @@ class AcpClientSession(
     private suspend fun readIncoming() {
         try {
             transport.incomingLines.collect { line ->
+                recordFrame("received", line)
                 when (val frame = codec.decodeLine(line)) {
                     is AcpInboundFrame.IgnoredNonJsonLine -> Unit
                     is AcpInboundFrame.Response -> pending.remove(codec.idKey(frame.id))?.complete(frame)
-                    is AcpInboundFrame.Notification -> codec.parseNotificationEvents(frame, sessionId).forEach { mutableEvents.emit(it) }
+                    is AcpInboundFrame.Notification -> codec.parseNotificationEvents(frame, sessionId).forEach { event ->
+                        if (event is AcpEvent.TextChunk) promptHadText = true
+                        mutableEvents.emit(event)
+                    }
                     is AcpInboundFrame.Request -> handleAgentRequest(frame)
                 }
             }
@@ -185,7 +223,7 @@ class AcpClientSession(
             is AcpClientReply.Failure -> codec.encodeErrorResponse(request.id, reply.code, reply.message)
             null -> codec.encodeErrorResponse(request.id, -32601, "Method not found")
         }
-        transport.sendLine(encoded)
+        sendTracked(encoded)
     }
 
     private suspend fun requestResult(method: String, frame: String): kotlinx.serialization.json.JsonElement {
@@ -213,6 +251,28 @@ class AcpClientSession(
         return response.result ?: JsonNull
     }
 
+    fun diagnosticDetails(summary: String = "ACP diagnostic trace"): String = synchronized(frameTrace) {
+        buildString {
+            append(transport.redact(codec.redactText(summary)))
+            append("\nRecent ACP frames:")
+            if (frameTrace.isEmpty()) append(" (none)") else frameTrace.forEach { append("\n").append(it) }
+            append("\nstderr:")
+            val stderr = transport.stderrTail(TRACE_STDERR_LINES).map { transport.redact(codec.redactText(it)) }
+            if (stderr.isEmpty()) append(" (empty)") else stderr.forEach { append("\n").append(it.take(MAX_TRACE_CHARS)) }
+        }.take(MAX_DIAGNOSTIC_LENGTH)
+    }
+
+    private suspend fun sendTracked(line: String) {
+        recordFrame("sent", line)
+        transport.sendLine(line)
+    }
+
+    private fun recordFrame(direction: String, line: String) = synchronized(frameTrace) {
+        if (frameTrace.size == MAX_TRACE_FRAMES) frameTrace.removeFirst()
+        val summary = transport.redact(codec.redactedFrameSummary(line, MAX_TRACE_CHARS))
+        frameTrace.addLast("$direction: $summary")
+    }
+
     private fun redactedError(error: AcpRpcError): String = buildString {
         append("${error.code}: ${codec.redactText(error.message)}")
         error.data?.let { append("; data: ").append(codec.redactedJson(it)) }
@@ -224,16 +284,17 @@ class AcpClientSession(
         append("error: ").append(error).append('\n')
         val stderr = transport.stderrTail(8)
         append("stderr:")
-        if (stderr.isEmpty()) append(" (empty)") else stderr.forEach { append("\n").append(codec.redactText(it)) }
+        if (stderr.isEmpty()) append(" (empty)") else stderr.forEach { append("\n").append(transport.redact(codec.redactText(it)).take(MAX_TRACE_CHARS)) }
     }.take(MAX_DIAGNOSTIC_LENGTH)
 
     private fun diagnosticText(fallback: String): String =
-        (handshakeDiagnostics.takeIf { it.isNotEmpty() }?.joinToString("\n--- retry ---\n") ?: codec.redactText(fallback))
+        transport.redact(handshakeDiagnostics.takeIf { it.isNotEmpty() }?.joinToString("\n--- retry ---\n") ?: codec.redactText(fallback))
             .take(MAX_DIAGNOSTIC_LENGTH)
 
     private suspend fun fail(userMessage: String, technicalDetail: String?) {
         updateState(AcpConnectionState.ERROR(userMessage))
-        mutableEvents.emit(AcpEvent.ErrorOccurred(userMessage, technicalDetail))
+        val safeDetail = technicalDetail?.let { transport.redact(codec.redactText(it)).take(MAX_DIAGNOSTIC_LENGTH) }
+        mutableEvents.emit(AcpEvent.ErrorOccurred(userMessage, safeDetail))
     }
 
     private suspend fun updateState(state: AcpConnectionState) {
@@ -250,6 +311,9 @@ class AcpClientSession(
 }
 
 private const val MAX_DIAGNOSTIC_LENGTH = 3_500
+private const val MAX_TRACE_FRAMES = 20
+private const val TRACE_STDERR_LINES = 12
+private const val MAX_TRACE_CHARS = 320
 
 private fun kotlinx.serialization.json.JsonElement.jsonObjectOrNull() = this as? kotlinx.serialization.json.JsonObject
 private fun kotlinx.serialization.json.JsonObject.string(key: String) = this[key]?.let { (it as? JsonPrimitive)?.content }

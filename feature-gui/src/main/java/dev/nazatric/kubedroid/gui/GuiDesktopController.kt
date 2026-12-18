@@ -3,6 +3,7 @@ package dev.nazatric.kubedroid.gui
 import java.security.SecureRandom
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
@@ -86,7 +87,7 @@ class GuiDesktopController(
                 runCatching { runCommand("bash /workspace/.kubedroid/bin/kubedroid-gui stop", emptyMap()) }
                 runCatching {
                     runCommand(
-                        "for log in /tmp/kubedroid-xvfb.log /tmp/kubedroid-x11vnc.log; do echo \"--- ${'$'}log ---\"; [ ! -f \"${'$'}log\" ] || tail -n 12 \"${'$'}log\"; done",
+                        "for log in /tmp/kubedroid-xvnc.log /tmp/kubedroid-xvfb.log /tmp/kubedroid-fluxbox.log /tmp/kubedroid-xterm.log /tmp/kubedroid-x11vnc.log; do echo \"--- ${'$'}log ---\"; [ ! -f \"${'$'}log\" ] || tail -n 12 \"${'$'}log\"; done",
                         emptyMap(),
                     ).second
                 }.getOrDefault("")
@@ -95,7 +96,9 @@ class GuiDesktopController(
             Result.failure(IllegalStateException("Desktop took too long to start"))
         } catch (cancelled: CancellationException) {
             client?.close(); client = null
-            cleanupScope.launch { runCatching { runCommand("bash /workspace/.kubedroid/bin/kubedroid-gui stop", emptyMap()) } }
+            withContext(NonCancellable + Dispatchers.IO) {
+                runCatching { runCommand("bash /workspace/.kubedroid/bin/kubedroid-gui stop", emptyMap()) }
+            }
             startLog = "Desktop startup was cancelled."
             throw cancelled
         } catch (failure: Exception) {
@@ -124,6 +127,17 @@ class GuiDesktopController(
         val result = runCommand("bash /workspace/.kubedroid/bin/kubedroid-gui stop", emptyMap())
         if (result.first) knownStatus = knownStatus?.copy(running = false, port = null)
         result
+    }
+
+    suspend fun launchQuickApp(name: String): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        require(name in QUICK_APPS) { "Choose a supported desktop app" }
+        try {
+            runCommand("bash /workspace/.kubedroid/bin/kubedroid-gui app $name", emptyMap())
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            false to (failure.message ?: "Could not open desktop app")
+        }
     }
 
     suspend fun ports(excludePort: Int? = null): List<Int> = withContext(Dispatchers.IO) {
@@ -161,6 +175,7 @@ class GuiDesktopController(
         .joinToString("\n")
 
     companion object {
+        val QUICK_APPS = setOf("terminal", "browser", "files")
         const val DEFAULT_VNC_PORT = 5901
         const val START_TIMEOUT_MILLIS = 20_000L
     }

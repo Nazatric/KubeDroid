@@ -72,6 +72,30 @@ class AcpJsonRpcCodecTest {
         assertEquals(-32601, unsupported["error"]!!.jsonObject["code"]!!.jsonPrimitive.content.toInt())
     }
 
+    @Test fun parsesNestedAndAlternateUpdateShapesAndPromptResultContent() {
+        val update = codec.parseSessionUpdate(json.parseToJsonElement(
+            """{"sessionId":"s2","sessionUpdate":{"sessionUpdate":"agent_message_chunk","content":[{"type":"text","text":"first"},{"type":"text","text":" second"}]}}""",
+        ).jsonObject).single()
+        assertEquals(AcpEvent.TextChunk("s2", "first second"), update)
+        assertEquals("Reply", codec.parsePromptResultText(json.parseToJsonElement("""{"content":[{"type":"text","text":"Reply"}],"stopReason":"end_turn"}""")))
+        assertEquals("end_turn", codec.parsePromptStopReason(json.parseToJsonElement("""{"stopReason":"end_turn"}""")))
+
+        val mode = codec.parseSessionUpdate(json.parseToJsonElement("""{"sessionId":"s2","update":{"sessionUpdate":"current_mode_update","currentModeId":"ask"}}""").jsonObject).single()
+        assertEquals(AcpEvent.CurrentModeUpdated("s2", "ask"), mode)
+        val config = codec.parseSessionUpdate(json.parseToJsonElement("""{"sessionId":"s2","update":{"sessionUpdate":"config_option_update","configOptions":[{"id":"temperature","name":"Temperature","currentValue":0.2},{"id":"api_key","currentValue":"hidden"}]}}""").jsonObject).single() as AcpEvent.ConfigOptionsUpdated
+        assertEquals(2, config.options.size)
+        assertEquals("[redacted]", config.options.last().currentValue!!.jsonPrimitive.content)
+    }
+
+    @Test fun traceSummaryIsBoundedAndNeverIncludesPromptOrSecretValues() {
+        val frame = """{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"prompt":[{"type":"text","text":"private prompt"}],"api_key":"secret-value"}}"""
+        val summary = codec.redactedFrameSummary(frame, 220)
+        assertTrue(summary.length <= 220)
+        assertTrue(summary.contains("session/prompt"))
+        assertTrue(!summary.contains("private prompt"))
+        assertTrue(!summary.contains("secret-value"))
+    }
+
     private fun event(update: String, fields: String): AcpEvent = codec.parseNotificationEvents(
         codec.decodeLine("""{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"$update",$fields}}}""") as AcpInboundFrame.Notification,
         "s",

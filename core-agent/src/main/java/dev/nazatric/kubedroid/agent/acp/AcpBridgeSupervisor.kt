@@ -24,7 +24,7 @@ class AcpBridgeSupervisor(
     private val codec: AcpJsonRpcCodec = AcpJsonRpcCodec(),
     private val backoff: List<Long> = listOf(1_000, 2_000, 4_000),
     private val pause: suspend (Long) -> Unit = { delay(it) },
-    private val responseTimeoutMillis: Long = 45_000,
+    private val responseTimeoutMillis: Long = 120_000,
     private val mcpServers: () -> List<McpServerConfig> = { emptyList() },
     private val handshakeRecovery: suspend (AcpAgentCapability, String) -> Boolean = { _, _ -> false },
 ) : AutoCloseable {

@@ -13,6 +13,7 @@ data class AcpModelInfo(val id: String, val name: String? = null)
 data class AcpModeInfo(val id: String, val name: String? = null)
 data class AcpPlanEntry(val content: String, val status: String? = null)
 data class AcpSlashCommand(val name: String, val description: String? = null)
+data class AcpConfigOption(val id: String, val name: String? = null, val currentValue: kotlinx.serialization.json.JsonElement? = null)
 data class AcpPermissionOption(val optionId: String, val name: String, val kind: String? = null)
 
 enum class AcpToolStatus { PENDING, IN_PROGRESS, COMPLETED, FAILED }
@@ -41,6 +42,10 @@ sealed interface AcpEvent {
     data class ToolCallUpdated(val sessionId: String, val toolCall: AcpToolCallInfo) : AcpEvent
     data class PlanUpdated(val sessionId: String, val entries: List<AcpPlanEntry>) : AcpEvent
     data class CommandsUpdated(val sessionId: String, val commands: List<AcpSlashCommand>) : AcpEvent
+    data class CurrentModeUpdated(val sessionId: String, val modeId: String?) : AcpEvent
+    data class ConfigOptionsUpdated(val sessionId: String, val options: List<AcpConfigOption>) : AcpEvent
+    data class EmptyTurn(val sessionId: String, val stopReason: String, val details: String) : AcpEvent
+    data class TurnFailed(val sessionId: String, val userMessage: String, val details: String) : AcpEvent
     data class PermissionRequested(
         val requestId: String,
         val sessionId: String,

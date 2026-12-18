@@ -110,6 +110,11 @@ class WorkspaceShellViewModelTest {
         assertEquals("Ubuntu is active", LinuxSheetPolicy.activeDistroStatus(active))
         assertFalse(LinuxSheetPolicy.selectedDistroIsAction(active))
         assertNull(LinuxSheetPolicy.activeDistroStatus(active.copy(useBasicShell = true)))
+        assertFalse(WorkspaceInteractionPolicy.shouldPromptForRuntimeSwitch(active, targetBasicShell = false))
+        assertTrue(WorkspaceInteractionPolicy.shouldPromptForRuntimeSwitch(active, targetBasicShell = true))
+        assertTrue(WorkspaceInteractionPolicy.shouldPromptForRuntimeSwitch(active.copy(useBasicShell = true), targetBasicShell = false))
+        assertFalse(WorkspaceInteractionPolicy.shouldPromptForRuntimeSwitch(active.copy(useBasicShell = true), targetBasicShell = true))
+        assertTrue(WorkspaceInteractionPolicy.shouldPromptForRuntimeSwitch(active.copy(selectedDistro = LinuxDistro.ALPINE), targetBasicShell = false))
     }
 
     @Test fun screenModePointerFullscreenAndLocalUrlSettingsUpdate() {
@@ -126,6 +131,30 @@ class WorkspaceShellViewModelTest {
         model.setScreenWebAddress("https://example.com")
         assertEquals("https://example.com", model.state.value.screenWebAddress)
         assertEquals("http://127.0.0.1:5173", LocalWebPreviewSecurity.normalizeUrl(":5173"))
+    }
+
+    @Test fun installToolsOfferAppearsOnlyAfterConfirmedMissingToolsAndCanBeDismissed() {
+        val model = WorkspaceShellViewModel()
+        assertFalse(model.state.value.shouldShowInstallToolsOffer)
+        model.setHasDevTools(false)
+        assertTrue(model.state.value.shouldShowInstallToolsOffer)
+        model.dismissInstallToolsOffer()
+        assertFalse(model.state.value.shouldShowInstallToolsOffer)
+        model.setHasDevTools(null)
+        assertFalse(model.state.value.shouldShowInstallToolsOffer)
+        model.setHasDevTools(false)
+        assertTrue(model.state.value.shouldShowInstallToolsOffer)
+        model.setHasDevTools(true)
+        assertFalse(model.state.value.shouldShowInstallToolsOffer)
+        assertFalse(WorkspaceInteractionPolicy.shouldShowInstallToolsOffer(true, true, false, false))
+        assertFalse(WorkspaceInteractionPolicy.shouldShowInstallToolsOffer(false, false, false, false))
+        assertTrue(WorkspaceInteractionPolicy.shouldShowInstallToolsOffer(true, false, false, false))
+        assertFalse(WorkspaceInteractionPolicy.shouldShowInstallToolsOffer(true, false, true, false))
+        assertFalse(WorkspaceInteractionPolicy.shouldShowInstallToolsOffer(true, false, false, true))
+        assertFalse(WorkspaceInteractionPolicy.shouldDismissKeyboard(WorkspaceMode.Chat, false, null))
+        assertTrue(WorkspaceInteractionPolicy.shouldDismissKeyboard(WorkspaceMode.Terminal, false, null))
+        assertTrue(WorkspaceInteractionPolicy.shouldDismissKeyboard(WorkspaceMode.Chat, true, null))
+        assertTrue(WorkspaceInteractionPolicy.shouldDismissKeyboard(WorkspaceMode.Chat, false, WorkspaceDestination.PROJECTS))
     }
 
     @Test fun restoresSessionsMessagesThemeAndKeepAwakeFromStore() {

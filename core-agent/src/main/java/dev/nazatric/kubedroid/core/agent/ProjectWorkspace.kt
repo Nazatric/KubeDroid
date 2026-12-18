@@ -54,6 +54,16 @@ class ProjectWorkspace(filesDirectory: File) {
         return file.readText(Charsets.UTF_8)
     }
 
+    /** Reads the root-level project guidance without following a path outside the project. */
+    fun readAgentInstructions(projectName: String): String? {
+        val project = project(projectName) ?: throw IOException("Project not found")
+        val file = File(project.directory, "AGENTS.md").canonicalFile
+        require(file.toPath().startsWith(project.directory.canonicalFile.toPath())) { "Project instructions are outside this project" }
+        if (!file.exists()) return null
+        require(file.isFile && file.length() <= MAX_AGENT_INSTRUCTIONS_BYTES) { "AGENTS.md is too large to load" }
+        return file.readText(Charsets.UTF_8)
+    }
+
     fun write(projectName: String, relativePath: String, contents: String) {
         require(contents.toByteArray(Charsets.UTF_8).size <= MAX_EDIT_BYTES) { "File is too large to edit" }
         val file = resolveFile(projectName, relativePath)
@@ -82,7 +92,10 @@ class ProjectWorkspace(filesDirectory: File) {
         return normalized
     }
 
-    companion object { const val MAX_EDIT_BYTES = 2 * 1024 * 1024 }
+    companion object {
+        const val MAX_EDIT_BYTES = 2 * 1024 * 1024
+        const val MAX_AGENT_INSTRUCTIONS_BYTES = 64 * 1024
+    }
 }
 
 data class ProjectEntry(val name: String, val directory: File, val isGitRepository: Boolean)
