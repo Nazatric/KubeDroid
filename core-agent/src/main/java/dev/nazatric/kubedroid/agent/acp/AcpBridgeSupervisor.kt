@@ -1,0 +1,146 @@
+package dev.nazatric.kubedroid.agent.acp
+
+import dev.nazatric.kubedroid.core.agent.AgentId
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+class AcpBridgeSupervisor(
+    private val scope: CoroutineScope,
+    private val transportFactory: AcpTransportFactory,
+    private val requestHandler: AcpClientRequestHandler = AcpClientRequestHandler { null },
+    private val codec: AcpJsonRpcCodec = AcpJsonRpcCodec(),
+    private val backoff: List<Long> = listOf(1_000, 2_000, 4_000),
+    private val pause: suspend (Long) -> Unit = { delay(it) },
+    private val responseTimeoutMillis: Long = 45_000,
+) : AutoCloseable {
+    private val mutableState = MutableStateFlow<AcpConnectionState>(AcpConnectionState.DISCONNECTED)
+    val state = mutableState.asStateFlow()
+    private val mutableEvents = MutableSharedFlow<AcpEvent>(extraBufferCapacity = 128)
+    val events: SharedFlow<AcpEvent> = mutableEvents.asSharedFlow()
+    @Volatile private var activeAgent: AcpAgentCapability? = null
+    @Volatile private var activeCwd: String? = null
+    @Volatile private var activeProtocolCwd: String? = null
+    @Volatile private var current: AcpClientSession? = null
+    @Volatile private var manuallyDisconnected = true
+    private var reconnectJob: Job? = null
+    private var eventJob: Job? = null
+    @Volatile private var generation = 0L
+
+    suspend fun connect(agent: AcpAgentCapability, cwd: String, protocolCwd: String = cwd) {
+        require(agent.supportsAcp) { "This agent uses Terminal mode" }
+        generation++
+        val selectedGeneration = generation
+        reconnectJob?.cancel()
+        current?.closeManually()
+        activeAgent = agent
+        activeCwd = cwd
+        activeProtocolCwd = protocolCwd
+        manuallyDisconnected = false
+        mutableState.value = AcpConnectionState.CONNECTING
+        publishState(AcpConnectionState.CONNECTING)
+        try {
+            establish(agent, cwd, protocolCwd, selectedGeneration)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            setError("Could not connect to this agent", failure.message)
+        }
+    }
+
+    suspend fun reconnect() {
+        val agent = activeAgent ?: return
+        val cwd = activeCwd ?: return
+        val protocolCwd = activeProtocolCwd ?: cwd
+        generation++
+        val selectedGeneration = generation
+        reconnectJob?.cancel()
+        current?.closeManually()
+        manuallyDisconnected = false
+        publishState(AcpConnectionState.CONNECTING)
+        try { establish(agent, cwd, protocolCwd, selectedGeneration) }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { setError("Could not connect to this agent", failure.message) }
+    }
+
+    suspend fun sendPrompt(text: String) = requireNotNull(current) { "Agent is not connected" }.sendPrompt(text)
+    suspend fun respondToPermission(requestId: String, optionId: String?) = current?.respondToPermission(requestId, optionId) ?: Unit
+    suspend fun cancelCurrentTurn() = current?.cancelCurrentTurn() ?: Unit
+
+    fun disconnect() {
+        generation++
+        manuallyDisconnected = true
+        reconnectJob?.cancel()
+        eventJob?.cancel()
+        current?.closeManually()
+        current = null
+        mutableState.value = AcpConnectionState.DISCONNECTED
+        mutableEvents.tryEmit(AcpEvent.ConnectionStateChanged(AcpConnectionState.DISCONNECTED))
+    }
+
+    override fun close() = disconnect()
+
+    private suspend fun establish(agent: AcpAgentCapability, cwd: String, protocolCwd: String, selectedGeneration: Long) {
+        val transport = transportFactory.create(agent, cwd)
+        val session = AcpClientSession(transport, scope, requestHandler, codec, responseTimeoutMillis)
+        current = session
+        eventJob?.cancel()
+        eventJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            session.events.collect { event ->
+                mutableEvents.emit(event)
+                if (event is AcpEvent.ConnectionStateChanged) {
+                    mutableState.value = event.state
+                    if (event.state is AcpConnectionState.ERROR && !manuallyDisconnected && selectedGeneration == generation) {
+                        scheduleReconnect(selectedGeneration)
+                    }
+                }
+            }
+        }
+        session.connect(protocolCwd)
+    }
+
+    private fun scheduleReconnect(selectedGeneration: Long) {
+        if (reconnectJob?.isActive == true) return
+        reconnectJob = scope.launch {
+            for (waitMillis in backoff) {
+                if (selectedGeneration != generation || manuallyDisconnected) return@launch
+                publishState(AcpConnectionState.RECONNECTING)
+                pause(waitMillis)
+                if (selectedGeneration != generation || manuallyDisconnected) return@launch
+                val agent = activeAgent ?: return@launch
+                val cwd = activeCwd ?: return@launch
+                val protocolCwd = activeProtocolCwd ?: cwd
+                current?.closeManually()
+                try {
+                    establish(agent, cwd, protocolCwd, selectedGeneration)
+                    if (mutableState.value !is AcpConnectionState.ERROR) return@launch
+                } catch (cancelled: CancellationException) {
+                    if (!currentCoroutineContext().isActive) return@launch
+                } catch (_: Exception) {
+                    Unit
+                }
+            }
+            if (selectedGeneration == generation && !manuallyDisconnected) setError("Connection lost", null)
+        }
+    }
+
+    private suspend fun setError(userMessage: String, technical: String?) {
+        publishState(AcpConnectionState.ERROR(userMessage))
+        mutableEvents.emit(AcpEvent.ErrorOccurred(userMessage, technical))
+    }
+
+    private suspend fun publishState(next: AcpConnectionState) {
+        mutableState.value = next
+        mutableEvents.emit(AcpEvent.ConnectionStateChanged(next))
+    }
+}

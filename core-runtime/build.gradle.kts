@@ -20,6 +20,7 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.commons.compress)
     implementation(project(":core-terminal"))
+    implementation(project(":core-agent"))
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
 }

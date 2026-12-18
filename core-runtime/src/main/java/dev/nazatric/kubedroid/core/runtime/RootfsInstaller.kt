@@ -171,7 +171,15 @@ class RootfsInstaller(context: Context) {
         tmp.setWritable(true, false)
         tmp.setExecutable(true, false)
         File(profileDir, "kubedroid.sh").writeText(PROFILE_TEXT)
-        writeSetupTools(root, distro)
+        writeRootfsTools(root, distro)
+    }
+
+    /** Rewrites app-owned helper scripts on every Linux launch/tool call, including old installs. */
+    fun refreshTools(distro: LinuxDistro): Boolean {
+        val root = File(filesDir, "$LINUX_DIRECTORY/${distro.name.lowercase()}")
+        if (!root.isDirectory) return false
+        writeRootfsTools(root, distro)
+        return true
     }
 
     private suspend fun installShrootIfAvailable(archive: File, checksum: String, linuxDirectory: File, distro: LinuxDistro) {
@@ -217,24 +225,14 @@ class RootfsInstaller(context: Context) {
         }
     }
 
-    private fun writeSetupTools(root: File, distro: LinuxDistro) {
-        val setup = File(root, "usr/local/bin/kubedroid-setup-tools")
-        setup.writeText("#!/bin/sh\nset -e\n${setupToolsCommand(distro)}\n")
+    private fun writeRootfsTools(root: File, distro: LinuxDistro) {
+        val binaryDirectory = File(root, "usr/local/bin").apply { mkdirs() }
+        val setup = File(binaryDirectory, "kubedroid-setup-tools")
+        setup.writeText(LinuxSetupScripts.setupToolsScript(distro))
         setup.setExecutable(true, false)
-    }
-
-    private fun setupToolsCommand(distro: LinuxDistro): String = when (distro) {
-        LinuxDistro.UBUNTU -> """export DEBIAN_FRONTEND=noninteractive
-mkdir -p /var/lib/apt/lists/partial /var/cache/apt/archives/partial
-for attempt in 1 2 3; do
-  apt-get -o Acquire::Retries=2 update && break
-  [ "${'$'}attempt" -lt 3 ] || exit 1
-  sleep ${'$'}((attempt * 2))
-done
-dpkg --configure -a || true
-apt-get -o Dpkg::Options::=--force-confnew -o Acquire::Retries=2 install -y --no-install-recommends git curl ca-certificates nodejs npm python3
-command -v git >/dev/null && command -v curl >/dev/null && command -v python3 >/dev/null"""
-        LinuxDistro.ALPINE -> "apk update && apk add --no-cache git curl ca-certificates nodejs npm python3 && command -v git && command -v curl && command -v python3"
+        val agent = File(binaryDirectory, "kubedroid-agent")
+        agent.writeText(LinuxSetupScripts.agentWrapperScript())
+        agent.setExecutable(true, false)
     }
 
     private fun shrootSetupCommand(distro: LinuxDistro): String {
@@ -244,7 +242,8 @@ command -v git >/dev/null && command -v curl >/dev/null && command -v python3 >/
             "export PS1='~/workspace $ '",
             "cd /workspace",
         ).joinToString(" ") { shellQuote(it) }
-        val tools = "#!/bin/sh\nset -e\n${setupToolsCommand(distro)}\n"
+        val tools = LinuxSetupScripts.setupToolsScript(distro)
+        val agent = LinuxSetupScripts.agentWrapperScript()
         return listOf(
             "mkdir -p /workspace /tmp /etc/profile.d /usr/local/bin",
             "chmod 1777 /tmp",
@@ -253,6 +252,8 @@ command -v git >/dev/null && command -v curl >/dev/null && command -v python3 >/
             "printf '%s\\n' $profile > /etc/profile.d/kubedroid.sh",
             "printf '%s' ${shellQuote(tools)} > /usr/local/bin/kubedroid-setup-tools",
             "chmod +x /usr/local/bin/kubedroid-setup-tools",
+            "printf '%s' ${shellQuote(agent)} > /usr/local/bin/kubedroid-agent",
+            "chmod +x /usr/local/bin/kubedroid-agent",
         ).joinToString("; ")
     }
 

@@ -18,7 +18,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,6 +30,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -38,7 +42,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -53,6 +56,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -79,6 +83,11 @@ import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import dev.nazatric.kubedroid.core.agent.AgentInstallProbe
+import dev.nazatric.kubedroid.core.agent.AgentManager
+import dev.nazatric.kubedroid.agent.acp.AcpConnectionState
+import dev.nazatric.kubedroid.core.agent.AgentId
+import dev.nazatric.kubedroid.core.agent.AgentInstallStatus
 import dev.nazatric.kubedroid.core.agent.WorkspaceMode
 import dev.nazatric.kubedroid.core.agent.WorkspaceSession
 import dev.nazatric.kubedroid.core.agent.WorkspaceStateStore
@@ -102,6 +111,7 @@ import dev.nazatric.kubedroid.core.ui.WorkspaceTheme
 import dev.nazatric.kubedroid.core.ui.WorkspaceThemeColors
 import dev.nazatric.kubedroid.core.ui.tactileClickable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private lateinit var runtimeClient: RuntimeServiceClient
@@ -187,6 +197,25 @@ private fun WorkspaceShell(
         )
     }
     val scope = rememberCoroutineScope()
+    val agentManager = remember(scope, commandRunner, state.activeProjectName, linuxState.activeDistro, linuxState.useBasicShell) {
+        AgentManager(scope, AgentInstallProbe { agent ->
+            if (linuxState.useBasicShell || linuxState.activeDistro == null) false
+            else withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val directory = state.activeProjectName?.let(projectWorkspace::project)?.directory
+                    ?: java.io.File(context.filesDir, "workspace")
+                commandRunner.run("command -v ${agent.binaryName} >/dev/null 2>&1", directory).success
+            }
+        })
+    }
+    val agentStatuses by agentManager.statuses.collectAsState()
+    val activeChatDirectory = remember(state.activeProjectName, projectWorkspace) {
+        state.activeProjectName?.let(projectWorkspace::project)?.directory ?: java.io.File(context.filesDir, "workspace")
+    }
+    val chatController = remember(scope, linuxEnvironment, projectWorkspace, commandRunner, providerVault, activeChatDirectory, state.activeSessionId) {
+        ChatAcpController(scope, linuxEnvironment, commandRunner, providerVault) { activeChatDirectory }
+    }
+    val chatState by chatController.state.collectAsState()
+    DisposableEffect(chatController) { onDispose { chatController.close() } }
     var linuxSettingsOpen by remember { mutableStateOf(false) }
     var resetLinuxConfirmation by remember { mutableStateOf(false) }
     var pendingShellSwitch by remember { mutableStateOf<String?>(null) }
@@ -220,6 +249,17 @@ private fun WorkspaceShell(
         viewModel.startRuntime()
     }
 
+    LaunchedEffect(agentManager) { agentManager.refresh() }
+    var previousMode by remember { mutableStateOf(state.mode) }
+    LaunchedEffect(chatController, state.mode, linuxState.activeDistro, linuxState.useBasicShell, state.activeProjectName, chatState.agentId, agentStatuses[chatState.agentId]) {
+        if (state.mode == WorkspaceMode.Chat && linuxState.activeDistro != null && !linuxState.useBasicShell && agentStatuses[chatState.agentId] == AgentInstallStatus.INSTALLED) {
+            chatController.connect()
+        }
+    }
+    LaunchedEffect(state.mode) {
+        if (previousMode == WorkspaceMode.Terminal && state.mode != WorkspaceMode.Terminal) agentManager.refresh()
+        previousMode = state.mode
+    }
     LaunchedEffect(state.mode) {
         if (state.mode != WorkspaceMode.Chat) {
             keyboardController?.hide()
@@ -308,6 +348,12 @@ private fun WorkspaceShell(
                 linuxState = linuxState,
                 viewModel = viewModel,
                 terminalSessions = terminalSessions,
+                chatState = chatState,
+                agentStatuses = agentStatuses,
+                onChatConnect = chatController::connect,
+                onChatAgentSelect = chatController::select,
+                onChatPermission = chatController::answerPermission,
+                onOpenAiTools = { aiToolsOpen = true },
                 onRequestLinuxSwitch = { pendingShellSwitch = "linux" },
                 onRequestBasicShell = { pendingShellSwitch = "basic" },
                 hazeState = hazeState,
@@ -324,9 +370,11 @@ private fun WorkspaceShell(
                 onMode = viewModel::switchMode,
                 modifier = Modifier.align(Alignment.TopCenter).onSizeChanged { headerSize = it },
             )
-            if (state.mode == WorkspaceMode.Chat) {
+            if (state.mode == WorkspaceMode.Chat && linuxState.activeDistro != null && !linuxState.useBasicShell && agentStatuses[chatState.agentId] == AgentInstallStatus.INSTALLED) {
                 FloatingCommandDock(
-                    onSubmit = viewModel::submitMessage,
+                    onSubmit = { text -> chatController.submit(text) },
+                    busy = chatState.connection == AcpConnectionState.BUSY,
+                    onStop = chatController::cancel,
                     hazeState = hazeState,
                     blurStyle = blurStyle,
                     modifier = Modifier.align(Alignment.BottomCenter),
@@ -350,6 +398,9 @@ private fun WorkspaceShell(
     if (aiToolsOpen) {
         AiToolsSheet(
             vault = providerVault,
+            agentManager = agentManager,
+            linuxReady = linuxState.activeDistro != null && !linuxState.useBasicShell,
+            onOpenTerminal = { aiToolsOpen = false; viewModel.switchMode(WorkspaceMode.Terminal) },
             onRunCommand = { command ->
                 val sessionId = state.activeSessionId ?: state.sessions.firstOrNull()?.id ?: "session-1"
                 terminalSessions.restartAndSend(sessionId, command)
@@ -488,6 +539,12 @@ private fun WorkspaceContent(
     linuxState: LinuxEnvironmentState,
     viewModel: WorkspaceShellViewModel,
     terminalSessions: TerminalSessionManager,
+    chatState: ChatAgentState,
+    agentStatuses: Map<AgentId, AgentInstallStatus>,
+    onChatConnect: () -> Unit,
+    onChatAgentSelect: (AgentId) -> Unit,
+    onChatPermission: (String?) -> Unit,
+    onOpenAiTools: () -> Unit,
     onRequestLinuxSwitch: () -> Unit,
     onRequestBasicShell: () -> Unit,
     hazeState: HazeState,
@@ -496,11 +553,7 @@ private fun WorkspaceContent(
     modifier: Modifier = Modifier,
 ) {
     val colors = WorkspaceThemeColors
-    val listState = rememberLazyListState()
     val context = LocalContext.current
-    LaunchedEffect(state.messages.size) {
-        if (state.messages.isNotEmpty()) listState.animateScrollToItem(state.messages.lastIndex)
-    }
     if (state.mode == WorkspaceMode.Terminal && state.activeSessionId != null) {
         if (!linuxState.useBasicShell && linuxState.activeDistro == null) {
             LinuxSetupView(
@@ -542,21 +595,17 @@ private fun WorkspaceContent(
                 modifier = modifier.padding(horizontal = 12.dp),
             )
         }
-    } else if (state.mode == WorkspaceMode.Chat && state.messages.isNotEmpty()) {
-        LazyColumn(
-            modifier = modifier.fillMaxWidth().padding(horizontal = 20.dp),
-            state = listState,
-            contentPadding = PaddingValues(top = 20.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            items(state.messages, key = { it.id }) { message ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    Surface(color = colors.surfaceRaised, shape = WorkspaceShapes.composer) {
-                        Text(message.text, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), color = colors.textPrimary)
-                    }
-                }
-            }
-        }
+    } else if (state.mode == WorkspaceMode.Chat) {
+        ChatPanel(
+            modifier = modifier,
+            chatState = chatState,
+            agentStatuses = agentStatuses,
+            linuxReady = linuxState.activeDistro != null && !linuxState.useBasicShell,
+            onAgentSelect = onChatAgentSelect,
+            onConnect = onChatConnect,
+            onPermission = onChatPermission,
+            onOpenAiTools = onOpenAiTools,
+        )
     } else {
         Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             AnimatedContent(targetState = state.mode, label = "workspaceMode") { mode ->
@@ -582,7 +631,9 @@ private fun WorkspaceContent(
 @OptIn(ExperimentalHazeApi::class)
 @Composable
 private fun FloatingCommandDock(
-    onSubmit: (String) -> Boolean,
+    onSubmit: (String) -> Unit,
+    busy: Boolean,
+    onStop: () -> Unit,
     hazeState: HazeState,
     blurStyle: HazeStyle,
     modifier: Modifier = Modifier,
@@ -621,16 +672,18 @@ private fun FloatingCommandDock(
         )
         Surface(
             modifier = Modifier.size(48.dp).tactileClickable {
-                if (onSubmit(text)) {
+                if (busy) onStop() else if (text.isNotBlank()) {
+                    onSubmit(text)
                     text = ""
                     focusManager.clearFocus()
                 }
-            }.semantics { contentDescription = "Send" },
-            color = colors.accent,
+            }.semantics { contentDescription = if (busy) "Stop response" else "Send" },
+            color = if (busy) colors.surfaceRaised else colors.accent,
             shape = WorkspaceShapes.pill,
         ) {
             Box(contentAlignment = Alignment.Center) {
-                WorkspaceIconView(WorkspaceIcons.PaperPlaneRight, contentDescription = "Send")
+                if (busy) Text("Stop", color = colors.textPrimary, style = MaterialTheme.typography.labelSmall)
+                else WorkspaceIconView(WorkspaceIcons.PaperPlaneRight, contentDescription = "Send")
             }
         }
     }

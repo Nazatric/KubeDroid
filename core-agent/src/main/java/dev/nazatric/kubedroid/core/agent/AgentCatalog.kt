@@ -7,6 +7,7 @@ value class AgentId(val value: String) {
 
 data class CodingAgent(
     val id: AgentId,
+    val wrapperId: String,
     val name: String,
     val badge: String? = null,
     val shortDescription: String,
@@ -21,6 +22,7 @@ object AgentCatalog {
     val all: List<CodingAgent> = listOf(
         CodingAgent(
             id = AgentId("opencode"),
+            wrapperId = "opencode",
             name = "OpenCode",
             badge = "Recommended",
             shortDescription = "Open-source agent for any model",
@@ -32,6 +34,7 @@ object AgentCatalog {
         ),
         CodingAgent(
             id = AgentId("claude-code"),
+            wrapperId = "claude",
             name = "Claude Code",
             shortDescription = "Anthropic coding agent",
             binaryName = "claude",
@@ -42,6 +45,7 @@ object AgentCatalog {
         ),
         CodingAgent(
             id = AgentId("codex"),
+            wrapperId = "codex",
             name = "Codex",
             shortDescription = "OpenAI coding agent",
             binaryName = "codex",
@@ -52,6 +56,7 @@ object AgentCatalog {
         ),
         CodingAgent(
             id = AgentId("gemini-cli"),
+            wrapperId = "gemini",
             name = "Gemini CLI",
             shortDescription = "Google coding agent",
             binaryName = "gemini",

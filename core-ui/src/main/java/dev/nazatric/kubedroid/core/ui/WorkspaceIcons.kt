@@ -10,6 +10,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.adamglin.phosphoricons.RegularGroup
 import com.adamglin.phosphoricons.regular.ArrowClockwise
+import com.adamglin.phosphoricons.regular.ArrowLeft
 import com.adamglin.phosphoricons.regular.ChatTeardrop
 import com.adamglin.phosphoricons.regular.Cpu
 import com.adamglin.phosphoricons.regular.Check
@@ -42,6 +43,7 @@ object WorkspaceIcons {
     val Monitor: ImageVector = RegularGroup.Monitor
     val PaperPlaneRight: ImageVector = RegularGroup.PaperPlaneRight
     val ArrowClockwise: ImageVector = RegularGroup.ArrowClockwise
+    val ArrowLeft: ImageVector = RegularGroup.ArrowLeft
     val WarningCircle: ImageVector = RegularGroup.WarningCircle
     val FolderSimple: ImageVector = RegularGroup.FolderSimple
     val GearSix: ImageVector = RegularGroup.GearSix
