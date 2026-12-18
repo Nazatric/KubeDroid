@@ -248,12 +248,12 @@ private fun WorkspaceShell(
         state.activeProjectName?.let(projectWorkspace::project)?.directory ?: java.io.File(context.filesDir, "workspace")
     }
     val guiController = remember(commandRunner, activeChatDirectory) {
-        GuiDesktopController { command, environment ->
+        GuiDesktopController(runCommand = { command, environment ->
             withContext(kotlinx.coroutines.Dispatchers.IO) {
                 val result = commandRunner.run(command, activeChatDirectory, environment)
                 result.success to result.output
             }
-        }
+        })
     }
     DisposableEffect(guiController) { onDispose { guiController.close() } }
     LaunchedEffect(guiController, state.mode) { guiController.currentClient()?.setVisible(state.mode == WorkspaceMode.Screen) }
