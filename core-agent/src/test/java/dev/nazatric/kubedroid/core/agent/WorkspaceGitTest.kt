@@ -12,7 +12,7 @@ class WorkspaceGitTest {
         val root = Files.createTempDirectory("git-runner").toFile()
         try {
             val executable = File(root, "fake-git").apply {
-                writeText("#!/bin/sh\nprintf '%s\\n' "${'$'}*"\n")
+                writeText("#!/bin/sh\nprintf '%s\\n' \"${'$'}*\"\n")
                 setExecutable(true)
             }
             val project = File(root, "project").apply { mkdir() }

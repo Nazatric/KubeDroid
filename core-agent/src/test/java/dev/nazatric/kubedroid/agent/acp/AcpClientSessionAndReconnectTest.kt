@@ -96,7 +96,7 @@ class AcpClientSessionAndReconnectTest {
         emptySession.closeManually()
 
         val failedSession = AcpClientSession(FakeTransport(failPrompt = true), backgroundScope)
-        val failures = Channel<AcpEvent>(Channel.UNLIMITED)
+        val failures = Channel<AcpEvent.TurnFailed>(Channel.UNLIMITED)
         backgroundScope.launch { failedSession.events.collect { if (it is AcpEvent.TurnFailed) failures.send(it) } }
         failedSession.connect("/workspace")
         runCatching { failedSession.sendPrompt("Cause an error") }
