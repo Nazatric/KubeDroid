@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -42,7 +43,7 @@ class AcpClientSessionAndReconnectTest {
         }
 
         suspend fun sendAgentLine(line: String) = incoming.send(line)
-        fun drop() { incoming.close() }
+        fun drop() { incoming.close(IllegalStateException("Fake agent process exited")) }
         override fun close() { incoming.close() }
     }
 
@@ -100,6 +101,7 @@ class AcpClientSessionAndReconnectTest {
         )
         supervisor.connect(AcpAgentSpec.OPENCODE, "/workspace")
         transports.first().drop()
+        runCurrent()
         advanceUntilIdle()
         assertEquals(listOf(1_000L, 2_000L, 4_000L), waits)
         assertEquals(4, transports.size)
