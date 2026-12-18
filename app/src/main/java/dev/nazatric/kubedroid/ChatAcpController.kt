@@ -79,7 +79,7 @@ internal class ChatAcpController(
     private val vault: ProviderKeyVault,
     private val activeDirectory: () -> File,
     initialMessages: List<WorkspaceMessage> = emptyList(),
-    mcpServers: () -> List<dev.nazatric.kubedroid.agent.mcp.McpServerConfig> = { emptyList() },
+    private val mcpServers: () -> List<dev.nazatric.kubedroid.agent.mcp.McpServerConfig> = { emptyList() },
 ) {
     private val mutableState = MutableStateFlow(ChatAgentState(messages = initialMessages.map { it.toChatLine() }))
     val state: StateFlow<ChatAgentState> = mutableState.asStateFlow()

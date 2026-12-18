@@ -97,14 +97,14 @@ class GitHubApi(
     private fun quoteJson(value: String): String = buildString {
         append('"')
         value.forEach { char ->
-            when (char) {
-                '"' -> append("\"")
-                '\' -> append("\\")
-                '\b' -> append("\\b")
-                '\u000C' -> append("\\f")
-                '\n' -> append("\\n")
-                '\r' -> append("\\r")
-                '\t' -> append("\\t")
+            when (char.code) {
+                34 -> append("\\\"")
+                92 -> append("\\\\")
+                8 -> append("\\b")
+                12 -> append("\\f")
+                10 -> append("\\n")
+                13 -> append("\\r")
+                9 -> append("\\t")
                 else -> if (char.code < 0x20) append("\\u%04x".format(char.code)) else append(char)
             }
         }

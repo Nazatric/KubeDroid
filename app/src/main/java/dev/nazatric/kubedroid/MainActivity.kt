@@ -341,6 +341,29 @@ private fun WorkspaceShell(
         }
     }
 
+    val openParallelSession: () -> Unit = {
+        if (parallelSessionIds.size >= 2) {
+            android.widget.Toast.makeText(context, "Close a parallel session first", android.widget.Toast.LENGTH_SHORT).show()
+        } else {
+            scope.launch {
+                val id = "parallel-${System.currentTimeMillis()}"
+                val directory = File(activeChatDirectory, ".kubedroid/worktrees")
+                val manager = GitWorktreeManager(gitExecutor, directory)
+                val result = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    manager.add(activeChatDirectory, id, "kubedroid/$id", GitHubTokenStore().read())
+                }
+                val worktree = File(directory, id)
+                if (result.success && chatController.openParallelSession(id, chatState.agentId, worktree)) {
+                    android.widget.Toast.makeText(context, "Parallel session ready", android.widget.Toast.LENGTH_SHORT).show()
+                } else {
+                    if (result.success) withContext(kotlinx.coroutines.Dispatchers.IO) { manager.remove(activeChatDirectory, id, force = true) }
+                    val failureMessage = if (result.success) "Could not start another ACP session" else result.message.ifBlank { "Could not open a parallel session" }
+                    android.widget.Toast.makeText(context, failureMessage, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
     // unslop-anything-ignore drawer-nav: primary destinations are always visible in this header.
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -394,6 +417,11 @@ private fun WorkspaceShell(
                 terminalSessions = terminalSessions,
                 chatState = chatState,
                 agentStatuses = agentStatuses,
+                parallelSessionIds = parallelSessionIds,
+                parallelSessions = parallelSessions,
+                onOpenParallelSession = openParallelSession,
+                onSendParallelPrompt = chatController::sendParallelPrompt,
+                onCloseParallelSession = chatController::closeParallelSession,
                 onChatConnect = chatController::connect,
                 onChatAgentSelect = chatController::select,
                 onChatModelSelect = chatController::setModel,
@@ -611,6 +639,11 @@ private fun WorkspaceContent(
     terminalSessions: TerminalSessionManager,
     chatState: ChatAgentState,
     agentStatuses: Map<AgentId, AgentInstallStatus>,
+    parallelSessionIds: List<String>,
+    parallelSessions: List<ParallelChatSessionState>,
+    onOpenParallelSession: () -> Unit,
+    onSendParallelPrompt: (String, String) -> Unit,
+    onCloseParallelSession: (String) -> Boolean,
     onChatConnect: () -> Unit,
     onChatAgentSelect: (AgentId) -> Unit,
     onChatModelSelect: (String) -> Unit,
@@ -681,30 +714,9 @@ private fun WorkspaceContent(
             onOpenTerminal = onOpenTerminal,
             parallelSessionIds = parallelSessionIds,
             parallelSessions = parallelSessions,
-            onOpenParallelSession = {
-                if (parallelSessionIds.size >= 2) {
-                    android.widget.Toast.makeText(context, "Close a parallel session first", android.widget.Toast.LENGTH_SHORT).show()
-                } else {
-                    scope.launch {
-                        val id = "parallel-${System.currentTimeMillis()}"
-                        val directory = File(activeChatDirectory, ".kubedroid/worktrees")
-                        val manager = GitWorktreeManager(gitExecutor, directory)
-                        val result = withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            manager.add(activeChatDirectory, id, "kubedroid/$id", GitHubTokenStore().read())
-                        }
-                        val worktree = File(directory, id)
-                        if (result.success && chatController.openParallelSession(id, chatState.agentId, worktree)) {
-                            android.widget.Toast.makeText(context, "Parallel session ready", android.widget.Toast.LENGTH_SHORT).show()
-                        } else {
-                            if (result.success) withContext(kotlinx.coroutines.Dispatchers.IO) { manager.remove(activeChatDirectory, id, force = true) }
-                            val failureMessage = if (result.success) "Could not start another ACP session" else result.message.ifBlank { "Could not open a parallel session" }
-                            android.widget.Toast.makeText(context, failureMessage, android.widget.Toast.LENGTH_LONG).show()
-                        }
-                    }
-                }
-            },
-            onSendParallelPrompt = chatController::sendParallelPrompt,
-            onCloseParallelSession = chatController::closeParallelSession,
+            onOpenParallelSession = onOpenParallelSession,
+            onSendParallelPrompt = onSendParallelPrompt,
+            onCloseParallelSession = onCloseParallelSession,
         )
     } else {
         Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
