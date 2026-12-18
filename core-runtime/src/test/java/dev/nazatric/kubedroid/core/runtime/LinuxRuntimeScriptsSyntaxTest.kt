@@ -90,7 +90,9 @@ class LinuxRuntimeScriptsSyntaxTest {
     }
 
     private fun writeTool(directory: File, name: String, body: String) {
-        File(directory, name).writeText("#!/bin/sh\nset -eu\n$body\n").apply { setExecutable(true) }
+        val tool = File(directory, name)
+        tool.writeText("#!/bin/sh\nset -eu\n$body\n")
+        tool.setExecutable(true)
     }
 
     private fun assertShellParses(shell: String, script: File) {
