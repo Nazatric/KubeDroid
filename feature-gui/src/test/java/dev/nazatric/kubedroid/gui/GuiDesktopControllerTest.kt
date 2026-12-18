@@ -9,7 +9,7 @@ import org.junit.Test
 class GuiDesktopControllerTest {
     @Test fun statusDoesNotMistakeNotInstalledForInstalledAndReadsRunningPort() = runBlocking {
         var output = "NOT_INSTALLED\nSTOPPED"
-        val controller = GuiDesktopController { _, _ -> true to output }
+        val controller = GuiDesktopController(runCommand = { _, _ -> true to output })
         assertFalse(controller.status().installed)
         output = "INSTALLED\nRUNNING 5901"
         val status = controller.status()
