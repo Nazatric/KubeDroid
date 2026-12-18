@@ -15,5 +15,6 @@ class TerminalColorSchemesTest {
         assertEquals(0xFF0D0F12.toInt(), TerminalColorSchemes.dark.background)
         assertEquals(0xFF0F172A.toInt(), TerminalColorSchemes.light.foreground)
         assertEquals(0xFFF6F7F9.toInt(), TerminalColorSchemes.light.background)
+        assertEquals(TerminalColorSchemes.light, TerminalColorSchemes.forTheme(false))
     }
 }

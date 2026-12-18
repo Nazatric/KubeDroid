@@ -5,6 +5,7 @@ import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import kotlinx.serialization.Serializable
+import dev.nazatric.kubedroid.agent.mcp.McpServerConfig
 import kotlinx.serialization.json.Json
 
 @Serializable
@@ -35,6 +36,7 @@ data class PersistedWorkspaceState(
     val activeSessionId: String = DEFAULT_SESSION_ID,
     val sessions: List<PersistedWorkspaceSession> = listOf(defaultSession()),
     val activeProjectName: String? = null,
+    val mcpServers: List<McpServerConfig> = emptyList(),
 ) {
     companion object {
         const val DEFAULT_SESSION_ID = "session-1"

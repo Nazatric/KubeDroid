@@ -18,6 +18,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.nazatric.kubedroid.core.runtime.LinuxDistro
 import dev.nazatric.kubedroid.core.runtime.LinuxEnvironmentState
@@ -51,7 +53,8 @@ internal fun LinuxSettingsSheet(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             listOf(LinuxDistro.UBUNTU, LinuxDistro.ALPINE).forEach { distro ->
                 Surface(
-                    modifier = Modifier.weight(1f).tactileClickable(enabled = !busy) { onSelect(distro) },
+                    modifier = Modifier.weight(1f).tactileClickable(enabled = !busy) { onSelect(distro) }
+                        .semantics { contentDescription = "${distro.title}, ${if (state.selectedDistro == distro) "Selected" else "Not selected"}" },
                     color = if (state.selectedDistro == distro) colors.surfaceRaised else colors.surfaceLow,
                     shape = WorkspaceShapes.composer,
                 ) {

@@ -71,6 +71,7 @@ internal class ChatAcpController(
     private val vault: ProviderKeyVault,
     private val activeDirectory: () -> File,
     initialMessages: List<WorkspaceMessage> = emptyList(),
+    mcpServers: () -> List<dev.nazatric.kubedroid.agent.mcp.McpServerConfig> = { emptyList() },
 ) {
     private val mutableState = MutableStateFlow(ChatAgentState(messages = initialMessages.map { it.toChatLine() }))
     val state: StateFlow<ChatAgentState> = mutableState.asStateFlow()
@@ -88,6 +89,7 @@ internal class ChatAcpController(
             AcpProcessTransport.launch(linux, agent, File(cwd), vault.environment(), vault::redact)
         },
         requestHandler = AcpWorkspaceFsHandler(activeDirectory()),
+        mcpServers = mcpServers,
     )
 
     init {

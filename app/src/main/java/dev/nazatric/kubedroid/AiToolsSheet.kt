@@ -46,6 +46,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import dev.nazatric.kubedroid.agent.mcp.McpServerConfig
 import dev.nazatric.kubedroid.core.agent.AgentCatalog
 import dev.nazatric.kubedroid.core.agent.AgentId
 import dev.nazatric.kubedroid.core.agent.AgentInstallStatus
@@ -63,7 +64,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class AiToolsTab { AGENTS, KEYS }
+private enum class AiToolsTab { AGENTS, KEYS, PLUGINS }
 
 @Composable
 fun AiToolsSheet(
@@ -72,6 +73,8 @@ fun AiToolsSheet(
     linuxReady: Boolean,
     onOpenTerminal: () -> Unit,
     onRunCommand: (String) -> Unit,
+    mcpServers: List<McpServerConfig> = emptyList(),
+    onMcpServersChanged: (List<McpServerConfig>) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     var tab by remember { mutableStateOf(AiToolsTab.AGENTS) }
@@ -96,7 +99,7 @@ fun AiToolsSheet(
                     Text("AI Tools", style = MaterialTheme.typography.titleLarge, color = colors.textPrimary, modifier = Modifier.weight(1f).padding(start = 12.dp))
                 }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    listOf(AiToolsTab.AGENTS to "Agents", AiToolsTab.KEYS to "Keys").forEach { (item, label) ->
+                    listOf(AiToolsTab.AGENTS to "Agents", AiToolsTab.KEYS to "Keys", AiToolsTab.PLUGINS to "Plugins").forEach { (item, label) ->
                         val selected = tab == item
                         Surface(
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp).tactileClickable { tab = item },
@@ -110,6 +113,7 @@ fun AiToolsSheet(
                 when (tab) {
                     AiToolsTab.AGENTS -> if (linuxReady) AgentList(agentStatuses, onRunCommand, agentManager) else AgentSetup(onOpenTerminal)
                     AiToolsTab.KEYS -> ProviderList(vault)
+                    AiToolsTab.PLUGINS -> McpPluginList(mcpServers, onMcpServersChanged)
                 }
             }
         }
@@ -163,22 +167,26 @@ private fun AgentList(
                         AgentInstallStatus.NOT_INSTALLED -> {
                             Text("Not installed", color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
                             Button(
-                                onClick = { manager.invalidate(agent); onRunCommand("kubedroid-agent install ${agent.wrapperId}") },
+                                onClick = { manager.invalidate(agent); onRunCommand("bash /workspace/.kubedroid/bin/kubedroid-agent install ${agent.wrapperId}") },
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
                             ) { Text("Install") }
+                        }
+                        AgentInstallStatus.ERROR -> {
+                            Text("Could not check", color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = { manager.refresh() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Retry") }
                         }
                         AgentInstallStatus.INSTALLED -> Row(
                             Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Button(
-                                onClick = { onRunCommand("kubedroid-agent run ${agent.wrapperId}") },
+                                onClick = { onRunCommand("bash /workspace/.kubedroid/bin/kubedroid-agent run ${agent.wrapperId}") },
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
                             ) { Text("Open") }
                             TextButton(
-                                onClick = { onRunCommand("kubedroid-agent login ${agent.wrapperId}") },
+                                onClick = { onRunCommand("bash /workspace/.kubedroid/bin/kubedroid-agent login ${agent.wrapperId}") },
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             ) { Text("Sign in") }
                             androidx.compose.foundation.layout.Box(
@@ -205,7 +213,7 @@ private fun AgentList(
                 Button(
                     onClick = {
                         manager.invalidate(agent)
-                        onRunCommand("kubedroid-agent uninstall ${agent.wrapperId}")
+                        onRunCommand("bash /workspace/.kubedroid/bin/kubedroid-agent uninstall ${agent.wrapperId}")
                         removeAgent = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
