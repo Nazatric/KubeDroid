@@ -227,6 +227,7 @@ class RootfsInstaller(context: Context) {
         val profile = listOf(
             "export HOME=/workspace",
             "export TERM=xterm-256color",
+            "export DISPLAY=:1",
             "export PS1='~/workspace $ '",
             "cd /workspace",
         ).joinToString(" ") { shellQuote(it) }

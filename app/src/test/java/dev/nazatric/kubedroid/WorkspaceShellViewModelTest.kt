@@ -204,6 +204,18 @@ class WorkspaceShellViewModelTest {
         }
     }
 
+    @Test fun leavingScreenExitsFullscreenAndKeepsWebAddressEditable() {
+        val model = WorkspaceShellViewModel()
+        model.switchMode(WorkspaceMode.Screen)
+        model.setScreenFullscreen(true)
+        assertTrue(model.state.value.screenFullscreen)
+        model.setScreenWebAddress(":4317")
+        assertEquals("http://127.0.0.1:4317", model.state.value.screenWebAddress)
+        model.switchMode(WorkspaceMode.Terminal)
+        assertFalse(model.state.value.screenFullscreen)
+        assertEquals("http://127.0.0.1:4317", model.state.value.screenWebAddress)
+    }
+
     @Test fun themeRuntimeAndSessionActionsPersistAndDelegate() {
         val runtime = RecordingRuntimeController()
         val store = WorkspaceStateStore(temporaryFolder.newFolder("delegation"))

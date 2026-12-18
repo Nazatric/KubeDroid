@@ -34,6 +34,7 @@ dependencies {
     implementation(libs.connectbot.termlib)
     implementation(libs.haze)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.androidx.lifecycle.runtime.compose)
     testImplementation(libs.junit)
 }
 

@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -167,20 +169,20 @@ internal fun McpPluginList(
         tonalElevation = 0.dp,
         shape = WorkspaceShapes.sheet,
     ) {
-        Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Add server", color = colors.textPrimary, style = MaterialTheme.typography.titleLarge)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(ServerKind.WEB to "Web URL", ServerKind.COMMAND to "Command").forEach { (entry, label) ->
-                    Surface(Modifier.weight(1f).heightIn(min = 48.dp).tactileClickable { kind = entry }, color = if (kind == entry) colors.accent else colors.surfaceLow, shape = WorkspaceShapes.pill) {
-                        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(label, color = if (kind == entry) colors.onAccent else colors.textPrimary) }
+                    Surface(Modifier.weight(1f).height(40.dp).tactileClickable { kind = entry }, color = if (kind == entry) colors.accent else colors.surfaceLow, shape = WorkspaceShapes.pill) {
+                        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(label, color = if (kind == entry) colors.onAccent else colors.textPrimary, maxLines = 1, softWrap = false) }
                     }
                 }
             }
-            OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
-            if (kind == ServerKind.WEB) OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), label = { Text("Web URL") }, singleLine = true)
+            OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true, shape = WorkspaceShapes.composer)
+            if (kind == ServerKind.WEB) OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), label = { Text("Web URL") }, singleLine = true, shape = WorkspaceShapes.composer)
             else {
-                OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), label = { Text("Executable") }, singleLine = true)
-                OutlinedTextField(args, { args = it }, Modifier.fillMaxWidth(), label = { Text("Arguments") }, singleLine = true)
+                OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), label = { Text("Executable") }, singleLine = true, shape = WorkspaceShapes.composer)
+                OutlinedTextField(args, { args = it }, Modifier.fillMaxWidth(), label = { Text("Arguments") }, singleLine = true, shape = WorkspaceShapes.composer)
             }
             Button(
                 onClick = {

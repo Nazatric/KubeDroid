@@ -145,7 +145,8 @@ class WorkspaceShellViewModel(
     }
 
     fun switchMode(mode: WorkspaceMode) {
-        mutableState.value = mutableState.value.copy(mode = mode)
+        val current = mutableState.value
+        mutableState.value = current.copy(mode = mode, screenFullscreen = if (mode == WorkspaceMode.Screen) current.screenFullscreen else false)
     }
 
     fun toggleToolsBranch() {
