@@ -19,7 +19,10 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AcpClientSessionAndReconnectTest {
-    private class FakeTransport(private val answerHandshake: Boolean = true) : AcpTransport {
+    private class FakeTransport(
+        private val answerHandshake: Boolean = true,
+        private val modelSwitchSupported: Boolean = true,
+    ) : AcpTransport {
         private val incoming = Channel<String>(Channel.UNLIMITED)
         override val incomingLines = incoming.receiveAsFlow()
         val sent = mutableListOf<String>()
@@ -33,7 +36,9 @@ class AcpClientSessionAndReconnectTest {
             if (!answerHandshake) return
             when (method) {
                 "initialize" -> incoming.send("""{"jsonrpc":"2.0","id":$id,"result":{"protocolVersion":1,"serverInfo":{"name":"Test Agent","version":"1"}}}""")
-                "session/new" -> incoming.send("""{"jsonrpc":"2.0","id":$id,"result":{"sessionId":"session-1"}}""")
+                "session/new" -> incoming.send("""{"jsonrpc":"2.0","id":$id,"result":{"sessionId":"session-1","availableModels":[{"modelId":"model-1","name":"Model One"}]}}""")
+                "session/set_model" -> if (modelSwitchSupported) incoming.send("""{"jsonrpc":"2.0","id":$id,"result":{}}""")
+                    else incoming.send("""{"jsonrpc":"2.0","id":$id,"error":{"code":-32601,"message":"Method not found"}}""")
                 "session/prompt" -> {
                     incoming.send("""{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hello"}}}}""")
                     incoming.send("""{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-1","update":{"sessionUpdate":"tool_call","toolCallId":"tool-1","title":"Read files","status":"in_progress"}}}""")
@@ -85,6 +90,22 @@ class AcpClientSessionAndReconnectTest {
         assertTrue(response.contains("\"id\":\"request-7\""))
         assertTrue(response.contains("allow-once"))
         session.closeManually()
+    }
+
+    @Test fun modelSwitchOnlyUsesAdvertisedModelsAndGracefullyHandlesUnsupportedAgents() = runTest {
+        val supportedTransport = FakeTransport()
+        val supported = AcpClientSession(supportedTransport, backgroundScope)
+        val description = supported.connect("/workspace")
+        assertEquals(listOf(AcpModelInfo("model-1", "Model One")), description.availableModels)
+        assertTrue(supported.setModel("model-1"))
+        assertTrue(supportedTransport.sent.any { it.contains("session/set_model") && it.contains("model-1") })
+        assertTrue(!supported.setModel("unknown-model"))
+        supported.closeManually()
+
+        val olderAgent = AcpClientSession(FakeTransport(modelSwitchSupported = false), backgroundScope)
+        olderAgent.connect("/workspace")
+        assertTrue(!olderAgent.setModel("model-1"))
+        olderAgent.closeManually()
     }
 
     @Test fun unexpectedExitRetriesWithCappedBackoffThenShowsReconnectError() = runTest {

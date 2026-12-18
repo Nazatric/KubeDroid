@@ -12,6 +12,12 @@ import com.adamglin.phosphoricons.RegularGroup
 import com.adamglin.phosphoricons.regular.ArrowClockwise
 import com.adamglin.phosphoricons.regular.ArrowLeft
 import com.adamglin.phosphoricons.regular.ChatTeardrop
+import com.adamglin.phosphoricons.regular.ArrowDown
+import com.adamglin.phosphoricons.regular.Brain
+import com.adamglin.phosphoricons.regular.CaretDown
+import com.adamglin.phosphoricons.regular.Clock
+import com.adamglin.phosphoricons.regular.Copy
+import com.adamglin.phosphoricons.regular.SquaresFour
 import com.adamglin.phosphoricons.regular.Cpu
 import com.adamglin.phosphoricons.regular.Check
 import com.adamglin.phosphoricons.regular.FolderSimple
@@ -49,6 +55,12 @@ object WorkspaceIcons {
     val GearSix: ImageVector = RegularGroup.GearSix
     val GitBranch: ImageVector = RegularGroup.GitBranch
     val Plug: ImageVector = RegularGroup.Plug
+    val CaretDown: ImageVector = RegularGroup.CaretDown
+    val SquaresFour: ImageVector = RegularGroup.SquaresFour
+    val Brain: ImageVector = RegularGroup.Brain
+    val Clock: ImageVector = RegularGroup.Clock
+    val ArrowDown: ImageVector = RegularGroup.ArrowDown
+    val Copy: ImageVector = RegularGroup.Copy
 }
 
 @Composable
@@ -57,11 +69,12 @@ fun WorkspaceIconView(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     size: Dp = 22.dp,
+    tint: androidx.compose.ui.graphics.Color? = null,
 ) {
     Icon(
         imageVector = icon,
         contentDescription = contentDescription,
         modifier = modifier.size(size),
-        tint = WorkspaceThemeColors.textPrimary,
+        tint = tint ?: WorkspaceThemeColors.textPrimary,
     )
 }

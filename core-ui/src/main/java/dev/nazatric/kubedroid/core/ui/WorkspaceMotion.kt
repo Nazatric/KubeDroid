@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 
@@ -18,6 +19,23 @@ val SnappySpring = spring<Float>(dampingRatio = 0.72f, stiffness = 5_000f)
 val ExpressiveSpring = spring<Float>(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium)
 
 enum class WorkspaceHaptic { LightTap, ModeTick, Done, Error }
+
+class WorkspaceHaptics internal constructor(private val feedback: HapticFeedback) {
+    fun success() {
+        feedback.performHapticFeedback(HapticFeedbackType.LongPress)
+        feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
+
+    fun attention() {
+        repeat(3) { feedback.performHapticFeedback(HapticFeedbackType.LongPress) }
+    }
+}
+
+@androidx.compose.runtime.Composable
+fun rememberWorkspaceHaptics(): WorkspaceHaptics {
+    val feedback = LocalHapticFeedback.current
+    return remember(feedback) { WorkspaceHaptics(feedback) }
+}
 
 fun Modifier.tactileClickable(
     enabled: Boolean = true,

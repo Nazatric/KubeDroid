@@ -1,5 +1,7 @@
 package dev.nazatric.kubedroid
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,24 +15,25 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -39,13 +42,16 @@ import dev.nazatric.kubedroid.core.agent.AcpAgentSpec
 import dev.nazatric.kubedroid.core.agent.AgentCatalog
 import dev.nazatric.kubedroid.core.agent.AgentId
 import dev.nazatric.kubedroid.core.agent.AgentInstallStatus
-import dev.nazatric.kubedroid.core.ui.WorkspaceEmptyState
+import dev.nazatric.kubedroid.core.ui.AssistantTimelineTurn
+import dev.nazatric.kubedroid.core.ui.UserTimelineMessage
 import dev.nazatric.kubedroid.core.ui.WorkspaceIconView
 import dev.nazatric.kubedroid.core.ui.WorkspaceIcons
 import dev.nazatric.kubedroid.core.ui.WorkspaceShapes
 import dev.nazatric.kubedroid.core.ui.WorkspaceThemeColors
+import dev.nazatric.kubedroid.core.ui.rememberWorkspaceHaptics
 import dev.nazatric.kubedroid.core.ui.tactileClickable
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ChatPanel(
     modifier: Modifier,
@@ -54,150 +60,238 @@ internal fun ChatPanel(
     linuxReady: Boolean,
     onAgentSelect: (AgentId) -> Unit,
     onConnect: () -> Unit,
+    onModelSelect: (String) -> Unit,
     onPermission: (String?) -> Unit,
     onOpenAiTools: () -> Unit,
+    onOpenTerminal: () -> Unit,
 ) {
     val colors = WorkspaceThemeColors
     val selectedAgent = AgentCatalog.get(chatState.agentId)
     val canUseChat = canUseAcpChat(linuxReady, agentStatuses[chatState.agentId])
-    var pickerOpen by remember { mutableStateOf(false) }
+    val haptics = rememberWorkspaceHaptics()
+    var switcherOpen by remember { mutableStateOf(false) }
     val messageListState = rememberLazyListState()
-    LaunchedEffect(chatState.messages.size, chatState.messages.lastOrNull()?.text) {
-        if (chatState.messages.isNotEmpty()) messageListState.animateScrollToItem(chatState.messages.lastIndex)
-    }
-    Column(modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box {
-                Surface(
-                    Modifier.heightIn(min = 48.dp).tactileClickable { pickerOpen = true }
-                        .semantics { contentDescription = "Choose ACP agent" },
-                    color = colors.surfaceLow,
-                    shape = RoundedCornerShape(18.dp),
-                ) {
-                    Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(selectedAgent.name, color = colors.textPrimary, style = MaterialTheme.typography.titleSmall)
-                        Text("  v", color = colors.textSecondary)
-                    }
-                }
-                DropdownMenu(expanded = pickerOpen, onDismissRequest = { pickerOpen = false }) {
-                    AcpAgentSpec.acpAgents.forEach { capability ->
-                        val agent = AgentCatalog.get(capability.agentId)
-                        DropdownMenuItem(
-                            text = { Text(agent.name) },
-                            onClick = { pickerOpen = false; onAgentSelect(agent.id) },
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.weight(1f))
-            Text(connectionLabel(chatState.connection), color = colors.textSecondary, style = MaterialTheme.typography.labelMedium)
+    val atBottom by remember {
+        derivedStateOf {
+            val lastVisible = messageListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            lastVisible >= messageListState.layoutInfo.totalItemsCount - 1
         }
+    }
+    val lastMessage = chatState.messages.lastOrNull()
+    LaunchedEffect(chatState.messages.size, lastMessage?.text, lastMessage?.thoughtText, lastMessage?.toolCalls, lastMessage?.planSteps) {
+        if (atBottom && chatState.messages.isNotEmpty()) messageListState.animateScrollToItem(chatState.messages.lastIndex)
+    }
+    LaunchedEffect(lastMessage?.stopReason) {
+        if (lastMessage?.stopReason != null) haptics.success()
+    }
+    LaunchedEffect(chatState.errorMessage, chatState.permission?.requestId) {
+        if (chatState.errorMessage != null || chatState.permission != null) haptics.attention()
+    }
 
-        if (!canUseChat) {
-            Column(
-                Modifier.fillMaxWidth().weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally,
+    Column(modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 10.dp)) {
+        StatusSwitcherPill(
+            state = chatState.connection,
+            title = selectedAgent.name,
+            modelName = chatState.availableModels.firstOrNull { it.id == chatState.currentModelId }?.let { it.name ?: it.id } ?: chatState.currentModelId,
+            onClick = { switcherOpen = true },
+        )
+        when {
+            !canUseChat -> Column(
+                Modifier.fillMaxWidth().weight(1f), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                WorkspaceEmptyState(
-                    icon = if (!linuxReady) WorkspaceIcons.TerminalWindow else WorkspaceIcons.ChatsTeardrop,
-                    title = when {
-                        !linuxReady -> "Set up Linux first"
-                        agentStatuses[chatState.agentId] == AgentInstallStatus.CHECKING -> "Checking ${selectedAgent.name}"
-                        else -> "Install ${selectedAgent.name}"
+                Text("Chat", color = colors.textPrimary, style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    when {
+                        !linuxReady -> "Set up Linux to start chatting."
+                        agentStatuses[chatState.agentId] == AgentInstallStatus.CHECKING -> "Checking your agents."
+                        else -> "Install OpenCode or Gemini to chat here."
                     },
-                    message = when {
-                        !linuxReady -> "Chat runs a real agent in your Linux workspace."
-                        agentStatuses[chatState.agentId] == AgentInstallStatus.CHECKING -> "Confirming whether the agent is available."
-                        else -> "Install an ACP-capable agent to start a live chat."
-                    },
-                    modifier = Modifier.padding(horizontal = 20.dp),
+                    Modifier.padding(top = 8.dp), color = colors.textSecondary, style = MaterialTheme.typography.bodyMedium,
                 )
-                Button(
+                if (linuxReady) Button(
                     onClick = onOpenAiTools,
                     modifier = Modifier.padding(top = 14.dp).heightIn(min = 48.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
                 ) { Text("Open AI Tools") }
             }
-        } else if (chatState.messages.isEmpty()) {
-            Column(
-                Modifier.fillMaxWidth().weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally,
+            chatState.messages.isEmpty() -> Column(
+                Modifier.fillMaxWidth().weight(1f), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                WorkspaceEmptyState(
-                    icon = WorkspaceIcons.ChatsTeardrop,
-                    title = "Start a conversation",
-                    message = "Messages stream directly from ${selectedAgent.name}.",
-                    modifier = Modifier.padding(horizontal = 20.dp),
-                )
-                when {
-                    chatState.connection == AcpConnectionState.CONNECTING || chatState.connection == AcpConnectionState.RECONNECTING -> Text(
-                        "Connecting…", color = colors.textSecondary, modifier = Modifier.padding(top = 12.dp),
-                    )
-                    chatState.connection is AcpConnectionState.ERROR -> TextButton(onClick = onConnect, modifier = Modifier.heightIn(min = 48.dp)) { Text("Reconnect") }
-                    else -> TextButton(onClick = onConnect, modifier = Modifier.heightIn(min = 48.dp)) { Text("Connect") }
+                Text("Start a conversation", color = colors.textPrimary, style = MaterialTheme.typography.titleMedium)
+                Text("Messages stream from ${selectedAgent.name}.", Modifier.padding(top = 6.dp), color = colors.textSecondary)
+                if (chatState.connection == AcpConnectionState.DISCONNECTED || chatState.connection is AcpConnectionState.ERROR) {
+                    TextButton(onClick = onConnect, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (chatState.connection is AcpConnectionState.ERROR) "Reconnect" else "Connect") }
                 }
             }
-        } else {
-            LazyColumn(
-                Modifier.fillMaxWidth().weight(1f),
-                state = messageListState,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                items(chatState.messages, key = { it.id }) { message ->
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = if (message.assistant) Arrangement.Start else Arrangement.End,
-                    ) {
-                        Surface(
-                            color = if (message.assistant) colors.surfaceLow else colors.surfaceRaised,
-                            shape = RoundedCornerShape(20.dp),
-                        ) {
-                            Text(message.text, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), color = colors.textPrimary)
-                        }
+            else -> Box(Modifier.fillMaxWidth().weight(1f)) {
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    state = messageListState,
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    items(chatState.messages, key = { it.id }) { message ->
+                        if (message.assistant) AssistantTimelineTurn(message.toAssistantTurn())
+                        else UserTimelineMessage(message.text)
+                    }
+                    if (chatState.connection == AcpConnectionState.BUSY && chatState.messages.lastOrNull()?.isStreaming != true) {
+                        item { Text("Working...", color = colors.textMuted, style = MaterialTheme.typography.bodySmall) }
                     }
                 }
-                if (chatState.connection == AcpConnectionState.BUSY && chatState.messages.lastOrNull()?.assistant != true) {
-                    item { Text("Thinking…", color = colors.textMuted, style = MaterialTheme.typography.bodySmall) }
+                if (!atBottom) Surface(
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp).size(48.dp)
+                        .tactileClickable(onClick = { if (chatState.messages.isNotEmpty()) messageListState.animateScrollToItem(chatState.messages.lastIndex) })
+                        .semantics { contentDescription = "Jump to latest message" },
+                    color = colors.surfaceRaised,
+                    shape = WorkspaceShapes.pill,
+                ) {
+                    Box(contentAlignment = Alignment.Center) { WorkspaceIconView(WorkspaceIcons.ArrowDown, "Jump to latest message") }
                 }
             }
         }
-
         chatState.errorMessage?.let { message ->
             Text(message, color = colors.textSecondary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp))
         }
-        if (chatState.connection is AcpConnectionState.ERROR && canUseChat) {
-            TextButton(onClick = onConnect, modifier = Modifier.heightIn(min = 48.dp)) { Text("Reconnect") }
+    }
+
+    if (switcherOpen && chatState.permission == null) {
+        ModalBottomSheet(
+            onDismissRequest = { switcherOpen = false },
+            containerColor = colors.surface,
+            tonalElevation = 0.dp,
+            shape = WorkspaceShapes.sheet,
+        ) {
+            Surface(
+                Modifier.fillMaxWidth().border(1.dp, colors.borderSubtle, WorkspaceShapes.sheet),
+                color = colors.surface,
+                shape = WorkspaceShapes.sheet,
+            ) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Agent", color = colors.textSecondary, style = MaterialTheme.typography.labelLarge)
+                    AcpAgentSpec.acpAgents.forEach { capability ->
+                        val agent = AgentCatalog.get(capability.agentId)
+                        val installed = agentStatuses[agent.id] == AgentInstallStatus.INSTALLED
+                        if (installed) SwitcherRow(agent.name, selected = agent.id == chatState.agentId, onClick = { onAgentSelect(agent.id); switcherOpen = false })
+                    }
+                    if (AcpAgentSpec.acpAgents.none { agentStatuses[it.agentId] == AgentInstallStatus.INSTALLED }) {
+                        Text("Install OpenCode or Gemini to chat here.", color = colors.textSecondary)
+                        TextButton(onClick = { switcherOpen = false; onOpenAiTools() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Open AI Tools") }
+                    }
+                    if (chatState.connection == AcpConnectionState.DISCONNECTED || chatState.connection is AcpConnectionState.ERROR) {
+                        TextButton(onClick = { switcherOpen = false; onConnect() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Reconnect") }
+                    }
+                    if (chatState.availableModels.isNotEmpty()) {
+                        Text("Model", color = colors.textSecondary, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+                        chatState.availableModels.forEach { model ->
+                            SwitcherRow(
+                                model.name ?: model.id,
+                                selected = model.id == chatState.currentModelId,
+                                enabled = chatState.connection == AcpConnectionState.READY,
+                                onClick = { onModelSelect(model.id); switcherOpen = false },
+                            )
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).tactileClickable { switcherOpen = false; onOpenTerminal() },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        WorkspaceIconView(WorkspaceIcons.TerminalWindow, "Open in Terminal")
+                        Text("Open in Terminal", color = colors.textPrimary, style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
         }
     }
 
     chatState.permission?.let { permission ->
-        AlertDialog(
+        ModalBottomSheet(
             onDismissRequest = { onPermission(null) },
-            title = { Text("Allow this action?") },
-            text = { Text(permission.title.ifBlank { "The agent requested permission." }) },
-            confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    permission.options.forEach { (id, label) ->
-                        Button(
-                            onClick = { onPermission(id) },
-                            modifier = Modifier.heightIn(min = 48.dp),
+            containerColor = colors.surface,
+            tonalElevation = 0.dp,
+            shape = WorkspaceShapes.sheet,
+        ) {
+            Surface(
+                Modifier.fillMaxWidth().border(1.dp, colors.borderSubtle, WorkspaceShapes.sheet),
+                color = colors.surface,
+                shape = WorkspaceShapes.sheet,
+            ) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        WorkspaceIconView(WorkspaceIcons.WarningCircle, "Permission needed", tint = colors.accent)
+                        Text("Allow this action?", color = colors.textPrimary, style = MaterialTheme.typography.titleLarge)
+                    }
+                    Surface(Modifier.fillMaxWidth(), color = colors.surfaceLow, shape = WorkspaceShapes.panel) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(permission.title, color = colors.textPrimary, style = MaterialTheme.typography.titleSmall)
+                            permission.detail?.takeIf(String::isNotBlank)?.takeUnless { it.trimStart().startsWith('{') || it.trimStart().startsWith('[') }?.let {
+                                Text(it, color = colors.textSecondary, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TextButton(onClick = { onPermission(null) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Deny") }
+                        val allowOption = permissionOptionForAction(permission.options, allowAlways = false)
+                        if (allowOption != null) Button(
+                            onClick = { onPermission(allowOption) },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
-                        ) { Text(label) }
+                        ) { Text("Allow") }
+                    }
+                    permissionOptionForAction(permission.options, allowAlways = true)?.let { always ->
+                        TextButton(onClick = { onPermission(always) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Always allow") }
                     }
                 }
-            },
-            dismissButton = { TextButton(onClick = { onPermission(null) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Deny") } },
-        )
+            }
+        }
     }
 }
 
-private fun connectionLabel(state: AcpConnectionState): String = when (state) {
-    AcpConnectionState.DISCONNECTED -> "Not connected"
-    AcpConnectionState.CONNECTING -> "Connecting"
-    AcpConnectionState.READY -> "Ready"
-    AcpConnectionState.BUSY -> "Responding"
-    AcpConnectionState.RECONNECTING -> "Reconnecting"
-    is AcpConnectionState.ERROR -> "Connection issue"
+@Composable
+private fun StatusSwitcherPill(
+    state: AcpConnectionState,
+    title: String,
+    modelName: String?,
+    onClick: () -> Unit,
+) {
+    val colors = WorkspaceThemeColors
+    val tint = when (state) {
+        AcpConnectionState.READY -> colors.success
+        AcpConnectionState.BUSY, AcpConnectionState.CONNECTING, AcpConnectionState.RECONNECTING -> colors.accent
+        AcpConnectionState.DISCONNECTED -> colors.textMuted
+        is AcpConnectionState.ERROR -> colors.danger
+    }
+    val status = when (state) {
+        AcpConnectionState.READY -> "Ready"
+        AcpConnectionState.BUSY -> "Working"
+        AcpConnectionState.CONNECTING, AcpConnectionState.RECONNECTING -> "Connecting"
+        AcpConnectionState.DISCONNECTED, is AcpConnectionState.ERROR -> "Offline"
+    }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).tactileClickable(onClick = onClick)
+            .semantics { contentDescription = "$status, $title, choose agent or model" },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(tint))
+        Text(status, color = tint, style = MaterialTheme.typography.labelMedium)
+        Text(title, color = colors.textPrimary, style = MaterialTheme.typography.titleSmall)
+        modelName?.let { Text("· $it", Modifier.weight(1f), color = colors.textMuted, style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+        if (modelName == null) Spacer(Modifier.weight(1f))
+        WorkspaceIconView(WorkspaceIcons.CaretDown, "Choose agent or model", size = 18.dp)
+    }
+}
+
+@Composable
+private fun SwitcherRow(title: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+    val colors = WorkspaceThemeColors
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).tactileClickable(enabled = enabled, onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(title, Modifier.weight(1f), color = colors.textPrimary, style = MaterialTheme.typography.bodyLarge)
+        if (selected) WorkspaceIconView(WorkspaceIcons.Check, "Selected", tint = colors.accent)
+    }
 }

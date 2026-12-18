@@ -1,5 +1,6 @@
 package dev.nazatric.kubedroid
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,7 +42,7 @@ internal fun LinuxSettingsSheet(
         progress is RootfsInstallProgress.VERIFYING ||
         progress is RootfsInstallProgress.EXTRACTING ||
         progress is RootfsInstallProgress.CONFIGURING
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxWidth().border(1.dp, colors.borderSubtle, WorkspaceShapes.sheet).padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Linux", color = colors.textPrimary, style = MaterialTheme.typography.headlineSmall)
         Text(
             "Active: ${if (state.useBasicShell) "Basic shell" else state.activeDistro?.title ?: "Not selected"}",

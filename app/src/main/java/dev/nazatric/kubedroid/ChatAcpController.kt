@@ -3,10 +3,16 @@ package dev.nazatric.kubedroid
 import dev.nazatric.kubedroid.agent.acp.AcpBridgeSupervisor
 import dev.nazatric.kubedroid.agent.acp.AcpConnectionState
 import dev.nazatric.kubedroid.agent.acp.AcpEvent
+import dev.nazatric.kubedroid.agent.acp.AcpModelInfo
+import dev.nazatric.kubedroid.agent.acp.AcpSlashCommand
 import dev.nazatric.kubedroid.core.agent.AcpAgentSpec
 import dev.nazatric.kubedroid.core.agent.AgentCatalog
 import dev.nazatric.kubedroid.core.agent.AgentId
+import dev.nazatric.kubedroid.core.agent.AssistantTurn
+import dev.nazatric.kubedroid.core.agent.ChatRole
 import dev.nazatric.kubedroid.core.agent.ProviderKeyVault
+import dev.nazatric.kubedroid.core.agent.TimelinePlanStep
+import dev.nazatric.kubedroid.core.agent.TimelineToolCall
 import dev.nazatric.kubedroid.core.runtime.AcpWorkspaceFsHandler
 import dev.nazatric.kubedroid.core.runtime.AcpProcessTransport
 import dev.nazatric.kubedroid.core.runtime.LinuxEnvironmentController
@@ -21,14 +27,40 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
-internal data class ChatLine(val id: Long, val text: String, val assistant: Boolean)
-internal data class ChatPermission(val requestId: String, val title: String, val options: List<Pair<String, String>>)
+internal data class ChatLine(
+    val id: Long,
+    val text: String,
+    val assistant: Boolean,
+    val agentName: String? = null,
+    val modelName: String? = null,
+    val thoughtText: String = "",
+    val toolCalls: List<TimelineToolCall> = emptyList(),
+    val planSteps: List<TimelinePlanStep> = emptyList(),
+    val isStreaming: Boolean = false,
+    val stopReason: String? = null,
+) {
+    fun toAssistantTurn() = AssistantTurn(
+        id = id.toString(), role = ChatRole.ASSISTANT, agentName = agentName, modelName = modelName,
+        thoughtText = thoughtText, toolCalls = toolCalls, planSteps = planSteps, text = text,
+        isStreaming = isStreaming, stopReason = stopReason,
+    )
+}
+
+internal data class ChatPermission(
+    val requestId: String,
+    val title: String,
+    val detail: String?,
+    val options: List<Pair<String, String>>,
+)
 internal data class ChatAgentState(
     val agentId: AgentId = AcpAgentSpec.OPENCODE.agentId,
     val connection: AcpConnectionState = AcpConnectionState.DISCONNECTED,
     val messages: List<ChatLine> = emptyList(),
     val permission: ChatPermission? = null,
     val errorMessage: String? = null,
+    val availableModels: List<AcpModelInfo> = emptyList(),
+    val currentModelId: String? = null,
+    val commands: List<AcpSlashCommand> = emptyList(),
 )
 
 /** Bridges the compact chat surface to the real stdio ACP process. */
@@ -38,13 +70,14 @@ internal class ChatAcpController(
     private val commandRunner: LinuxCommandRunner,
     private val vault: ProviderKeyVault,
     private val activeDirectory: () -> File,
+    initialMessages: List<WorkspaceMessage> = emptyList(),
 ) {
-    private val mutableState = MutableStateFlow(ChatAgentState())
+    private val mutableState = MutableStateFlow(ChatAgentState(messages = initialMessages.map(WorkspaceMessage::toChatLine)))
     val state: StateFlow<ChatAgentState> = mutableState.asStateFlow()
     private var promptJob: Job? = null
     private var eventJob: Job? = null
     private var pendingPrompt: String? = null
-    private var nextId = 1L
+    private var nextId = initialMessages.maxOfOrNull { it.id }?.plus(1L) ?: 1L
     private val supervisor = AcpBridgeSupervisor(
         scope = scope,
         transportFactory = dev.nazatric.kubedroid.agent.acp.AcpTransportFactory { agent, cwd ->
@@ -66,7 +99,15 @@ internal class ChatAcpController(
     fun select(agentId: AgentId) {
         if (!AcpAgentSpec.forAgent(agentId).supportsAcp) return
         supervisor.disconnect()
-        mutableState.value = ChatAgentState(agentId = agentId)
+        mutableState.value = mutableState.value.copy(
+            agentId = agentId,
+            connection = AcpConnectionState.DISCONNECTED,
+            permission = null,
+            errorMessage = null,
+            availableModels = emptyList(),
+            currentModelId = null,
+            commands = emptyList(),
+        )
     }
 
     fun connect() {
@@ -92,6 +133,12 @@ internal class ChatAcpController(
         sendReadyPrompt(text.trim())
     }
 
+    fun setModel(modelId: String) {
+        scope.launch(Dispatchers.IO) { runCatching { supervisor.setModel(modelId) } }
+    }
+
+    fun clear() { mutableState.value = mutableState.value.copy(messages = emptyList(), errorMessage = null) }
+
     fun cancel() { scope.launch { supervisor.cancelCurrentTurn() } }
 
     fun answerPermission(optionId: String?) {
@@ -108,9 +155,7 @@ internal class ChatAcpController(
         promptJob?.cancel()
         promptJob = scope.launch {
             runCatching { supervisor.sendPrompt(text) }
-                .onFailure { failure ->
-                    mutableState.value = mutableState.value.copy(errorMessage = failure.message ?: "The agent could not finish that message")
-                }
+                .onFailure { failure -> mutableState.value = mutableState.value.copy(errorMessage = failure.message ?: "The agent could not finish that message") }
         }
     }
 
@@ -119,10 +164,11 @@ internal class ChatAcpController(
         mutableState.value = update.state
         nextId = update.nextMessageId
         if (event is AcpEvent.ConnectionStateChanged && event.state == AcpConnectionState.READY) {
-            pendingPrompt?.let { prompt ->
-                pendingPrompt = null
-                sendReadyPrompt(prompt)
-            }
+            pendingPrompt?.let { prompt -> pendingPrompt = null; sendReadyPrompt(prompt) }
         }
     }
+
+    private fun WorkspaceMessage.toChatLine() = ChatLine(
+        id, text, isAssistant, agentName, modelName, thoughtText, toolCalls, planSteps, isStreaming, stopReason,
+    )
 }

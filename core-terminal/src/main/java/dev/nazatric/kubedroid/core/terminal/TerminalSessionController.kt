@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.connectbot.terminal.TerminalEmulator
 import org.connectbot.terminal.TerminalEmulatorFactory
@@ -44,6 +45,8 @@ class TerminalSessionController(
     val modifiers = StickyModifierState()
     @Volatile var emulator: TerminalEmulator? = null
         private set
+    @Volatile var autoShowKeyboard: Boolean = true
+        private set
     @Volatile private var masterFd = -1
     @Volatile private var processId = -1
     private var descriptor: ParcelFileDescriptor? = null
@@ -68,8 +71,9 @@ class TerminalSessionController(
         }
     }
 
-    fun restartWith(spec: PtyLaunchSpec) {
+    fun restartWith(spec: PtyLaunchSpec, autoShowKeyboard: Boolean = true) {
         if (closed) return
+        this.autoShowKeyboard = autoShowKeyboard
         launchSpec = spec
         stopCurrentProcess()
         mutableState.value = TerminalSessionState.IDLE
@@ -136,6 +140,15 @@ class TerminalSessionController(
 
     fun send(bytes: ByteArray) {
         writes?.trySend(bytes.copyOf())
+    }
+
+    fun sendAfterStartup(command: String, delayMillis: Long = 350) {
+        scope.launch {
+            delay(delayMillis)
+            if (!closed && mutableState.value == TerminalSessionState.RUNNING) {
+                send((command + "\r").toByteArray(Charsets.UTF_8))
+            }
+        }
     }
 
     fun paste(text: String) {

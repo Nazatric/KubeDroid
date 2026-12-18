@@ -26,7 +26,8 @@ case "${'$'}action" in
     if ! (set -C; : > "${'$'}lock") 2>/dev/null; then echo 'An install is already running.'; exit 1; fi
     trap 'rm -f "${'$'}lock"' EXIT HUP INT TERM
     if ! command -v npm >/dev/null 2>&1; then kubedroid-setup-tools; fi
-    npm install -g "${'$'}package"
+    printf 'Installing %s...\n' "${'$'}name"
+    npm install -g --no-fund --no-audit --loglevel=error "${'$'}package"
     printf 'Done! %s is ready.\n' "${'$'}name"
     ;;
   uninstall)

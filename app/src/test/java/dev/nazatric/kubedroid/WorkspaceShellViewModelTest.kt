@@ -1,9 +1,13 @@
 package dev.nazatric.kubedroid
 
 import dev.nazatric.kubedroid.core.agent.PersistedChatMessage
+import dev.nazatric.kubedroid.core.agent.AiProvider
+import dev.nazatric.kubedroid.core.agent.WorkspaceMode
+import dev.nazatric.kubedroid.agent.acp.AcpEvent
+import dev.nazatric.kubedroid.agent.acp.AcpModelInfo
+import dev.nazatric.kubedroid.agent.acp.AcpPermissionOption
 import dev.nazatric.kubedroid.core.agent.PersistedWorkspaceSession
 import dev.nazatric.kubedroid.core.agent.PersistedWorkspaceState
-import dev.nazatric.kubedroid.core.agent.WorkspaceMode
 import dev.nazatric.kubedroid.core.agent.WorkspaceStateStore
 import dev.nazatric.kubedroid.core.runtime.LinuxDistro
 import dev.nazatric.kubedroid.core.runtime.LinuxEnvironmentControl
@@ -177,6 +181,82 @@ class WorkspaceShellViewModelTest {
         assertTrue(model.submitMessage("  Hello workspace  "))
         assertEquals("Hello workspace", model.state.value.messages.single().text)
         assertEquals("Hello workspace", WorkspaceStateStore(directory).load().sessions.single().messages.single().text)
+    }
+
+    @Test
+    fun drawerToolsBranchStartsCollapsedAndToggles() {
+        val model = WorkspaceShellViewModel()
+        assertFalse(model.state.value.toolsExpanded)
+        model.toggleToolsBranch()
+        assertTrue(model.state.value.toolsExpanded)
+        model.toggleToolsBranch()
+        assertFalse(model.state.value.toolsExpanded)
+    }
+
+    @Test
+    fun allDrawerDestinationsOpenWithoutDependingOnDrawerAnimation() {
+        val model = WorkspaceShellViewModel()
+        val destinations = listOf(
+            WorkspaceDestination.PROJECTS,
+            WorkspaceDestination.AI_TOOLS,
+            WorkspaceDestination.GITHUB,
+            WorkspaceDestination.LINUX,
+        )
+        destinations.forEach { destination ->
+            model.openDestination(destination)
+            assertEquals(destination, model.state.value.destination)
+            model.dismissDestination()
+            assertEquals(null, model.state.value.destination)
+        }
+    }
+
+    @Test
+    fun providerKeysAccordionKeepsAtMostOneRowExpanded() {
+        var expanded: AiProvider? = null
+        expanded = ProviderAccordionReducer.toggle(expanded, AiProvider.ANTHROPIC)
+        assertEquals(AiProvider.ANTHROPIC, expanded)
+        expanded = ProviderAccordionReducer.toggle(expanded, AiProvider.OPENAI)
+        assertEquals(AiProvider.OPENAI, expanded)
+        expanded = ProviderAccordionReducer.toggle(expanded, AiProvider.OPENAI)
+        assertEquals(null, expanded)
+    }
+
+    @Test
+    fun localSlashCommandsClearCreateAndOpenTerminal() {
+        val model = WorkspaceShellViewModel()
+        model.submitMessage("old chat")
+        assertTrue(model.executeLocalSlashCommand("/clear"))
+        assertTrue(model.state.value.messages.isEmpty())
+        val oldSession = model.state.value.activeSessionId
+        assertTrue(model.executeLocalSlashCommand("/new"))
+        assertNotEquals(oldSession, model.state.value.activeSessionId)
+        assertTrue(model.executeLocalSlashCommand("/terminal"))
+        assertEquals(WorkspaceMode.Terminal, model.state.value.mode)
+        assertFalse(model.executeLocalSlashCommand("/unknown"))
+    }
+
+    @Test
+    fun modelAndPermissionStateUpdatesAreActionable() {
+        val initial = ChatAgentState()
+        val withModels = ChatAcpStateReducer.apply(
+            initial,
+            AcpEvent.SessionReady("s1", availableModels = listOf(AcpModelInfo("model-1", "Model One")), currentModelId = "model-1"),
+            10L,
+        ).state
+        assertEquals("model-1", withModels.currentModelId)
+        assertEquals("model-1", ChatAcpStateReducer.apply(withModels, AcpEvent.ModelChanged("model-2"), 10L).state.currentModelId)
+        val permissionState = ChatAcpStateReducer.apply(
+            withModels,
+            AcpEvent.PermissionRequested("request-1", "s1", "Run command", "Run tests", listOf(AcpPermissionOption("allow_once", "Allow once"))),
+            10L,
+        ).state
+        assertEquals("Run tests", permissionState.permission?.detail)
+        assertEquals("allow_once", permissionState.permission?.options?.single()?.first)
+        val options = listOf("deny" to "Deny", "allow_once" to "Allow once", "allow_always" to "Always allow")
+        assertEquals("allow_once", permissionOptionForAction(options, allowAlways = false))
+        assertEquals("allow_always", permissionOptionForAction(options, allowAlways = true))
+        assertEquals(null, permissionOptionForAction(listOf("deny" to "Deny"), allowAlways = false))
+        assertEquals(null, permissionState.copy(permission = null).permission)
     }
 
     private class RecordingTerminalSessionDisposer : TerminalSessionDisposer {

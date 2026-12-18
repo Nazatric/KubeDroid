@@ -72,6 +72,7 @@ fun GitHubSignInDialog(onDismiss: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = colors.surface,
         title = { Text("GitHub") },
         text = {
             Column(Modifier.imePadding(), verticalArrangement = Arrangement.spacedBy(10.dp)) {

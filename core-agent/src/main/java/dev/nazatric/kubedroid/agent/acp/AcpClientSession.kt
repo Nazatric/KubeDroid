@@ -35,6 +35,7 @@ class AcpClientSession(
     private val permissionIds = ConcurrentHashMap<String, kotlinx.serialization.json.JsonElement>()
     private var readerJob: Job? = null
     @Volatile private var sessionId: String? = null
+    @Volatile private var availableModelIds: Set<String> = emptySet()
     @Volatile private var manuallyClosed = false
 
     suspend fun connect(cwd: String): AcpSessionDescription {
@@ -55,6 +56,7 @@ class AcpClientSession(
             val description = codec.parseSessionDescription(created)
                 ?: error("The agent did not create a session")
             sessionId = description.sessionId
+            availableModelIds = description.availableModels.map { it.id }.toSet()
             updateState(AcpConnectionState.READY)
             mutableEvents.emit(AcpEvent.SessionReady(
                 sessionId = description.sessionId,
@@ -102,6 +104,18 @@ class AcpClientSession(
     suspend fun cancelCurrentTurn() {
         val currentSession = sessionId ?: return
         transport.sendLine(codec.encodeSessionCancel(currentSession))
+    }
+
+    suspend fun setModel(modelId: String): Boolean {
+        require(modelId.isNotBlank())
+        val currentSession = sessionId ?: return false
+        if (modelId !in availableModelIds) return false
+        val response = request("session/set_model", codec.encodeSessionSetModel(nextId(), currentSession, modelId))
+        val error = response.error
+        if (error?.code == -32601) return false
+        if (error != null) throw IllegalStateException("${error.code}: ${error.message}")
+        mutableEvents.emit(AcpEvent.ModelChanged(modelId))
+        return true
     }
 
     fun closeManually() {

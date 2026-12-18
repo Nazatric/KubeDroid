@@ -65,7 +65,7 @@ fun WorkspaceTerminal(
                 backgroundColor = Color(scheme.background),
                 foregroundColor = Color(scheme.foreground),
                 keyboardEnabled = true,
-                showSoftKeyboard = true,
+                showSoftKeyboard = controller.autoShowKeyboard,
                 focusRequester = focusRequester,
                 modifierManager = controller.modifiers,
                 onPasteRequest = onPasteRequest,

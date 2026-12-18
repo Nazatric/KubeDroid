@@ -35,6 +35,7 @@ sealed interface AcpEvent {
         val currentModelId: String? = null,
         val currentModeId: String? = null,
     ) : AcpEvent
+    data class ModelChanged(val modelId: String) : AcpEvent
     data class TextChunk(val sessionId: String, val text: String) : AcpEvent
     data class ThoughtChunk(val sessionId: String, val text: String) : AcpEvent
     data class ToolCallUpdated(val sessionId: String, val toolCall: AcpToolCallInfo) : AcpEvent
