@@ -2,7 +2,7 @@
 
 ## Current handoff
 
-- **Phase:** Phase 8 implementation and CI/artifact verification are complete; PR #9 is open against `main` and awaiting merge. PR #8 (Phase 7) is merged at `ec13c27`; active branch `arena/6c825fae-kubedroid` is pushed through `df7299c`. Phase 8 run `50233507737` passed both required checks and uploaded a signed ARM64 APK; artifact metadata is recorded below. No on-device smoke test has been performed.
+- **Phase:** Phase 8 implementation and CI/artifact verification are complete; PR #9 is open against `main` and awaiting merge. PR #8 (Phase 7) is merged at `ec13c27`; active branch `arena/6c825fae-kubedroid` contains the verified Phase 8 code. Phase 8 run `50233507737` passed both required checks and uploaded a signed ARM64 APK; artifact metadata is recorded below. No on-device smoke test has been performed.
 - **Phase 4 verification:** PR #5 passed quality and Android CI in run `50059211058`; signed artifact `kubedroid-phase04-arm64-signed-apk` was confirmed uploaded (22,035,317 bytes). No on-device Linux/UI smoke test was run.
 - **Phase 1 status:** merged to `main` by PR #2; its gate passed in run `49892292357`.
 - **Phase 2 status:** merged to `main` by PR #3 at `de54a31`; its `unslop-gate`, JVM tests, signed ARM64 build, signature verification, and artifact upload passed in run `50011298714`.
