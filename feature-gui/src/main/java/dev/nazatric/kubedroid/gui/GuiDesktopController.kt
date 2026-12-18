@@ -63,7 +63,11 @@ class GuiDesktopController(
             excludePort?.let { append(' '); append(it) }
         }
         val (ok, output) = runCommand(command, emptyMap())
-        if (ok) output.lineSequence().mapNotNull(String::toIntOrNull).filter { it in 1..65_535 }.distinct().sorted() else emptyList()
+        if (!ok) return@withContext emptyList<Int>()
+        output.lineSequence().mapNotNull { line -> line.toIntOrNull() }
+            .filter { port -> port in 1..65_535 }
+            .distinct()
+            .sorted()
     }
 
     fun currentClient(): RfbVncClient? = client
