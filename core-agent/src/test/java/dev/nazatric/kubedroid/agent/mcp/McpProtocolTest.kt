@@ -69,7 +69,7 @@ class McpProtocolTest {
     }
 
     @Test fun configRoundTripsAndInvalidStorageIsSafe() {
-        val configs = listOf(McpServerConfig("local", command = "mcp", args = listOf("--stdio"), toolAllowList = listOf("read.*")))
+        val configs = listOf(McpServerConfig("local", command = "/usr/bin/mcp", args = listOf("--stdio"), toolAllowList = listOf("read.*")))
         assertEquals(configs, McpServerConfigCodec.decode(McpServerConfigCodec.encode(configs)))
         assertTrue(McpServerConfigCodec.decode("not json").isEmpty())
     }

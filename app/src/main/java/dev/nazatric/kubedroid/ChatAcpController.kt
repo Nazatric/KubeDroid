@@ -108,6 +108,14 @@ internal class ChatAcpController(
         },
         requestHandler = AcpWorkspaceFsHandler(workspaceDirectory),
         mcpServers = mcpServers,
+        handshakeRecovery = { agent, cwd ->
+            val repairConfig = if (agent.agentId == AcpAgentSpec.OPENCODE.agentId) {
+                " && if [ -f /workspace/.opencode/opencode.json ] && ! python3 -c 'import json,sys; json.load(open(sys.argv[1], encoding=\"utf-8\"))' /workspace/.opencode/opencode.json; then mv /workspace/.opencode/opencode.json /workspace/.opencode/opencode.json.kubedroid-corrupt; fi"
+            } else ""
+            withContext(Dispatchers.IO) {
+                commandRunner.run("mkdir -p /workspace$repairConfig && test -d /workspace", File(cwd), timeoutSeconds = 8).success
+            }
+        },
     )
 
     init {
@@ -138,6 +146,7 @@ internal class ChatAcpController(
         val status = linux.state.value
         if (!agent.supportsAcp || status.activeDistro == null || status.useBasicShell) return
         val directory = activeDirectory()
+        mutableState.value = ChatAgentUiPolicy.beginConnecting(mutableState.value)
         scope.launch(Dispatchers.IO) {
             supervisor.connect(agent, directory.absolutePath, protocolCwd = "/workspace")
         }
@@ -225,7 +234,7 @@ internal class ChatAcpController(
     }
 
     private fun handleEvent(event: AcpEvent) {
-        val safeEvent = if (event is AcpEvent.ErrorOccurred) event.copy(technicalDetail = event.technicalDetail?.let(vault::redact)) else event
+        val safeEvent = if (event is AcpEvent.ErrorOccurred) event.copy(technicalDetail = event.technicalDetail?.let(vault::redact)?.take(3_500)) else event
         val update = ChatAcpStateReducer.apply(mutableState.value, safeEvent, nextId)
         mutableState.value = update.state
         nextId = update.nextMessageId

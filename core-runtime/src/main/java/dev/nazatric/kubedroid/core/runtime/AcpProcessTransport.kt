@@ -65,7 +65,9 @@ class AcpProcessTransport private constructor(
         try { outgoing.send(line) } catch (_: ClosedSendChannelException) { error("Agent process is no longer available") }
     }
 
-    fun diagnosticTail(): List<String> = synchronized(diagnostics) { diagnostics.toList() }
+    override fun stderrTail(maxLines: Int): List<String> = synchronized(diagnostics) { diagnostics.toList().takeLast(maxLines.coerceAtLeast(0)) }
+
+    fun diagnosticTail(): List<String> = stderrTail(STDERR_LINES)
 
     override fun close() {
         outgoing.close()

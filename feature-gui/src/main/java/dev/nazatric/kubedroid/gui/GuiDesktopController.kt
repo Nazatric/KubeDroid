@@ -7,7 +7,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
@@ -23,28 +22,40 @@ class GuiDesktopController(
     private var screenEntryChecked = false
     private var userStopped = false
     private var startLog = ""
+    @Volatile private var knownStatus: GuiDesktopStatus? = null
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    suspend fun status(): GuiDesktopStatus = withContext(Dispatchers.IO) {
-        val (ok, output) = runCommand("bash /workspace/.kubedroid/bin/kubedroid-gui status", emptyMap())
-        if (!ok) return@withContext GuiDesktopStatus()
+    suspend fun status(): GuiDesktopStatus = refreshStatus()
+
+    suspend fun refreshStatus(): GuiDesktopStatus = withContext(Dispatchers.IO) {
+        val (ok, output) = try {
+            runCommand("bash /workspace/.kubedroid/bin/kubedroid-gui status", emptyMap())
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return@withContext knownStatus ?: GuiDesktopStatus()
+        }
+        if (!ok) return@withContext knownStatus ?: GuiDesktopStatus()
+        val installed = when {
+            output.lineSequence().any { it.trim() == "INSTALLED" } -> true
+            output.lineSequence().any { it.trim() == "NOT_INSTALLED" } -> false
+            else -> return@withContext knownStatus ?: GuiDesktopStatus()
+        }
         val port = Regex("RUNNING (\\d+)").find(output)?.groupValues?.getOrNull(1)?.toIntOrNull()
-        val installed = output.lineSequence().any { it.trim() == "INSTALLED" }
-        GuiDesktopStatus(installed, port != null, port)
+        GuiDesktopStatus(installed, port != null, port).also { knownStatus = it }
     }
 
     suspend fun install(): Pair<Boolean, String> = withContext(Dispatchers.IO) {
-        runCommand("bash /workspace/.kubedroid/bin/kubedroid-gui install", emptyMap())
+        val result = runCommand("bash /workspace/.kubedroid/bin/kubedroid-gui install", emptyMap())
+        if (result.first) knownStatus = GuiDesktopStatus(installed = true)
+        result
     }
 
     suspend fun start(width: Int, height: Int, port: Int = DEFAULT_VNC_PORT): Result<RfbVncClient> {
         require(width in 480..1920 && height in 480..1920 && port in 5901..5999)
-        val timeoutCloser = cleanupScope.launch {
-            delay(startTimeoutMillis)
-            client?.close()
-        }
+        startLog = ""
         return try {
-            withTimeout(startTimeoutMillis) {
+            val connected = withTimeout(startTimeoutMillis) {
                 withContext(Dispatchers.IO) {
                     stop()
                     val password = randomPassword()
@@ -53,11 +64,12 @@ class GuiDesktopController(
                         mapOf("KUBEDROID_VNC_PASS" to password),
                     )
                     startLog = redactLog(output)
-                    check(success && output.contains("READY $port")) { "Desktop could not start. Try again." }
+                    check(success && output.contains("READY $port")) { "Desktop startup failed" }
                     val next = clientFactory()
                     client = next
                     try {
                         next.connect("127.0.0.1", port, password)
+                        knownStatus = GuiDesktopStatus(installed = true, running = true, port = port)
                     } catch (failure: Exception) {
                         next.close()
                         client = null
@@ -66,22 +78,29 @@ class GuiDesktopController(
                     }
                     next
                 }
-            }.let { Result.success(it) }
+            }
+            Result.success(connected)
         } catch (timeout: TimeoutCancellationException) {
-            startLog = "Desktop startup exceeded 20 seconds."
             client?.close(); client = null
-            queueStop()
-            Result.failure(IllegalStateException("Desktop took too long. Try again."))
+            val diagnostics = withContext(Dispatchers.IO) {
+                runCatching { runCommand("bash /workspace/.kubedroid/bin/kubedroid-gui stop", emptyMap()) }
+                runCatching {
+                    runCommand(
+                        "for log in /tmp/kubedroid-xvfb.log /tmp/kubedroid-x11vnc.log; do echo \"--- ${'$'}log ---\"; [ ! -f \"${'$'}log\" ] || tail -n 12 \"${'$'}log\"; done",
+                        emptyMap(),
+                    ).second
+                }.getOrDefault("")
+            }
+            startLog = redactLog("Desktop took too long to start.\n$diagnostics")
+            Result.failure(IllegalStateException("Desktop took too long to start"))
         } catch (cancelled: CancellationException) {
-            startLog = "Desktop startup was cancelled."
             client?.close(); client = null
-            queueStop()
+            cleanupScope.launch { runCatching { runCommand("bash /workspace/.kubedroid/bin/kubedroid-gui stop", emptyMap()) } }
+            startLog = "Desktop startup was cancelled."
             throw cancelled
         } catch (failure: Exception) {
             startLog = redactLog(listOf(startLog, failure.message.orEmpty()).filter(String::isNotBlank).joinToString("\n"))
             Result.failure(IllegalStateException("Desktop could not start. Try again."))
-        } finally {
-            timeoutCloser.cancel()
         }
     }
 
@@ -102,7 +121,9 @@ class GuiDesktopController(
 
     suspend fun stop() = withContext(Dispatchers.IO) {
         client?.close(); client = null
-        runCommand("bash /workspace/.kubedroid/bin/kubedroid-gui stop", emptyMap())
+        val result = runCommand("bash /workspace/.kubedroid/bin/kubedroid-gui stop", emptyMap())
+        if (result.first) knownStatus = knownStatus?.copy(running = false, port = null)
+        result
     }
 
     suspend fun ports(excludePort: Int? = null): List<Int> = withContext(Dispatchers.IO) {
@@ -124,10 +145,6 @@ class GuiDesktopController(
     override fun close() {
         client?.close(); client = null
         cleanupScope.launch { runCommand("bash /workspace/.kubedroid/bin/kubedroid-gui stop", emptyMap()) }
-    }
-
-    private fun queueStop() {
-        cleanupScope.launch { runCatching { runCommand("bash /workspace/.kubedroid/bin/kubedroid-gui stop", emptyMap()) } }
     }
 
     private fun randomPassword(): String {

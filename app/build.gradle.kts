@@ -24,8 +24,8 @@ android {
         applicationId = "dev.nazatric.kubedroid"
         minSdk = 26
         targetSdk = 36
-        versionCode = 12
-        versionName = "0.11.1-alpha"
+        versionCode = 13
+        versionName = "0.11.2-alpha"
         buildConfigField("String", "GITHUB_OAUTH_CLIENT_ID", "\"$githubOAuthClientId\"")
         ndk { abiFilters += listOf("arm64-v8a") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

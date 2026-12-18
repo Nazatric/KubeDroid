@@ -45,6 +45,13 @@ internal object LinuxSheetPolicy {
 }
 
 internal object ChatAgentUiPolicy {
+    fun beginConnecting(state: ChatAgentState): ChatAgentState = state.copy(
+        connection = dev.nazatric.kubedroid.agent.acp.AcpConnectionState.CONNECTING,
+        errorMessage = null,
+        technicalDetail = null,
+        permission = null,
+    )
+
     fun installedChatAgents(statuses: Map<dev.nazatric.kubedroid.core.agent.AgentId, AgentInstallStatus>) =
         AcpAgentSpec.acpAgents.filter { statuses[it.agentId] == AgentInstallStatus.INSTALLED }
 
@@ -84,7 +91,11 @@ data class WorkspaceShellState(
     val screenPointerMode: ScreenPointerMode = ScreenPointerMode.TOUCH,
     val screenFullscreen: Boolean = false,
     val screenWebAddress: String = "http://127.0.0.1:3000",
-)
+    val hasDevTools: Boolean? = null,
+    val installToolsOfferDismissed: Boolean = false,
+) {
+    val shouldShowInstallToolsOffer: Boolean get() = hasDevTools == false && !installToolsOfferDismissed
+}
 
 /** Local workspace state is saved atomically; runtime actions are delegated to the service client. */
 class WorkspaceShellViewModel(
@@ -149,6 +160,10 @@ class WorkspaceShellViewModel(
         mutableState.value = current.copy(mode = mode, screenFullscreen = if (mode == WorkspaceMode.Screen) current.screenFullscreen else false)
     }
 
+    fun restartTerminalForShellChange() {
+        terminalSessions?.restartAll()
+    }
+
     fun toggleToolsBranch() {
         mutableState.value = mutableState.value.copy(toolsExpanded = !mutableState.value.toolsExpanded)
     }
@@ -211,6 +226,18 @@ class WorkspaceShellViewModel(
     fun setExtraServerEnabled(name: String, enabled: Boolean) = setMcpServers(
         mutableState.value.mcpServers.map { if (it.name == name) it.copy(enabled = enabled) else it },
     )
+
+    fun setHasDevTools(available: Boolean?) {
+        val current = mutableState.value
+        mutableState.value = current.copy(
+            hasDevTools = available,
+            installToolsOfferDismissed = if (available == null) false else current.installToolsOfferDismissed,
+        )
+    }
+
+    fun dismissInstallToolsOffer() {
+        mutableState.value = mutableState.value.copy(installToolsOfferDismissed = true)
+    }
 
     fun setScreenMode(mode: ScreenPreviewMode) { mutableState.value = mutableState.value.copy(screenMode = mode) }
     fun toggleScreenPointerMode() {

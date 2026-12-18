@@ -192,7 +192,7 @@ internal fun McpPluginList(
                     OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), label = { Text("Web URL") }, singleLine = true, shape = WorkspaceShapes.composer)
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), label = { Text("Executable") }, singleLine = true, shape = WorkspaceShapes.composer)
+                        OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), label = { Text("Executable") }, supportingText = { Text("Use a full path, like /usr/bin/tool") }, singleLine = true, shape = WorkspaceShapes.composer)
                         OutlinedTextField(args, { args = it }, Modifier.fillMaxWidth(), label = { Text("Arguments") }, singleLine = true, shape = WorkspaceShapes.composer)
                     }
                 }
@@ -207,7 +207,7 @@ internal fun McpPluginList(
                             name = ""; address = ""; args = ""; showAdd = false
                         }
                     },
-                    enabled = name.isNotBlank() && address.isNotBlank(),
+                    enabled = name.isNotBlank() && address.isNotBlank() && (kind != ServerKind.COMMAND || address.trim().startsWith('/')),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
                 ) { Text("Add") }

@@ -19,18 +19,19 @@ import dev.nazatric.kubedroid.core.ui.WorkspaceThemeColors
 import dev.nazatric.kubedroid.core.ui.tactileClickable
 
 @Composable
-internal fun SwitcherActionRow(label: String, icon: ImageVector, onClick: () -> Unit) {
+internal fun SwitcherActionRow(label: String, icon: ImageVector, enabled: Boolean = true, onClick: () -> Unit) {
     val colors = WorkspaceThemeColors
+    val contentColor = if (enabled) colors.textPrimary else colors.textMuted
     Surface(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).border(1.dp, colors.borderSubtle, WorkspaceShapes.composer)
-            .tactileClickable(onClick = onClick),
+            .tactileClickable(enabled = enabled, onClick = onClick),
         color = colors.surface,
         shape = WorkspaceShapes.composer,
         tonalElevation = 0.dp,
     ) {
         Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            WorkspaceIconView(icon, label)
-            Text(label, color = colors.textPrimary)
+            WorkspaceIconView(icon, label, tint = contentColor)
+            Text(label, color = contentColor)
         }
     }
 }

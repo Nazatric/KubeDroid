@@ -3,9 +3,11 @@ package dev.nazatric.kubedroid.core.terminal
 import android.graphics.Typeface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.displayCutoutPadding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -71,64 +73,76 @@ fun WorkspaceTerminal(
     LaunchedEffect(controller, emulator, scheme, resumeCount) { controller.applyColorScheme(scheme) }
     val focusRequester = androidx.compose.runtime.remember(controller) { FocusRequester() }
 
-    Box(modifier.fillMaxSize().background(colors.canvas).statusBarsPadding().displayCutoutPadding().imePadding().navigationBarsPadding()) {
-        if (emulator != null) {
-            Terminal(
-                terminalEmulator = emulator,
-                modifier = Modifier.fillMaxSize().padding(bottom = 62.dp),
-                typeface = Typeface.MONOSPACE,
-                initialFontSize = 13.sp,
-                minFontSize = 9.sp,
-                maxFontSize = 24.sp,
-                backgroundColor = Color(scheme.background),
-                foregroundColor = Color(scheme.foreground),
-                keyboardEnabled = true,
-                showSoftKeyboard = controller.autoShowKeyboard,
-                focusRequester = focusRequester,
-                modifierManager = controller.modifiers,
-                onPasteRequest = onPasteRequest,
-                onHyperlinkClick = onHyperlinkClick,
-            )
-        }
-        oauthUrl?.let { url ->
-            Surface(
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp).heightIn(min = 48.dp)
-                    .tactileClickable(onClick = { onHyperlinkClick(url); controller.dismissOAuthUrl() }),
-                color = colors.surfaceRaised,
-                shape = WorkspaceShapes.pill,
-            ) {
-                Text("Open sign-in in browser", color = colors.textPrimary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+    Column(
+        modifier.fillMaxSize().background(colors.canvas)
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+            .imePadding().navigationBarsPadding(),
+    ) {
+        Box(Modifier.fillMaxWidth().weight(1f).background(colors.canvas)) {
+            if (emulator != null) {
+                Terminal(
+                    terminalEmulator = emulator,
+                    modifier = Modifier.fillMaxSize(),
+                    typeface = Typeface.MONOSPACE,
+                    initialFontSize = 11.sp,
+                    minFontSize = 8.sp,
+                    maxFontSize = 24.sp,
+                    backgroundColor = Color(scheme.background),
+                    foregroundColor = Color(scheme.foreground),
+                    keyboardEnabled = true,
+                    showSoftKeyboard = controller.autoShowKeyboard,
+                    focusRequester = focusRequester,
+                    modifierManager = controller.modifiers,
+                    onPasteRequest = onPasteRequest,
+                    onHyperlinkClick = onHyperlinkClick,
+                )
             }
-        }
-        if (sessionState is TerminalSessionState.EXITED || sessionState is TerminalSessionState.ERROR) {
-            Surface(
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp),
-                color = colors.surfaceRaised,
-                shape = WorkspaceShapes.pill,
-            ) {
-                Row(
-                    Modifier.padding(start = 16.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            oauthUrl?.let { url ->
+                Surface(
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp).heightIn(min = 48.dp)
+                        .tactileClickable(onClick = { onHyperlinkClick(url); controller.dismissOAuthUrl() }),
+                    color = colors.surfaceRaised,
+                    shape = WorkspaceShapes.pill,
                 ) {
-                    Text("Shell ended", color = colors.textPrimary, modifier = Modifier.padding(horizontal = 8.dp))
-                    Surface(
-                        modifier = Modifier.heightIn(min = 48.dp).tactileClickable(onClick = controller::restart),
-                        color = colors.accent,
-                        shape = RoundedCornerShape(24.dp),
+                    Text("Open sign-in in browser", color = colors.textPrimary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+                }
+            }
+            if (sessionState is TerminalSessionState.EXITED || sessionState is TerminalSessionState.ERROR) {
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+                    color = colors.surfaceRaised,
+                    shape = WorkspaceShapes.pill,
+                ) {
+                    Row(
+                        Modifier.padding(start = 16.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Restart", color = colors.onAccent, modifier = Modifier.padding(horizontal = 17.dp, vertical = 12.dp))
+                        Text("Shell ended", color = colors.textPrimary, modifier = Modifier.padding(horizontal = 8.dp))
+                        Surface(
+                            modifier = Modifier.heightIn(min = 48.dp).tactileClickable(onClick = controller::restart),
+                            color = colors.accent,
+                            shape = RoundedCornerShape(24.dp),
+                        ) {
+                            Text("Restart", color = colors.onAccent, modifier = Modifier.padding(horizontal = 17.dp, vertical = 12.dp))
+                        }
                     }
+                }
+            }
+            if (emulator == null && sessionState == TerminalSessionState.IDLE) {
+                Column(Modifier.fillMaxSize().background(colors.canvas), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center) {
+                    Text("Starting shell", color = colors.textSecondary)
                 }
             }
         }
         if (showInstallToolsOffer) {
             Surface(
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 72.dp)
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)
                     .heightIn(min = 48.dp).tactileClickable(onClick = onInstallTools),
                 color = colors.surfaceRaised,
                 shape = WorkspaceShapes.pill,
+                border = androidx.compose.foundation.BorderStroke(1.dp, colors.borderSubtle),
             ) {
-                Text("Install git & node", color = colors.textPrimary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp))
+                Text("Install git & node", color = colors.textPrimary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
             }
         }
         TerminalKeyBar(
@@ -141,12 +155,7 @@ fun WorkspaceTerminal(
             onPaste = onPasteRequest,
             hazeState = hazeState,
             blurStyle = blurStyle,
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth(),
         )
-        if (emulator == null && sessionState == TerminalSessionState.IDLE) {
-            Column(Modifier.fillMaxSize().background(colors.canvas), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center) {
-                Text("Starting shell", color = colors.textSecondary)
-            }
-        }
     }
 }

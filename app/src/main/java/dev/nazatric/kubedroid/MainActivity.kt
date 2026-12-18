@@ -38,8 +38,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -64,6 +64,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -221,8 +224,16 @@ private fun WorkspaceShell(
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    var headerSize by remember { mutableStateOf(IntSize.Zero) }
+    var headerBottomPx by remember { mutableStateOf(0) }
     var screenFullscreen by remember { mutableStateOf(false) }
+    var toolsSetupRunning by remember { mutableStateOf(false) }
+    var resumeCount by remember { mutableStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) resumeCount++ }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val preferences = remember(context) { context.getSharedPreferences(PREFERENCES_FILE, 0) }
     var startDesktopOnLaunch by remember { mutableStateOf(preferences.getBoolean(START_DESKTOP_ON_LAUNCH, false)) }
     LaunchedEffect(Unit) {
@@ -269,7 +280,7 @@ private fun WorkspaceShell(
         ChatAcpController(scope, linuxEnvironment, commandRunner, providerVault, { activeChatDirectory }, state.messages) {
             listOf(McpServerConfig(
                 name = "kubedroid-workspace",
-                command = "python3",
+                command = "/usr/bin/python3",
                 args = listOf("/workspace/.kubedroid/bin/kubedroid-mcp-stdio"),
                 env = mapOf(
                     "KUBEDROID_MCP_URL" to "http://127.0.0.1:${mcpEndpoint.port}/mcp",
@@ -329,6 +340,32 @@ private fun WorkspaceShell(
         enabledPhoneTools.set(phoneToolNames(settings.enabled, settings.alerts, settings.workspaceFiles, settings.deviceInfo, settings.clipboard, settings.filter))
     }
     LaunchedEffect(agentManager) { agentManager.refresh() }
+    LaunchedEffect(linuxState.activeDistro, linuxState.useBasicShell) { viewModel.setHasDevTools(null) }
+    LaunchedEffect(linuxState.activeDistro, linuxState.useBasicShell, state.mode, activeChatDirectory, toolsSetupRunning, resumeCount) {
+        if (linuxState.activeDistro == null || linuxState.useBasicShell) {
+            viewModel.setHasDevTools(null)
+            toolsSetupRunning = false
+            return@LaunchedEffect
+        }
+        val attempts = if (toolsSetupRunning) 90 else 1
+        repeat(attempts) {
+            val available = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                commandRunner.run(
+                    "command -v git >/dev/null 2>&1 && command -v curl >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 && node -p 'parseInt(process.versions.node, 10) >= 20 ? 0 : 1' 2>/dev/null | grep -qx 0 && npm --version >/dev/null 2>&1",
+                    activeChatDirectory,
+                    timeoutSeconds = 5,
+                ).success
+            }
+            viewModel.setHasDevTools(available)
+            if (available) {
+                toolsSetupRunning = false
+                return@LaunchedEffect
+            }
+            if (toolsSetupRunning) kotlinx.coroutines.delay(1_000)
+        }
+        if (toolsSetupRunning) viewModel.setHasDevTools(null)
+        toolsSetupRunning = false
+    }
     var previousMode by remember { mutableStateOf(state.mode) }
     LaunchedEffect(chatController, state.mode, linuxState.activeDistro, linuxState.useBasicShell, state.activeProjectName, chatState.agentId, agentStatuses[chatState.agentId]) {
         if (ChatAgentUiPolicy.shouldAutoConnect(state.mode, linuxState.activeDistro != null && !linuxState.useBasicShell, agentStatuses) && agentStatuses[chatState.agentId] == AgentInstallStatus.INSTALLED) {
@@ -352,9 +389,11 @@ private fun WorkspaceShell(
             focusManager.clearFocus()
         }
     }
-    LaunchedEffect(linuxState.activeDistro, linuxState.useBasicShell, state.activeProjectName) {
+    LaunchedEffect(state.activeProjectName, linuxState.activeDistro, linuxState.useBasicShell) {
         onActiveProjectChanged(state.activeProjectName)
-        terminalSessions.restartAll()
+    }
+    LaunchedEffect(linuxState.activeDistro, linuxState.useBasicShell) {
+        viewModel.restartTerminalForShellChange()
     }
 
     fun openDrawer() {
@@ -456,6 +495,12 @@ private fun WorkspaceShell(
                 workspaceDirectory = activeChatDirectory,
                 onFullscreenChanged = { screenFullscreen = it },
                 terminalSessions = terminalSessions,
+                onInstallTools = {
+                    viewModel.dismissInstallToolsOffer()
+                    toolsSetupRunning = true
+                    val sessionId = state.activeSessionId ?: state.sessions.firstOrNull()?.id ?: "session-1"
+                    terminalSessions.sendToSession(sessionId, "kubedroid-setup-tools")
+                },
                 chatState = chatState,
                 agentStatuses = agentStatuses,
                 parallelSessionIds = parallelSessionIds,
@@ -476,13 +521,18 @@ private fun WorkspaceShell(
                 blurStyle = blurStyle,
                 onHyperlinkClick = { url -> BrowserHelper.openHttps(context, url) },
                 modifier = Modifier.fillMaxSize()
-                    .padding(top = if (screenFullscreen) 0.dp else with(androidx.compose.ui.platform.LocalDensity.current) { (if (headerSize.height == 0) 100.dp.toPx() else headerSize.height.toFloat()).toDp() + 12.dp }, bottom = if (screenFullscreen) 0.dp else if (state.mode == WorkspaceMode.Chat) 108.dp else 24.dp),
+                    .padding(
+                        top = if (screenFullscreen) 0.dp else with(androidx.compose.ui.platform.LocalDensity.current) { headerBottomPx.coerceAtLeast(0).toDp() + 10.dp },
+                        bottom = if (screenFullscreen) 0.dp else if (state.mode == WorkspaceMode.Chat) 108.dp else 24.dp,
+                    ),
             )
             if (!screenFullscreen) FloatingWorkspaceHeader(
                 mode = state.mode,
                 onMenu = ::openDrawer,
                 onMode = viewModel::switchMode,
-                modifier = Modifier.align(Alignment.TopCenter).onSizeChanged { headerSize = it },
+                modifier = Modifier.align(Alignment.TopCenter).onGloballyPositioned { coordinates ->
+                    headerBottomPx = (coordinates.positionInRoot().y + coordinates.size.height).toInt()
+                },
             )
             if (ChatAgentUiPolicy.shouldAutoConnect(state.mode, linuxState.activeDistro != null && !linuxState.useBasicShell, agentStatuses) && agentStatuses[chatState.agentId] == AgentInstallStatus.INSTALLED) {
                 FloatingCommandDock(
@@ -527,7 +577,8 @@ private fun WorkspaceShell(
                 val scriptsReady = linuxState.activeDistro?.let { LinuxRuntimeScriptsSynchronizer.syncWorkspace(activeChatDirectory, it) } == true
                 if (scriptsReady) {
                     val sessionId = state.activeSessionId ?: state.sessions.firstOrNull()?.id ?: "session-1"
-                    terminalSessions.restartAndSend(sessionId, command, autoShowKeyboard = false)
+                    terminalSessions.sendToSession(sessionId, command)
+                    toolsSetupRunning = true
                     viewModel.switchMode(WorkspaceMode.Terminal)
                     viewModel.dismissDestination()
                 }
@@ -684,6 +735,7 @@ private fun WorkspaceContent(
     linuxState: LinuxEnvironmentState,
     viewModel: WorkspaceShellViewModel,
     terminalSessions: TerminalSessionManager,
+    onInstallTools: () -> Unit,
     guiController: GuiDesktopController,
     workspaceDirectory: File,
     onFullscreenChanged: (Boolean) -> Unit,
@@ -726,9 +778,6 @@ private fun WorkspaceContent(
             val controller = remember(terminalSessions, state.activeSessionId) {
                 terminalSessions.session(state.activeSessionId)
             }
-            var showToolsOffer by remember {
-                mutableStateOf(!context.getSharedPreferences(PREFERENCES_FILE, 0).getBoolean(TOOLS_OFFER_DISMISSED, false))
-            }
             WorkspaceTerminal(
                 controller = controller,
                 darkTheme = state.darkTheme,
@@ -742,13 +791,9 @@ private fun WorkspaceContent(
                     }
                 },
                 onHyperlinkClick = onHyperlinkClick,
-                showInstallToolsOffer = linuxState.installedDistro != null && !linuxState.useBasicShell && showToolsOffer,
-                onInstallTools = {
-                    controller.send("kubedroid-setup-tools\n".toByteArray())
-                    showToolsOffer = false
-                    context.getSharedPreferences(PREFERENCES_FILE, 0).edit().putBoolean(TOOLS_OFFER_DISMISSED, true).apply()
-                },
-                modifier = modifier.padding(horizontal = 12.dp),
+                showInstallToolsOffer = linuxState.installedDistro != null && !linuxState.useBasicShell && state.shouldShowInstallToolsOffer,
+                onInstallTools = onInstallTools,
+                modifier = modifier.padding(horizontal = 6.dp),
             )
         }
     } else if (state.mode == WorkspaceMode.Chat) {
@@ -778,7 +823,7 @@ private fun WorkspaceContent(
             onGoToTerminal = { viewModel.switchMode(WorkspaceMode.Terminal) },
             onInstallDesktop = {
                 val sessionId = state.activeSessionId ?: state.sessions.firstOrNull()?.id ?: "session-1"
-                terminalSessions.restartAndSend(sessionId, "bash /workspace/.kubedroid/bin/kubedroid-gui install", autoShowKeyboard = false)
+                terminalSessions.sendToSession(sessionId, "bash /workspace/.kubedroid/bin/kubedroid-gui install")
                 viewModel.switchMode(WorkspaceMode.Terminal)
             },
             onFullscreenChanged = onFullscreenChanged,
@@ -1155,5 +1200,4 @@ private fun WorkspaceRuntimeFooter(
 
 private const val PREFERENCES_FILE = "workspace_preferences"
 private const val NOTIFICATIONS_ASKED = "notifications_permission_requested"
-private const val TOOLS_OFFER_DISMISSED = "linux_tools_offer_dismissed"
 private const val START_DESKTOP_ON_LAUNCH = "start_desktop_on_launch"

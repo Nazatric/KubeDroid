@@ -23,9 +23,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
@@ -42,6 +45,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -71,6 +75,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.text.font.FontFamily
@@ -116,6 +123,13 @@ fun ScreenPreview(
     var startDetails by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var refreshKey by remember { mutableIntStateOf(0) }
+    var resumeCount by remember { mutableIntStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) resumeCount++ }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var fullscreen by remember { mutableStateOf(false) }
     var portrait by remember { mutableStateOf(true) }
     var detailsExpanded by remember { mutableStateOf(false) }
@@ -128,9 +142,9 @@ fun ScreenPreview(
     var webError by remember { mutableStateOf(false) }
     var externalUrl by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(controller, refreshKey, linuxInstalled) {
+    LaunchedEffect(controller, refreshKey, linuxInstalled, mode, resumeCount) {
         if (linuxInstalled) {
-            status = controller.status()
+            status = controller.refreshStatus()
             availablePorts = controller.ports(status.port)
         }
     }
@@ -152,12 +166,17 @@ fun ScreenPreview(
             }
         }
     }
-    Column(modifier.fillMaxSize().displayCutoutPadding().imePadding().padding(horizontal = if (fullscreen) 0.dp else 16.dp, vertical = if (fullscreen) 0.dp else 10.dp)) {
+    Column(
+        modifier.fillMaxSize()
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+            .imePadding()
+            .padding(horizontal = if (fullscreen) 0.dp else 16.dp),
+    ) {
         if (!fullscreen) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 listOf(PreviewMode.DESKTOP to "Desktop", PreviewMode.WEB to "Web").forEach { (entry, label) ->
                     Surface(
-                        Modifier.weight(1f).height(40.dp).tactileClickable { mode = entry },
+                        Modifier.weight(1f).heightIn(min = 48.dp).tactileClickable { mode = entry },
                         color = if (mode == entry) colors.accent else colors.surfaceLow,
                         shape = WorkspaceShapes.pill,
                     ) { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(label, color = if (mode == entry) colors.onAccent else colors.textPrimary, maxLines = 1, softWrap = false) } }
@@ -207,16 +226,21 @@ fun ScreenPreview(
                     }
                     error?.let { Text(it, color = colors.textSecondary, modifier = Modifier.padding(bottom = 6.dp)) }
                 } else if (busy || connectionState == GuiConnectionState.CONNECTING) {
-                    CalmLoading("Starting desktop...")
-                    TextButton(onClick = {
-                        controller.markStoppedByUser()
+                    CalmLoading("Starting desktop...", Modifier.fillMaxWidth().weight(1f))
+                    OutlinedButton(onClick = {
                         startJob?.cancel()
                         startJob = null
+                        error = null
+                        detailsExpanded = false
                         busy = false
+                        scope.launch { status = controller.refreshStatus() }
                     }, Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp)) { Text("Cancel") }
                 } else if (error != null || connectionState is GuiConnectionState.ERROR) {
-                    Column(Modifier.fillMaxSize().padding(24.dp).border(1.dp, colors.borderSubtle, WorkspaceShapes.panel).padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                        Text("Desktop not ready", color = colors.textPrimary, style = MaterialTheme.typography.titleLarge)
+                    Column(Modifier.fillMaxSize().padding(24.dp).clip(WorkspaceShapes.panel).background(colors.surface).border(1.dp, colors.danger, WorkspaceShapes.panel).padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            WorkspaceIconView(WorkspaceIcons.WarningCircle, "Desktop error", tint = colors.danger)
+                            Text("Desktop not ready", color = colors.textPrimary, style = MaterialTheme.typography.titleLarge)
+                        }
                         Text(error ?: "Desktop could not start. Try again.", Modifier.padding(top = 8.dp), color = colors.textSecondary, maxLines = 1)
                         Button(onClick = {
                             busy = true
@@ -230,7 +254,12 @@ fun ScreenPreview(
                             }
                         }, Modifier.padding(top = 12.dp).heightIn(min = 48.dp), colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent)) { Text("Retry") }
                         TextButton(onClick = { detailsExpanded = !detailsExpanded }, Modifier.heightIn(min = 48.dp)) { Text(if (detailsExpanded) "Hide details" else "Details") }
-                        if (detailsExpanded) Text(startDetails.ifBlank { "No diagnostic details." }, color = colors.textMuted)
+                        if (detailsExpanded) Text(
+                            startDetails.ifBlank { "No diagnostic details." },
+                            color = colors.textMuted,
+                            maxLines = 8,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
                     }
                 } else {
                     Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -238,7 +267,7 @@ fun ScreenPreview(
                         Text("Choose a screen size.", Modifier.padding(top = 8.dp), color = colors.textSecondary)
                         Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(true to "Portrait", false to "Landscape").forEach { (isPortrait, label) ->
-                                Surface(Modifier.height(40.dp).tactileClickable { portrait = isPortrait }, color = if (portrait == isPortrait) colors.accent else colors.surfaceLow, shape = WorkspaceShapes.pill) {
+                                Surface(Modifier.heightIn(min = 48.dp).tactileClickable { portrait = isPortrait }, color = if (portrait == isPortrait) colors.accent else colors.surfaceLow, shape = WorkspaceShapes.pill) {
                                     Box(Modifier.fillMaxSize().padding(horizontal = 12.dp), contentAlignment = Alignment.Center) { Text(label, color = if (portrait == isPortrait) colors.onAccent else colors.textPrimary, maxLines = 1, softWrap = false) }
                                 }
                             }
@@ -257,36 +286,41 @@ fun ScreenPreview(
                 }
             }
             PreviewMode.WEB -> {
-                Row(Modifier.fillMaxWidth().imePadding(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = webAddress,
-                        onValueChange = { webAddress = it },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        label = { Text("Port or localhost URL") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                    )
-                    Button(onClick = {
-                        val safe = LocalWebPreviewSecurity.normalizeUrl(webAddress)
-                        if (safe == null) webError = true else {
-                            webAddress = safe; loadedWebAddress = safe; webError = false
-                            scope.launch { webError = !probeLoopback(safe) }
+                OutlinedTextField(
+                    value = webAddress,
+                    onValueChange = { webAddress = it },
+                    modifier = Modifier.fillMaxWidth().imePadding(),
+                    singleLine = true,
+                    label = { Text("Port or localhost URL") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                )
+                LazyRow(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    item {
+                        Button(onClick = {
+                            val safe = LocalWebPreviewSecurity.normalizeUrl(webAddress)
+                            if (safe == null) webError = true else {
+                                webAddress = safe; loadedWebAddress = safe; webError = false
+                                scope.launch { webError = !probeLoopback(safe) }
+                            }
+                        }, modifier = Modifier.heightIn(min = 48.dp), colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent)) { Text("Go") }
+                    }
+                    item {
+                        OutlinedButton(
+                            onClick = { LocalWebPreviewSecurity.normalizeUrl(webAddress)?.let { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) } },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) { Text("Open in browser", maxLines = 1, softWrap = false) }
+                    }
+                    items(availablePorts) { port ->
+                        Surface(Modifier.heightIn(min = 48.dp).tactileClickable {
+                            webAddress = "http://127.0.0.1:$port"; loadedWebAddress = webAddress; webError = false
+                        }, color = colors.surfaceLow, shape = WorkspaceShapes.pill) {
+                            Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) { Text(":$port", color = colors.textPrimary) }
                         }
-                    }, modifier = Modifier.heightIn(min = 48.dp), colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent)) { Text("Go") }
-                    PreviewIconButton("Open in browser") {
-                        LocalWebPreviewSecurity.normalizeUrl(webAddress)?.let { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) }
                     }
                 }
                 if (loadedWebAddress != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = { loadedWebAddress = null; webError = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Edit address") }
-                }
-                if (availablePorts.isNotEmpty()) LazyRow(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(availablePorts) { port ->
-                        Surface(Modifier.heightIn(min = 48.dp).tactileClickable { webAddress = "http://127.0.0.1:$port"; loadedWebAddress = webAddress; webError = false }, color = colors.surfaceLow, shape = WorkspaceShapes.pill) {
-                            Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) { Text(":$port", color = colors.textPrimary) }
-                        }
-                    }
                 }
                 if (externalUrl != null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("This link is outside localhost.", Modifier.weight(1f), color = colors.textSecondary)
@@ -521,9 +555,9 @@ private fun CalmState(title: String, message: String, action: String, onAction: 
 }
 
 @Composable
-private fun CalmLoading(message: String) {
+private fun CalmLoading(message: String, modifier: Modifier = Modifier) {
     val colors = WorkspaceThemeColors
-    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         CircularProgressIndicator(color = colors.accent)
         Text(message, Modifier.padding(top = 12.dp), color = colors.textSecondary)
     }

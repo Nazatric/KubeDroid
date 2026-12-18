@@ -4,6 +4,7 @@ import java.io.File
 import java.nio.charset.StandardCharsets
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -28,6 +29,10 @@ class LinuxRuntimeScriptsSyntaxTest {
             if (hasBash()) assertShellParses("bash", script)
         }
 
+        val rootfs = temporaryFolder.newFolder("rootfs")
+        assertTrue(LinuxRuntimeScriptsSynchronizer.sync(rootfs, LinuxDistro.UBUNTU))
+        assertShellParses("sh", File(rootfs, "etc/profile.d/kubedroid.sh"))
+
         val workspace = temporaryFolder.newFolder("mcp-workspace")
         assertTrue(LinuxRuntimeScriptsSynchronizer.syncWorkspace(workspace, LinuxDistro.UBUNTU))
         val bridge = File(workspace, ".kubedroid/bin/kubedroid-mcp-stdio")
@@ -47,10 +52,45 @@ class LinuxRuntimeScriptsSyntaxTest {
         assertTrue(agent.contains("export DISPLAY=:1"))
         assertTrue(agent.contains("export NODE_OPTIONS=--dns-result-order=ipv4first"))
         assertTrue(agent.contains("/tmp/kubedroid-agent-install.lock"))
-        assertTrue(gui.contains("</dev/null >/tmp/kubedroid-xvfb.log 2>&1 &"))
-        assertTrue(gui.contains("</dev/null >/tmp/kubedroid-fluxbox.log 2>&1 &"))
-        assertTrue(gui.contains("</dev/null >/tmp/kubedroid-x11vnc.log 2>&1 &"))
+        assertTrue(gui.contains("start_daemon /tmp/kubedroid-xvfb.log"))
+        assertTrue(gui.contains("start_daemon /tmp/kubedroid-fluxbox.log"))
+        assertTrue(gui.contains("start_daemon /tmp/kubedroid-x11vnc.log"))
+        assertTrue(gui.contains("\"${'$'}@\" </dev/null >\"${'$'}log\" 2>&1 &"))
+        assertTrue(gui.contains("x11vnc -storepasswd"))
+        assertTrue(gui.contains("test -s /tmp/kubedroid-gui.passwd"))
+        assertTrue(gui.contains("mkdir -p /tmp/.X11-unix"))
+        assertTrue(gui.contains("chmod 1777 /tmp/.X11-unix"))
+        listOf("-noshm", "-noxrecord", "-noxfixes", "-noxdamage", "-xkb", "-forever", "-shared", "-localhost", "-wait 10", "-defer 10").forEach { assertTrue(gui.contains(it)) }
+        assertTrue(gui.contains("-noreset -ac"))
+        assertTrue(gui.contains("setsid \"${'$'}@\" </dev/null"))
+        assertTrue(gui.contains("print_failure_logs"))
+        assertTrue(gui.contains("tail -n 12 \"${'$'}log\""))
         assertTrue(gui.contains("Done! Desktop is ready."))
+    }
+
+    @Test fun setupToolsExitsQuicklyWhenRequiredToolsAlreadyWork() {
+        val bin = temporaryFolder.newFolder("ready-tools")
+        writeTool(bin, "git", "echo git")
+        writeTool(bin, "curl", "echo curl")
+        writeTool(bin, "python3", "echo python")
+        writeTool(bin, "node", "if [ \"${'$'}1\" = \"-p\" ]; then echo 0; else echo v22.24.0; fi")
+        writeTool(bin, "npm", "echo 10.9.9")
+        val script = File(temporaryFolder.root, "ubuntu-setup-tools")
+        script.writeText(LinuxSetupScripts.setupToolsScript(LinuxDistro.UBUNTU), StandardCharsets.UTF_8)
+        val start = System.nanoTime()
+        val process = ProcessBuilder("sh", script.absolutePath).apply {
+            environment()["PATH"] = "${bin.absolutePath}:${System.getenv("PATH")}"
+        }.start()
+        val stdout = process.inputStream.bufferedReader().use { it.readText() }
+        val stderr = process.errorStream.bufferedReader().use { it.readText() }
+        assertEquals(stderr, 0, process.waitFor())
+        assertTrue(stdout.contains("Already set up! Node v22.24.0 & git are ready."))
+        assertFalse(stdout.contains("apt-get update"))
+        assertTrue("Setup fast path exceeded one second", System.nanoTime() - start < 1_000_000_000L)
+    }
+
+    private fun writeTool(directory: File, name: String, body: String) {
+        File(directory, name).writeText("#!/bin/sh\nset -eu\n$body\n").apply { setExecutable(true) }
     }
 
     private fun assertShellParses(shell: String, script: File) {

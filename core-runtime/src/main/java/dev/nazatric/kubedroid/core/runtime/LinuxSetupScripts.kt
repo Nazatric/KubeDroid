@@ -7,7 +7,14 @@ object LinuxSetupScripts {
         LinuxDistro.ALPINE -> "apk update && apk add --no-cache git curl ca-certificates nodejs npm python3 && command -v git && command -v curl && command -v python3"
     }
 
-    fun setupToolsScript(distro: LinuxDistro): String = "#!/bin/sh\nset -e\n${setupToolsCommand(distro)}\n"
+    fun setupToolsScript(distro: LinuxDistro): String = """#!/bin/sh
+set -eu
+if [ "${'$'}{1:-}" != "--force" ] && command -v git >/dev/null 2>&1 && command -v curl >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 && node -p 'parseInt(process.versions.node, 10) >= 20 ? 0 : 1' 2>/dev/null | grep -qx 0 && npm --version >/dev/null 2>&1; then
+  echo "Already set up! Node ${'$'}(node -v) & git are ready."
+  exit 0
+fi
+${setupToolsCommand(distro)}
+"""
 
     fun agentWrapperScript(): String = """#!/bin/sh
 set -eu
@@ -16,15 +23,15 @@ export NODE_OPTIONS=--dns-result-order=ipv4first
 action="${'$'}{1:-}"
 agent="${'$'}{2:-}"
 case "${'$'}agent" in
-  opencode) package=opencode-ai; binary=opencode; name=OpenCode; login_cmd='opencode auth login'; run_cmd='opencode'; acp_cmd='opencode acp' ;;
+  opencode) package=opencode-ai; binary=opencode; name=OpenCode; login_cmd='opencode auth login'; run_cmd='opencode'; acp_cmd='opencode --print-logs acp' ;;
   claude) package=@anthropic-ai/claude-code; binary=claude; name='Claude Code'; login_cmd='claude'; run_cmd='claude'; acp_cmd='' ;;
   codex) package=@openai/codex; binary=codex; name=Codex; login_cmd='codex login'; run_cmd='codex'; acp_cmd='' ;;
   gemini) package=@google/gemini-cli; binary=gemini; name='Gemini CLI'; login_cmd='gemini'; run_cmd='gemini'; acp_cmd='gemini --experimental-acp' ;;
   *) echo 'Unknown agent.' >&2; exit 2 ;;
 esac
 run_npm() {
-  if [ -x /usr/local/bin/npm ] && /usr/local/bin/npm --version >/dev/null 2>&1; then
-    /usr/local/bin/npm "${'$'}@"
+  if command -v npm >/dev/null 2>&1 && npm --version >/dev/null 2>&1; then
+    npm "${'$'}@"
   elif [ -f /usr/local/lib/node_modules/npm/bin/npm-cli.js ] && node /usr/local/lib/node_modules/npm/bin/npm-cli.js --version >/dev/null 2>&1; then
     node /usr/local/lib/node_modules/npm/bin/npm-cli.js "${'$'}@"
   else
@@ -48,7 +55,7 @@ case "${'$'}action" in
     trap 'exit 129' HUP
     trap 'exit 130' INT
     trap 'exit 143' TERM
-    if ! command -v node >/dev/null 2>&1 || [ ! -f /usr/local/lib/node_modules/npm/bin/npm-cli.js ] || ! node /usr/local/lib/node_modules/npm/bin/npm-cli.js --version >/dev/null 2>&1; then
+    if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1 || ! node -p 'parseInt(process.versions.node, 10) >= 20 ? 0 : 1' 2>/dev/null | grep -qx 0 || ! npm --version >/dev/null 2>&1; then
       echo 'npm is missing; running setup...'
       bash /workspace/.kubedroid/bin/kubedroid-setup-tools
     fi
@@ -90,7 +97,7 @@ apt-get -o Acquire::Retries=2 update
 apt-get -o Dpkg::Options::=--force-confnew -o Acquire::Retries=2 install -y --no-install-recommends git curl ca-certificates xz-utils python3-minimal
 need_node=1
 if command -v node >/dev/null 2>&1 && [ -f /usr/local/lib/node_modules/npm/bin/npm-cli.js ] && node /usr/local/lib/node_modules/npm/bin/npm-cli.js -v >/dev/null 2>&1; then
-  major=${'$'}(node -p "parseInt(process.versions.node.split('.')[0], 10)" 2>/dev/null || echo 0)
+  major=${'$'}(node -p "parseInt(process.versions.node, 10)" 2>/dev/null || echo 0)
   if [ "${'$'}major" -eq 22 ]; then need_node=0; fi
 fi
 if [ "${'$'}need_node" -eq 1 ]; then
@@ -128,6 +135,18 @@ stop_session() {
   i=0; while [ -S /tmp/.X11-unix/X1 ] && [ "${'$'}i" -lt 30 ]; do sleep 0.1; i=${'$'}((i + 1)); done
   rm -f /tmp/kubedroid-gui.pids /tmp/kubedroid-gui.passwd /tmp/.X1-lock /tmp/.X11-unix/X1
 }
+print_failure_logs() {
+  for log in /tmp/kubedroid-xvfb.log /tmp/kubedroid-x11vnc.log; do
+    echo "--- Last 12 lines: ${'$'}log ---" >&2
+    if [ -f "${'$'}log" ]; then tail -n 12 "${'$'}log" >&2; else echo '(log not created)' >&2; fi
+  done
+}
+start_daemon() {
+  log="${'$'}1"; shift
+  if command -v setsid >/dev/null 2>&1; then setsid "${'$'}@" </dev/null >"${'$'}log" 2>&1 &
+  else "${'$'}@" </dev/null >"${'$'}log" 2>&1 & fi
+  printf '%s' "${'$'}!"
+}
 case "${'$'}ACTION" in
   install)
     export DEBIAN_FRONTEND=noninteractive
@@ -138,8 +157,9 @@ case "${'$'}ACTION" in
     echo 'Done! Desktop is ready.' ;;
   status)
     if command -v Xvfb >/dev/null 2>&1 && command -v x11vnc >/dev/null 2>&1 && command -v fluxbox >/dev/null 2>&1; then echo INSTALLED; else echo NOT_INSTALLED; fi
-    if [ -f /tmp/kubedroid-gui.pids ] && kill -0 "${'$'}(head -n 1 /tmp/kubedroid-gui.pids)" 2>/dev/null; then
-      port="${'$'}(tail -n 1 /tmp/kubedroid-gui.pids)"; echo "RUNNING ${'$'}port"
+    if [ -f /tmp/kubedroid-gui.pids ]; then
+      read -r xpid fpid vpid port < /tmp/kubedroid-gui.pids
+      if kill -0 "${'$'}xpid" 2>/dev/null; then echo "RUNNING ${'$'}port"; else echo STOPPED; fi
     else echo STOPPED; fi ;;
   start)
     W="${'$'}{2:-}"; H="${'$'}{3:-}"; PORT="${'$'}{4:-}"
@@ -150,21 +170,37 @@ case "${'$'}ACTION" in
     [ -n "${'$'}{KUBEDROID_VNC_PASS:-}" ] || { echo 'VNC password is required' >&2; exit 2; }
     stop_session
     command -v Xvfb >/dev/null && command -v x11vnc >/dev/null && command -v fluxbox >/dev/null || { echo 'Install desktop packages first' >&2; exit 1; }
-    x11vnc -storepasswd "${'$'}KUBEDROID_VNC_PASS" /tmp/kubedroid-gui.passwd >/dev/null 2>&1
+    if ! x11vnc -storepasswd "${'$'}KUBEDROID_VNC_PASS" /tmp/kubedroid-gui.passwd; then
+      echo 'Could not create the VNC password file.' >&2
+      unset KUBEDROID_VNC_PASS
+      exit 1
+    fi
+    if [ ! -s /tmp/kubedroid-gui.passwd ]; then
+      echo 'The VNC password file is empty.' >&2
+      unset KUBEDROID_VNC_PASS
+      exit 1
+    fi
     chmod 0600 /tmp/kubedroid-gui.passwd
     unset KUBEDROID_VNC_PASS
-    Xvfb :1 -screen 0 "${'$'}{W}x${'$'}{H}x24" -nolisten tcp -ac </dev/null >/tmp/kubedroid-xvfb.log 2>&1 & XPID=${'$'}!
-    i=0; while [ ! -S /tmp/.X11-unix/X1 ] && [ "${'$'}i" -lt 50 ]; do sleep 0.1; i=${'$'}((i + 1)); done
-    if [ ! -S /tmp/.X11-unix/X1 ]; then kill "${'$'}XPID" 2>/dev/null || true; tail -n 12 /tmp/kubedroid-xvfb.log; exit 1; fi
-    DISPLAY=:1 fluxbox </dev/null >/tmp/kubedroid-fluxbox.log 2>&1 & FPID=${'$'}!
-    DISPLAY=:1 x11vnc -display :1 -localhost -rfbport "${'$'}PORT" -rfbauth /tmp/kubedroid-gui.passwd -forever -shared -noxdamage -wait 15 -defer 15 </dev/null >/tmp/kubedroid-x11vnc.log 2>&1 & VPID=${'$'}!
-    printf '%s\n%s\n%s\n%s\n' "${'$'}XPID" "${'$'}FPID" "${'$'}VPID" "${'$'}PORT" > /tmp/kubedroid-gui.pids
-    unset KUBEDROID_VNC_PASS
-    i=0; while [ "${'$'}i" -lt 60 ]; do
+    mkdir -p /tmp/.X11-unix
+    chmod 1777 /tmp/.X11-unix
+    XPID="${'$'}(start_daemon /tmp/kubedroid-xvfb.log Xvfb :1 -screen 0 "${'$'}{W}x${'$'}{H}x24" -nolisten tcp -noreset -ac)"
+    i=0; while [ ! -S /tmp/.X11-unix/X1 ] && [ "${'$'}i" -lt 50 ]; do
+      if ! kill -0 "${'$'}XPID" 2>/dev/null; then break; fi
+      sleep 0.1; i=${'$'}((i + 1))
+    done
+    if [ ! -S /tmp/.X11-unix/X1 ] || ! kill -0 "${'$'}XPID" 2>/dev/null; then print_failure_logs; stop_session; exit 1; fi
+    FPID="${'$'}(start_daemon /tmp/kubedroid-fluxbox.log env DISPLAY=:1 fluxbox)"
+    VPID="${'$'}(start_daemon /tmp/kubedroid-x11vnc.log x11vnc -display :1 -noshm -noxrecord -noxfixes -noxdamage -xkb -forever -shared -localhost -rfbport "${'$'}PORT" -rfbauth /tmp/kubedroid-gui.passwd -wait 10 -defer 10)"
+    printf '%s %s %s %s\n' "${'$'}XPID" "${'$'}FPID" "${'$'}VPID" "${'$'}PORT" > /tmp/kubedroid-gui.pids
+    i=0; while [ "${'$'}i" -lt 100 ]; do
+      if ! kill -0 "${'$'}VPID" 2>/dev/null; then break; fi
       if (echo >/dev/tcp/127.0.0.1/"${'$'}PORT") >/dev/null 2>&1; then echo "READY ${'$'}PORT"; exit 0; fi
       sleep 0.1; i=${'$'}((i + 1))
     done
-    tail -n 12 /tmp/kubedroid-x11vnc.log; stop_session; exit 1 ;;
+    print_failure_logs
+    stop_session
+    exit 1 ;;
   stop) stop_session; echo STOPPED ;;
   ports)
     EXCLUDE="${'$'}{2:-}"

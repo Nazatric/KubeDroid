@@ -5,6 +5,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 fun interface TerminalSessionDisposer {
     fun closeSession(sessionId: String)
+    fun restartAll() {}
 }
 
 /** App-owned registry: tab changes detach the view, not the shell or its scrollback. */
@@ -29,14 +30,12 @@ class TerminalSessionManager(
         sessions.remove(sessionId)?.close()
     }
 
-    /** Starts a fresh shell with current credentials before sending a catalog-owned agent command. */
-    fun restartAndSend(sessionId: String, command: String, autoShowKeyboard: Boolean = false) {
-        val controller = session(sessionId)
-        controller.restartWith(launchSpecProvider(sessionId), autoShowKeyboard = autoShowKeyboard)
-        controller.sendAfterStartup(command)
+    /** Sends a command to the existing shell, starting it only when this session has never been opened. */
+    fun sendToSession(sessionId: String, command: String) {
+        session(sessionId).sendAfterStartup(command)
     }
 
-    fun restartAll() {
+    override fun restartAll() {
         sessions.forEach { (sessionId, controller) -> controller.restartWith(launchSpecProvider(sessionId)) }
     }
 

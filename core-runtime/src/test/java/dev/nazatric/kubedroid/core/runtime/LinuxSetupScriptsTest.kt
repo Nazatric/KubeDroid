@@ -33,7 +33,7 @@ class LinuxSetupScriptsTest {
 
     @Test fun agentWrapperSupportsAllActionsAndLocksInstall() {
         val script = LinuxSetupScripts.agentWrapperScript()
-        listOf("install)", "uninstall)", "login|run|acp)", "run_npm install -g", "run_npm uninstall -g", "run_npm()", "node /usr/local/lib/node_modules/npm/bin/npm-cli.js", "chmod 0755 \"/usr/local/bin/${'$'}binary\"", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "opencode acp", "gemini --experimental-acp").forEach {
+        listOf("install)", "uninstall)", "login|run|acp)", "run_npm install -g", "run_npm uninstall -g", "run_npm()", "node /usr/local/lib/node_modules/npm/bin/npm-cli.js", "chmod 0755 \"/usr/local/bin/${'$'}binary\"", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "opencode --print-logs acp", "gemini --experimental-acp").forEach {
             assertTrue("Missing $it", script.contains(it))
         }
         assertTrue(script.contains("/tmp/kubedroid-agent-install.lock"))
