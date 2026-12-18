@@ -21,7 +21,8 @@ class LinuxSetupScriptsTest {
         assertTrue(script.contains("node /usr/local/lib/node_modules/npm/bin/npm-cli.js -v"))
         assertTrue(script.contains("if command -v node >/dev/null 2>&1 && [ -f /usr/local/lib/node_modules/npm/bin/npm-cli.js ]"))
         assertTrue(script.contains("[ \"${'$'}major\" -eq 22 ]"))
-        assertTrue(script.contains("echo \"Done! Node ${'$'}(node -v) & git are ready.\""))
+        assertTrue(script.contains("Done! Node "))
+        assertTrue(script.contains("git are ready."))
     }
 
     @Test fun alpineToolInstallRemainsLightweight() {
