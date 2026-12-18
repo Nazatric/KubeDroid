@@ -26,6 +26,8 @@ import dev.nazatric.kubedroid.core.runtime.LinuxEnvironmentState
 import dev.nazatric.kubedroid.core.runtime.RootfsInstallProgress
 import dev.nazatric.kubedroid.core.ui.WorkspaceShapes
 import dev.nazatric.kubedroid.core.ui.WorkspaceThemeColors
+import dev.nazatric.kubedroid.core.ui.WorkspaceIconView
+import dev.nazatric.kubedroid.core.ui.WorkspaceIcons
 import dev.nazatric.kubedroid.core.ui.tactileClickable
 
 @Composable
@@ -77,37 +79,48 @@ internal fun LinuxSettingsSheet(
             Text(progressLabel(progress), color = colors.textSecondary)
             TextButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
         } else {
-            if (progress is RootfsInstallProgress.FAILED) {
-                Text(progress.userMessage, color = colors.textSecondary)
-            }
-            Button(
+            if (progress is RootfsInstallProgress.FAILED) Text(progress.userMessage, color = colors.textSecondary)
+            if (LinuxSheetPolicy.activeDistroStatus(state) != null && state.activeDistro == state.selectedDistro) {
+                Surface(Modifier.fillMaxWidth().heightIn(min = 48.dp), color = colors.surfaceRaised, shape = WorkspaceShapes.composer) {
+                    Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        androidx.compose.foundation.Canvas(Modifier.size(9.dp)) { drawCircle(colors.success) }
+                        Text(LinuxSheetPolicy.activeDistroStatus(state).orEmpty(), color = colors.textPrimary)
+                    }
+                }
+            } else Button(
                 onClick = onInstall,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
             ) {
-                Text(
-                    when {
-                        progress is RootfsInstallProgress.FAILED -> "Retry"
-                        state.activeDistro == state.selectedDistro && !state.useBasicShell -> "Using ${state.selectedDistro.title}"
-                        state.installedDistro == state.selectedDistro -> "Use ${state.selectedDistro.title}"
-                        else -> "Install ${state.selectedDistro.title}"
-                    },
-                )
+                Text(if (progress is RootfsInstallProgress.FAILED) "Retry" else if (state.installedDistro == state.selectedDistro) "Use ${state.selectedDistro.title}" else "Install ${state.selectedDistro.title}")
             }
             if (state.useBasicShell) {
-                Button(
-                    onClick = onBasicShell,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
-                ) { Text("Using basic shell") }
-            } else {
-                TextButton(onClick = onBasicShell, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Use basic shell") }
-            }
+                Surface(Modifier.fillMaxWidth().heightIn(min = 48.dp), color = colors.surfaceRaised, shape = WorkspaceShapes.composer) {
+                    Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        androidx.compose.foundation.Canvas(Modifier.size(9.dp)) { drawCircle(colors.success) }
+                        Text("Basic shell is active", color = colors.textPrimary)
+                    }
+                }
+            } else ActionRow("Use basic shell", WorkspaceIcons.TerminalWindow, colors.textPrimary, onBasicShell)
         }
-        if (!busy && state.installedDistro != null) {
-            TextButton(onClick = onReset, modifier = Modifier.fillMaxWidth()) { Text("Reset Linux") }
-        }
+        if (!busy && state.installedDistro != null) ActionRow("Reset Linux", WorkspaceIcons.X, colors.danger, onReset)
         Spacer(Modifier.size(8.dp))
+    }
+}
+
+@Composable
+private fun ActionRow(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
+    val colors = WorkspaceThemeColors
+    Surface(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).border(1.dp, colors.borderSubtle, WorkspaceShapes.composer).tactileClickable(onClick = onClick),
+        color = colors.surface,
+        shape = WorkspaceShapes.composer,
+        tonalElevation = 0.dp,
+    ) {
+        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            WorkspaceIconView(icon, label, tint = tint)
+            Text(label, color = tint)
+        }
     }
 }
 

@@ -31,6 +31,7 @@ class McpProtocolHandler(
     private val invoker: McpToolInvoker,
     private val json: Json = Json { ignoreUnknownKeys = true },
     private val toolAllowList: List<String> = emptyList(),
+    private val toolAllowListProvider: (() -> List<String>)? = null,
 ) {
     private val tools = tools.associateBy { it.name }
 
@@ -46,17 +47,17 @@ class McpProtocolHandler(
                 "initialize" -> response(id, buildJsonObject {
                     put("protocolVersion", "2024-11-05")
                     put("capabilities", buildJsonObject { put("tools", buildJsonObject { }) })
-                    put("serverInfo", buildJsonObject { put("name", "KubeDroid"); put("version", "0.9.0-alpha") })
+                    put("serverInfo", buildJsonObject { put("name", "KubeDroid"); put("version", "0.11.0-alpha") })
                 })
                 "notifications/initialized" -> ""
                 "ping" -> response(id, buildJsonObject { })
                 "tools/list" -> response(id, buildJsonObject {
-                    put("tools", json.parseToJsonElement(json.encodeToString(ListSerializer, tools.values.filter { McpToolFilter.matches(it.name, toolAllowList) })))
+                    put("tools", json.parseToJsonElement(json.encodeToString(ListSerializer, tools.values.filter { isAllowed(it.name) })))
                 })
                 "tools/call" -> {
                     val name = params["name"]?.jsonPrimitive?.content
                         ?: return error(id, -32602, "Tool name is required")
-                    if (name !in tools || !McpToolFilter.matches(name, toolAllowList)) return error(id, -32602, "Unknown tool")
+                    if (name !in tools || !isAllowed(name)) return error(id, -32602, "Unknown tool")
                     val args = params["arguments"] as? JsonObject ?: JsonObject(emptyMap())
                     val result = invoker.invoke(name, args)
                     response(id, buildJsonObject {
@@ -71,6 +72,10 @@ class McpProtocolHandler(
             }
         }.getOrElse { error(id, -32603, "Tool execution failed") }
     }
+
+    private fun isAllowed(name: String): Boolean = if (toolAllowListProvider != null) {
+        toolAllowListProvider.invoke().any { McpToolFilter.matches(name, listOf(it)) }
+    } else McpToolFilter.matches(name, toolAllowList)
 
     private fun response(id: JsonElement, result: JsonElement): String = json.encodeToString(
         JsonObject.serializer(), buildJsonObject { put("jsonrpc", "2.0"); put("id", id); put("result", result) },

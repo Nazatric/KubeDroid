@@ -9,6 +9,16 @@ import dev.nazatric.kubedroid.agent.mcp.McpServerConfig
 import kotlinx.serialization.json.Json
 
 @Serializable
+data class PersistedPhoneToolsSettings(
+    val enabled: Boolean = true,
+    val alerts: Boolean = true,
+    val workspaceFiles: Boolean = true,
+    val deviceInfo: Boolean = true,
+    val clipboard: Boolean = false,
+    val filter: String = "",
+)
+
+@Serializable
 data class PersistedChatMessage(
     val id: Long,
     val text: String,
@@ -37,6 +47,7 @@ data class PersistedWorkspaceState(
     val sessions: List<PersistedWorkspaceSession> = listOf(defaultSession()),
     val activeProjectName: String? = null,
     val mcpServers: List<McpServerConfig> = emptyList(),
+    val phoneTools: PersistedPhoneToolsSettings = PersistedPhoneToolsSettings(),
 ) {
     companion object {
         const val DEFAULT_SESSION_ID = "session-1"
@@ -69,12 +80,7 @@ class WorkspaceStateStore(private val filesDirectory: File) {
             stream.fd.sync()
         }
         try {
-            Files.move(
-                temporaryFile.toPath(),
-                stateFile.toPath(),
-                StandardCopyOption.ATOMIC_MOVE,
-                StandardCopyOption.REPLACE_EXISTING,
-            )
+            Files.move(temporaryFile.toPath(), stateFile.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } catch (_: Exception) {
             Files.move(temporaryFile.toPath(), stateFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
         }
@@ -87,7 +93,5 @@ class WorkspaceStateStore(private val filesDirectory: File) {
         return value.copy(sessions = sessions, activeSessionId = activeId)
     }
 
-    companion object {
-        const val STATE_FILE_NAME = "workspace_state.json"
-    }
+    companion object { const val STATE_FILE_NAME = "workspace_state.json" }
 }

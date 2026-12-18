@@ -72,6 +72,7 @@ internal fun ChatPanel(
 ) {
     val colors = WorkspaceThemeColors
     val selectedAgent = AgentCatalog.get(chatState.agentId)
+    val installedChatAgents = ChatAgentUiPolicy.installedChatAgents(agentStatuses)
     val canUseChat = canUseAcpChat(linuxReady, agentStatuses[chatState.agentId])
     val haptics = rememberWorkspaceHaptics()
     var switcherOpen by remember { mutableStateOf(false) }
@@ -99,7 +100,7 @@ internal fun ChatPanel(
     }
 
     Column(modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 10.dp)) {
-        StatusSwitcherPill(
+        if (installedChatAgents.isNotEmpty()) StatusSwitcherPill(
             state = chatState.connection,
             title = selectedAgent.name,
             modelName = chatState.availableModels.firstOrNull { it.id == chatState.currentModelId }?.let { it.name ?: it.id } ?: chatState.currentModelId,
@@ -110,9 +111,10 @@ internal fun ChatPanel(
                 Modifier.fillMaxWidth().weight(1f), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Text("Chat", color = colors.textPrimary, style = MaterialTheme.typography.headlineSmall)
+                Text(if (installedChatAgents.isEmpty()) "Add an AI agent" else "Chat", color = colors.textPrimary, style = MaterialTheme.typography.headlineSmall)
                 Text(
-                    when {
+                    if (installedChatAgents.isEmpty()) "Install OpenCode or Gemini to chat here."
+                    else when {
                         !linuxReady -> "Set up Linux to start chatting."
                         agentStatuses[chatState.agentId] == AgentInstallStatus.CHECKING -> "Checking your agents."
                         agentStatuses[chatState.agentId] == AgentInstallStatus.ERROR -> "Could not check agents."
@@ -120,7 +122,7 @@ internal fun ChatPanel(
                     },
                     Modifier.padding(top = 8.dp), color = colors.textSecondary, style = MaterialTheme.typography.bodyMedium,
                 )
-                if (linuxReady) Button(
+                if (installedChatAgents.isEmpty() || linuxReady) Button(
                     onClick = onOpenAiTools,
                     modifier = Modifier.padding(top = 14.dp).heightIn(min = 48.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
@@ -166,7 +168,7 @@ internal fun ChatPanel(
                 }
             }
         }
-        if (chatState.errorMessage != null && chatState.messages.isNotEmpty()) {
+        if (chatState.errorMessage != null && chatState.messages.isNotEmpty() && installedChatAgents.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(chatState.errorMessage ?: "Connection lost", color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
@@ -199,13 +201,13 @@ internal fun ChatPanel(
                     }
                     if (AcpAgentSpec.acpAgents.none { agentStatuses[it.agentId] == AgentInstallStatus.INSTALLED }) {
                         Text("Install OpenCode or Gemini to chat here.", color = colors.textSecondary)
-                        TextButton(onClick = { switcherOpen = false; onOpenAiTools() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Open AI Tools") }
+                        SwitcherActionRow("Open AI Tools", WorkspaceIcons.Plug) { switcherOpen = false; onOpenAiTools() }
                     }
-                    if (chatState.connection == AcpConnectionState.DISCONNECTED || chatState.connection is AcpConnectionState.ERROR) {
-                        TextButton(onClick = { switcherOpen = false; onConnect() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Reconnect") }
+                    if (installedChatAgents.isNotEmpty() && (chatState.connection == AcpConnectionState.DISCONNECTED || chatState.connection is AcpConnectionState.ERROR)) {
+                        SwitcherActionRow("Reconnect", WorkspaceIcons.ArrowClockwise) { switcherOpen = false; onConnect() }
                     }
-                    TextButton(onClick = { switcherOpen = false; parallelOpen = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(if (parallelSessionIds.isEmpty()) "Other sessions" else "Other sessions (${parallelSessionIds.size})")
+                    SwitcherActionRow(if (parallelSessionIds.isEmpty()) "Other sessions" else "Other sessions (${parallelSessionIds.size})", WorkspaceIcons.ChatsTeardrop) {
+                        switcherOpen = false; parallelOpen = true
                     }
                     if (chatState.availableModels.isNotEmpty()) {
                         Text("Model", color = colors.textSecondary, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
