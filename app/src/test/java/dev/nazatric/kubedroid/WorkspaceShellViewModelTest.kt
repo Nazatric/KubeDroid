@@ -8,7 +8,6 @@ import dev.nazatric.kubedroid.core.agent.PersistedWorkspaceSession
 import dev.nazatric.kubedroid.core.agent.PersistedWorkspaceState
 import dev.nazatric.kubedroid.core.agent.WorkspaceMode
 import dev.nazatric.kubedroid.core.agent.WorkspaceStateStore
-import dev.nazatric.kubedroid.agent.acp.ChatAgentState
 import dev.nazatric.kubedroid.agent.acp.AcpEvent
 import dev.nazatric.kubedroid.agent.acp.AcpModelInfo
 import dev.nazatric.kubedroid.agent.acp.AcpPermissionOption
