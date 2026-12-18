@@ -269,8 +269,8 @@ class AcpJsonRpcCodec(
         val nested = params["update"] as? JsonObject
         val topLevel = params["sessionUpdate"] as? JsonObject
         val updatePayload = nested ?: topLevel ?: params
-        val update = (nested?.get("sessionUpdate") ?: params["sessionUpdate"] ?: params["type"])
-            ?.let { (it as? JsonPrimitive)?.contentOrNull }
+        val updateValue = nested?.get("sessionUpdate") ?: topLevel?.get("sessionUpdate") ?: params["sessionUpdate"] ?: params["type"]
+        val update = (updateValue as? JsonPrimitive)?.contentOrNull
             ?: updatePayload.string("type")
             ?: return emptyList()
         return when (update) {
