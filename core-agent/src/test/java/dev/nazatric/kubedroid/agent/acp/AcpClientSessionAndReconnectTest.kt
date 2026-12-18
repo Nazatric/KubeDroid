@@ -55,6 +55,7 @@ class AcpClientSessionAndReconnectTest {
         assertEquals("session-1", description.sessionId)
         assertTrue(session.state.value is AcpConnectionState.READY)
         session.sendPrompt("Hello")
+        advanceUntilIdle()
         assertTrue(events.any { it is AcpEvent.TextChunk && it.text == "hello" })
         assertTrue(events.any { it is AcpEvent.ToolCallUpdated && it.toolCall.title == "Read files" })
         assertTrue(events.any { it is AcpEvent.TurnCompleted && it.stopReason == "end_turn" })
