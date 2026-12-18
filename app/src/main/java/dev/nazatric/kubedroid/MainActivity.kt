@@ -252,6 +252,7 @@ private fun WorkspaceShell(
     val chatState by chatController.state.collectAsState()
     val parallelSessions by chatController.parallelSessions.collectAsState()
     val parallelSessionIds = parallelSessions.map { it.id }
+    var parallelMessage by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(chatState.messages, state.activeSessionId) {
         viewModel.updateChatMessages(chatState.messages.map { line ->
             WorkspaceMessage(
@@ -342,8 +343,9 @@ private fun WorkspaceShell(
     }
 
     val openParallelSession: () -> Unit = {
+        parallelMessage = null
         if (parallelSessionIds.size >= 2) {
-            android.widget.Toast.makeText(context, "Close a parallel session first", android.widget.Toast.LENGTH_SHORT).show()
+            parallelMessage = "Close a session first"
         } else {
             scope.launch {
                 val id = "parallel-${System.currentTimeMillis()}"
@@ -354,11 +356,10 @@ private fun WorkspaceShell(
                 }
                 val worktree = File(directory, id)
                 if (result.success && chatController.openParallelSession(id, chatState.agentId, worktree)) {
-                    android.widget.Toast.makeText(context, "Parallel session ready", android.widget.Toast.LENGTH_SHORT).show()
+                    parallelMessage = null
                 } else {
                     if (result.success) withContext(kotlinx.coroutines.Dispatchers.IO) { manager.remove(activeChatDirectory, id, force = true) }
-                    val failureMessage = if (result.success) "Could not start another ACP session" else result.message.ifBlank { "Could not open a parallel session" }
-                    android.widget.Toast.makeText(context, failureMessage, android.widget.Toast.LENGTH_LONG).show()
+                    parallelMessage = if (result.success) "Could not start another session" else result.message.ifBlank { "Could not open a session" }
                 }
             }
         }
@@ -419,6 +420,7 @@ private fun WorkspaceShell(
                 agentStatuses = agentStatuses,
                 parallelSessionIds = parallelSessionIds,
                 parallelSessions = parallelSessions,
+                parallelMessage = parallelMessage,
                 onOpenParallelSession = openParallelSession,
                 onSendParallelPrompt = chatController::sendParallelPrompt,
                 onCloseParallelSession = chatController::closeParallelSession,
@@ -641,6 +643,7 @@ private fun WorkspaceContent(
     agentStatuses: Map<AgentId, AgentInstallStatus>,
     parallelSessionIds: List<String>,
     parallelSessions: List<ParallelChatSessionState>,
+    parallelMessage: String?,
     onOpenParallelSession: () -> Unit,
     onSendParallelPrompt: (String, String) -> Unit,
     onCloseParallelSession: (String) -> Boolean,
@@ -714,6 +717,7 @@ private fun WorkspaceContent(
             onOpenTerminal = onOpenTerminal,
             parallelSessionIds = parallelSessionIds,
             parallelSessions = parallelSessions,
+            parallelMessage = parallelMessage,
             onOpenParallelSession = onOpenParallelSession,
             onSendParallelPrompt = onSendParallelPrompt,
             onCloseParallelSession = onCloseParallelSession,

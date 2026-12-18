@@ -65,6 +65,7 @@ internal fun ChatPanel(
     onOpenTerminal: () -> Unit,
     parallelSessionIds: List<String>,
     parallelSessions: List<ParallelChatSessionState>,
+    parallelMessage: String?,
     onOpenParallelSession: () -> Unit,
     onSendParallelPrompt: (String, String) -> Unit,
     onCloseParallelSession: (String) -> Boolean,
@@ -238,6 +239,7 @@ internal fun ChatPanel(
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Other sessions", color = colors.textPrimary, style = MaterialTheme.typography.titleMedium)
             Text("Each uses its own project folder.", color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
+            parallelMessage?.let { Text(it, color = colors.danger, style = MaterialTheme.typography.bodySmall) }
             parallelSessions.forEach { session ->
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
