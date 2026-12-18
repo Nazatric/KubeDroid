@@ -16,7 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-data class WorkspaceMessage(val id: Long, val text: String)
+data class WorkspaceMessage(val id: Long, val text: String, val isAssistant: Boolean = false)
 
 data class WorkspaceShellState(
     val sessions: List<WorkspaceSession> = emptyList(),
@@ -135,9 +135,9 @@ class WorkspaceShellViewModel(
         val activeId = current.activeSessionId ?: current.sessions.first().id
         val sessionsWithCurrentMessages = current.sessions.map { session ->
             val messages = if (session.id == activeId) {
-                current.messages.map { PersistedChatMessage(it.id, it.text) }
+                current.messages.map { PersistedChatMessage(it.id, it.text, if (it.isAssistant) "assistant" else "user") }
             } else {
-                loadMessagesFor(session.id).map { PersistedChatMessage(it.id, it.text) }
+                loadMessagesFor(session.id).map { PersistedChatMessage(it.id, it.text, if (it.isAssistant) "assistant" else "user") }
             }
             PersistedWorkspaceSession(session.id, session.title, messages)
         }
@@ -156,7 +156,7 @@ class WorkspaceShellViewModel(
     }
 
     private fun loadMessagesFor(sessionId: String): List<WorkspaceMessage> =
-        store?.load()?.sessions?.firstOrNull { it.id == sessionId }?.messages?.map { WorkspaceMessage(it.id, it.text) }
+        store?.load()?.sessions?.firstOrNull { it.id == sessionId }?.messages?.map { WorkspaceMessage(it.id, it.text, isAssistant = it.role == "assistant") }
             ?: emptyList()
 
     private fun PersistedWorkspaceState.toShellState(): WorkspaceShellState {
@@ -167,7 +167,7 @@ class WorkspaceShellViewModel(
             activeSessionId = active.id,
             darkTheme = safe.darkTheme,
             keepAwake = safe.keepAwake,
-            messages = active.messages.map { WorkspaceMessage(it.id, it.text) },
+            messages = active.messages.map { WorkspaceMessage(it.id, it.text, isAssistant = it.role == "assistant") },
             activeProjectName = safe.activeProjectName,
         )
     }

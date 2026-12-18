@@ -1,6 +1,7 @@
 package dev.nazatric.kubedroid
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,6 +32,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -48,6 +51,8 @@ import kotlinx.coroutines.withContext
 import dev.nazatric.kubedroid.core.agent.SourceLanguage
 import dev.nazatric.kubedroid.core.ui.WorkspaceShapes
 import dev.nazatric.kubedroid.core.ui.WorkspaceThemeColors
+import dev.nazatric.kubedroid.core.ui.WorkspaceIconView
+import dev.nazatric.kubedroid.core.ui.WorkspaceIcons
 import dev.nazatric.kubedroid.core.ui.tactileClickable
 import java.io.File
 
@@ -90,8 +95,20 @@ fun ProjectWorkspaceSheet(
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Surface(Modifier.fillMaxSize(), color = colors.canvas) {
-        Column(Modifier.fillMaxSize().statusBarsPadding().imePadding().navigationBarsPadding().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Projects", color = colors.textPrimary, style = MaterialTheme.typography.headlineSmall)
+        Column(Modifier.fillMaxSize().statusBarsPadding().imePadding().navigationBarsPadding().padding(horizontal = 20.dp).padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    Modifier.size(48.dp).tactileClickable(onClick = onDismiss)
+                        .semantics { contentDescription = "Back" },
+                    color = colors.surfaceLow,
+                    shape = WorkspaceShapes.composer,
+                ) {
+                    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        WorkspaceIconView(WorkspaceIcons.ArrowLeft, contentDescription = "Back")
+                    }
+                }
+                Text("Projects", color = colors.textPrimary, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 12.dp))
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = newProjectName,
@@ -100,11 +117,19 @@ fun ProjectWorkspaceSheet(
                     label = { Text("New project") },
                     singleLine = true,
                 )
-                TextButton(onClick = {
-                    runCatching { workspace.create(newProjectName) }
-                        .onSuccess { created -> projects = workspace.projects(); selected = created; files = emptyList(); onProjectSelected(created.name); newProjectName = "" }
-                        .onFailure { error = it.message ?: "Could not create project" }
-                }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Create") }
+                Surface(
+                    modifier = Modifier.heightIn(min = 48.dp).tactileClickable(enabled = newProjectName.isNotBlank()) {
+                        runCatching { workspace.create(newProjectName) }
+                            .onSuccess { created -> projects = workspace.projects(); selected = created; files = emptyList(); onProjectSelected(created.name); newProjectName = "" }
+                            .onFailure { error = it.message ?: "Could not create project" }
+                    }.semantics { contentDescription = "Create project" },
+                    color = if (newProjectName.isNotBlank()) colors.accent else colors.surfaceLow,
+                    shape = WorkspaceShapes.composer,
+                ) {
+                    Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
+                        Text("Create", color = if (newProjectName.isNotBlank()) colors.onAccent else colors.textMuted)
+                    }
+                }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
@@ -114,27 +139,38 @@ fun ProjectWorkspaceSheet(
                     label = { Text("HTTPS repository link") },
                     singleLine = true,
                 )
-                TextButton(
-                    enabled = !gitWorking && cloneUrl.isNotBlank() && newProjectName.isNotBlank(),
-                    onClick = {
-                        val created = runCatching { workspace.create(newProjectName) }.getOrElse { error = it.message ?: "Could not create project"; return@TextButton }
-                        gitWorking = true
-                        scope.launch {
-                            val result = withContext(Dispatchers.IO) { git.clone(cloneUrl.trim(), created.directory, tokenStore.read()) }
-                            gitOutput = result.message
-                            gitWorking = false
-                            projects = workspace.projects()
-                            if (result.success) {
-                                selected = workspace.project(created.name)
-                                files = workspace.files(created.name)
-                                onProjectSelected(created.name)
-                                newProjectName = ""
-                                cloneUrl = ""
-                            } else error = result.message
+                Surface(
+                    modifier = Modifier.heightIn(min = 48.dp).tactileClickable(
+                        enabled = !gitWorking && cloneUrl.isNotBlank() && newProjectName.isNotBlank(),
+                    ) {
+                        val created = runCatching { workspace.create(newProjectName) }.getOrElse {
+                            error = it.message ?: "Could not create project"
+                            null
                         }
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) { Text(if (gitWorking) "Cloning" else "Clone") }
+                        if (created != null) {
+                            gitWorking = true
+                            scope.launch {
+                                val result = withContext(Dispatchers.IO) { git.clone(cloneUrl.trim(), created.directory, tokenStore.read()) }
+                                gitOutput = result.message
+                                gitWorking = false
+                                projects = workspace.projects()
+                                if (result.success) {
+                                    selected = workspace.project(created.name)
+                                    files = workspace.files(created.name)
+                                    onProjectSelected(created.name)
+                                    newProjectName = ""
+                                    cloneUrl = ""
+                                } else error = result.message
+                            }
+                        }
+                    }.semantics { contentDescription = "Clone project" },
+                    color = colors.surfaceLow,
+                    shape = WorkspaceShapes.composer,
+                ) {
+                    Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+                        Text(if (gitWorking) "Cloning" else "Clone", color = if (!gitWorking && cloneUrl.isNotBlank() && newProjectName.isNotBlank()) colors.textPrimary else colors.textMuted)
+                    }
+                }
             }
             if (selected == null) {
                 if (projects.isEmpty()) {

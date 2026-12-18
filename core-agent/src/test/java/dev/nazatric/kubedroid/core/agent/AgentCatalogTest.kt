@@ -23,6 +23,13 @@ class AgentCatalogTest {
         }
     }
 
+    @Test fun acpCapabilitiesAreLimitedToOpenCodeAndGemini() {
+        assertTrue(AcpAgentSpec.forAgent(AgentId("opencode")).supportsAcp)
+        assertTrue(AcpAgentSpec.forAgent(AgentId("gemini-cli")).supportsAcp)
+        assertFalse(AcpAgentSpec.forAgent(AgentId("claude-code")).supportsAcp)
+        assertFalse(AcpAgentSpec.forAgent(AgentId("codex")).supportsAcp)
+    }
+
     @Test fun identifiersRejectPathTraversal() {
         assertFalse(runCatching { AgentId("../other") }.isSuccess)
     }

@@ -117,6 +117,7 @@ class LinuxEnvironmentController(context: Context) : LinuxEnvironmentControl, Au
         val current = mutableState.value
         require(!current.useBasicShell) { "Install Linux to run project commands" }
         val distro = current.activeDistro ?: error("Select a Linux system first")
+        installer.refreshTools(distro)
         val nativeLibraryDir = File(appContext.applicationInfo.nativeLibraryDir)
         return LinuxLaunchSpecBuilder.build(
             distro = distro,
@@ -136,6 +137,7 @@ class LinuxEnvironmentController(context: Context) : LinuxEnvironmentControl, Au
         if (current.useBasicShell || distro == null) {
             return PtyLaunchSpec.localWorkspace(appContext.filesDir, workingDirectory = workspace)
         }
+        installer.refreshTools(distro)
         val nativeLibraryDir = File(appContext.applicationInfo.nativeLibraryDir)
         val engine = LinuxEngineDetector.detect(Os.uname().release, nativeLibraryDir)
         return LinuxLaunchSpecBuilder.build(

@@ -1,0 +1,115 @@
+package dev.nazatric.kubedroid.agent.acp
+
+import dev.nazatric.kubedroid.core.agent.AcpAgentSpec
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class AcpClientSessionAndReconnectTest {
+    private class FakeTransport(private val answerHandshake: Boolean = true) : AcpTransport {
+        private val incoming = Channel<String>(Channel.UNLIMITED)
+        override val incomingLines = incoming.receiveAsFlow()
+        val sent = mutableListOf<String>()
+        private val json = Json
+
+        override suspend fun sendLine(line: String) {
+            sent += line
+            val frame = json.parseToJsonElement(line).jsonObject
+            val method = frame["method"]?.jsonPrimitive?.content ?: return
+            val id = frame["id"]?.toString() ?: return
+            if (!answerHandshake) return
+            when (method) {
+                "initialize" -> incoming.send("""{"jsonrpc":"2.0","id":$id,"result":{"protocolVersion":1,"serverInfo":{"name":"Test Agent","version":"1"}}}""")
+                "session/new" -> incoming.send("""{"jsonrpc":"2.0","id":$id,"result":{"sessionId":"session-1"}}""")
+                "session/prompt" -> {
+                    incoming.send("""{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hello"}}}}""")
+                    incoming.send("""{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-1","update":{"sessionUpdate":"tool_call","toolCallId":"tool-1","title":"Read files","status":"in_progress"}}}""")
+                    incoming.send("""{"jsonrpc":"2.0","id":$id,"result":{"stopReason":"end_turn"}}""")
+                }
+            }
+        }
+
+        suspend fun sendAgentLine(line: String) = incoming.send(line)
+        fun drop() { incoming.close(IllegalStateException("Fake agent process exited")) }
+        override fun close() { incoming.close() }
+    }
+
+    @Test fun handshakesStreamsChunksAndCancelsTurns() = runTest {
+        val transport = FakeTransport()
+        val session = AcpClientSession(transport, backgroundScope)
+        val events = Channel<AcpEvent>(Channel.UNLIMITED)
+        backgroundScope.launch { session.events.collect { events.send(it) } }
+
+        val description = session.connect("/workspace")
+        assertEquals("session-1", description.sessionId)
+        assertTrue(session.state.value is AcpConnectionState.READY)
+        session.sendPrompt("Hello")
+        advanceUntilIdle()
+        val received = mutableListOf<AcpEvent>()
+        withTimeout(1_000) {
+            while (received.none { it is AcpEvent.TurnCompleted }) received += events.receive()
+        }
+        assertTrue(received.any { it is AcpEvent.TextChunk && it.text == "hello" })
+        assertTrue(received.any { it is AcpEvent.ToolCallUpdated && it.toolCall.title == "Read files" })
+        assertTrue(received.any { it is AcpEvent.TurnCompleted })
+        session.cancelCurrentTurn()
+        assertTrue(transport.sent.any { it.contains("session/cancel") })
+        session.closeManually()
+    }
+
+    @Test fun permissionRequestsRoundTripWithOriginalJsonRpcId() = runTest {
+        val transport = FakeTransport()
+        val session = AcpClientSession(transport, backgroundScope)
+        val events = Channel<AcpEvent.PermissionRequested>(Channel.UNLIMITED)
+        backgroundScope.launch { session.events.collect { if (it is AcpEvent.PermissionRequested) events.send(it) } }
+        session.connect("/workspace")
+        transport.sendAgentLine("""{"jsonrpc":"2.0","id":"request-7","method":"session/request_permission","params":{"sessionId":"session-1","toolCall":{"title":"Write a file"},"options":[{"optionId":"allow-once","name":"Allow once"}]}}""")
+        val request = events.receive()
+        assertEquals("request-7", request.requestId)
+        assertEquals("Write a file", request.title)
+        session.respondToPermission(request.requestId, "allow-once")
+        val response = transport.sent.last()
+        assertTrue(response.contains("\"id\":\"request-7\""))
+        assertTrue(response.contains("allow-once"))
+        session.closeManually()
+    }
+
+    @Test fun unexpectedExitRetriesWithCappedBackoffThenShowsReconnectError() = runTest {
+        val transports = mutableListOf<FakeTransport>()
+        val waits = mutableListOf<Long>()
+        var attempts = 0
+        val supervisor = AcpBridgeSupervisor(
+            scope = backgroundScope,
+            transportFactory = AcpTransportFactory { _, _ ->
+                attempts++
+                if (attempts == 1) FakeTransport().also(transports::add)
+                else error("Agent process could not be started")
+            },
+            backoff = listOf(1_000, 2_000, 4_000),
+            pause = { waits += it },
+            responseTimeoutMillis = 10,
+        )
+        supervisor.connect(AcpAgentSpec.OPENCODE, "/workspace")
+        transports.first().drop()
+        runCurrent()
+        advanceUntilIdle()
+        assertEquals(listOf(1_000L, 2_000L, 4_000L), waits)
+        assertEquals(4, attempts)
+        assertEquals(1, transports.size)
+        assertEquals(AcpConnectionState.ERROR("Connection lost"), supervisor.state.value)
+        supervisor.close()
+    }
+}

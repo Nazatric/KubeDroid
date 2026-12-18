@@ -2,7 +2,7 @@
 
 ## Current handoff
 
-- **Phase:** 6 of 15 — Phase 5 PR #6 is merged into `main` at `1ceb2ce`; Phase 6 is implemented on `arena/6c825fae-kubedroid`. PR #7 is open against `main`; its quality gate, JVM tests, signed ARM64 APK runtime checks, signature verification, and artifact upload passed. No on-device smoke test was performed.
+- **Phase:** 7 of 15 — PR #7 was merged into `main` at `4bd029a`; working branch `arena/6c825fae-kubedroid` was fast-forwarded and Phase 7 is being implemented. Phase 7 CI, PR #8, and signed ARM64 artifact verification are pending. No on-device smoke test has been performed.
 - **Phase 4 verification:** PR #5 passed quality and Android CI in run `50059211058`; signed artifact `kubedroid-phase04-arm64-signed-apk` was confirmed uploaded (22,035,317 bytes). No on-device Linux/UI smoke test was run.
 - **Phase 1 status:** merged to `main` by PR #2; its gate passed in run `49892292357`.
 - **Phase 2 status:** merged to `main` by PR #3 at `de54a31`; its `unslop-gate`, JVM tests, signed ARM64 build, signature verification, and artifact upload passed in run `50011298714`.
@@ -10,18 +10,18 @@
 - **Application ID / package:** `dev.nazatric.kubedroid`.
 - **Root project:** `KubeDroid`.
 - **Signing:** release signing is configured in `app/build.gradle.kts` from the four signing environment values and existing CI keystore; debug signing remains the fallback when secrets are incomplete.
-- **Version:** Phase 6 targets app version code `6`, version name `0.6.0-alpha`; ARM64 (`arm64-v8a`) only; minification and resource shrinking remain disabled.
+- **Version:** Phase 7 targets app version code `7`, version name `0.7.0-alpha`; ARM64 (`arm64-v8a`) only; minification and resource shrinking remain disabled.
 - **SDK / toolchain:** AGP 9.5.3, Kotlin 2.4.21 + Compose compiler plugin, Gradle 9.9.3, Java 17, compile SDK 37 extension 1, target SDK 36, min SDK 26.
-- **Design dependencies:** Phosphor artifact 1.0.0; Phosphor `RegularGroup.ArrowLeft` and `RegularGroup.GitBranch` were checked in upstream source for the planned vocabulary; this implementation reuses existing `WorkspaceIcons` and adds no icon dependency.
+- **Design dependencies:** Phosphor artifact 1.0.0; `RegularGroup.ArrowLeft` and `RegularGroup.GitBranch` are verified in the upstream registry; all other added UI uses existing checked icons. No icon dependency was added.
 - **CI:** `.github/workflows/android-ci.yml` retains `unslop-anything@v4.0.0`, runtime preparation, JVM tests, APK binary checks, signed release/debug fallback, `apksigner verify`, and artifact upload. Phase 5 artifact names are `kubedroid-phase05-arm64-signed-apk` and `kubedroid-phase05-arm64-debug-apk`. PR #6 checks passed in run `50105577022`: design/code quality gate and Android tests/ARM64 APK. Signed artifact `kubedroid-phase05-arm64-signed-apk` is confirmed uploaded (22,109,701 bytes; SHA-256 `4e5743cee55bfb822bc37166a20c3a6d17d8a077924d3409f97fd9b3fc77cc60`).
 
 ## Module graph
 
-- `:app` — `MainActivity`, `WorkspaceShellViewModel`, Compose shell, terminal destination, project/file/Git workflow, GitHub sign-in, and session drawer actions; depends on core modules.
+- `:app` — `MainActivity`, `WorkspaceShellViewModel`, Compose shell, compact live ACP Chat, install-gated AI Tools, terminal destination, project/file/Git workflow, GitHub sign-in, and session drawer actions; depends on core modules.
 - `:core-ui` — semantic palettes, Material 3 bridge, typography, shape/motion/tactile tokens, icons, and reusable components.
-- `:core-runtime` — `RuntimeEngine`/`RuntimeStatus`, Phase 2 lifecycle machine, Messenger IPC, wake-lock wrapper and private foreground service, plus Phase 4 Linux engine selection, launch specs (including vault environment injection), verified distro manifests, safe extraction, install/reset controller, and persistent metadata.
+- `:core-runtime` — `RuntimeEngine`/`RuntimeStatus`, Phase 2 lifecycle machine, Messenger IPC, wake-lock wrapper and private foreground service, Linux engine selection/launch specs, verified distro manifests, safe extraction, install/reset controller, persistent metadata, Phase 7 setup/wrapper script refresh, ACP stdio process transport, and workspace-only ACP file RPC.
 - `:core-terminal` — Phase 1 `TerminalKeyAction` contract plus termlib 0.4.0 integration, `NativePtyBridge`, `PtyLaunchSpec`, `TerminalSessionController`, `TerminalSessionManager`, color schemes, sticky modifiers, terminal renderer, touch key bar, and browser OAuth URL detection. It depends on `:core-ui` for shared theme tokens.
-- `:core-agent` — `WorkspaceMode`, `WorkspaceSession`, `WorkspaceStateStore`, serialized workspace state, secure project/file path operations, Git command contracts, provider catalog/probe and encrypted credential-vault abstractions, and the coding-agent catalog.
+- `:core-agent` — workspace/session persistence, secure project/file and Git contracts, provider catalog/probe and encrypted credential-vault abstractions, agent install-state management, and the Phase 7 pure-Kotlin ACP JSON-RPC 2.0 codec/session/reconnect/event contracts.
 - `:feature-gui` — reserved Phase 11 feature module.
 - `:feature-sandbox` — reserved Phase 12 feature module.
 
@@ -34,7 +34,7 @@ Package: `dev.nazatric.kubedroid.core.ui`.
 - Palettes/theme: `WorkspaceColors`, `GraphiteTungsten`, `PaperSlate`, `WorkspaceThemeColors`, `WorkspaceTheme(darkTheme) { ... }`.
 - Typography: `WorkspaceTypography` for everyday UI; `WorkspaceCodeFont` is reserved for actual code/terminal lines. Platform sans/monospace faces are the current offline-safe fallback.
 - Geometry/motion: `WorkspaceShapes` (`pill`, `composer`, `panel`, `sheet`), `SnappySpring`, `ExpressiveSpring`, `WorkspaceHaptic`, and `Modifier.tactileClickable(...)`.
-- Icons: `WorkspaceIcons` exposes the verified `RegularGroup` Phosphor symbols and regular extension properties (`SidebarSimple`, `Plus`, `Sun`, `Moon`, `Check`, `X`, `ChatTeardrop` exposed as `ChatsTeardrop`, `TerminalWindow`, `Monitor`, `PaperPlaneRight`, `ArrowClockwise`, `WarningCircle`, `FolderSimple`, `GearSix`, `GitBranch`, `Plug`). `WorkspaceIconView(icon, contentDescription, ...)` applies theme tint and sizing.
+- Icons: `WorkspaceIcons` exposes the verified `RegularGroup` Phosphor symbols and regular extension properties (`SidebarSimple`, `Plus`, `Sun`, `Moon`, `Check`, `X`, `ChatTeardrop` exposed as `ChatsTeardrop`, `TerminalWindow`, `Monitor`, `PaperPlaneRight`, `ArrowClockwise`, `WarningCircle`, `FolderSimple`, `GearSix`, `GitBranch`, `Plug`, `ArrowLeft`). `WorkspaceIconView(icon, contentDescription, ...)` applies theme tint and sizing.
 - Components: `WorkspaceModePill(selected, onSelect)`, `WorkspaceEmptyState(icon, title, message)`, `WorkspaceLoading()`, and `WorkspaceError(message, retryLabel, onRetry)`.
 
 Example:
@@ -82,16 +82,23 @@ WorkspaceTheme(darkTheme = true) {
 - CI run `50105577022` passed both required PR checks, compiled and ran JVM tests, assembled the ARM64 signed APK, verified APK runtime contents and signature, and uploaded the Phase 5 artifact. No on-device smoke test was performed.
 - Phase 5 is complete per its CI/artifact gate; PR #6 is merged.
 
-## Phase 6 implementation status (CI verified; PR open)
+## Phase 6 implementation status (merged and CI verified)
 
 - Applied the four device follow-ups in this implementation: Projects/AI Tools/GitHub/Linux use one shared full-row drawer treatment; Projects & Files uses a full-screen IME-safe dialog; GitHub has a browser helper and filled “Connect to GitHub” action; theme toggles save synchronously under synchronization.
 - `:core-agent` adds a provider catalog, encrypted-vault abstractions with masked status and redaction, HTTPS connectivity probes, and a catalog for OpenCode, Claude Code, Codex, and Gemini CLI. `:app` stores authenticated ciphertext atomically at `filesDir/auth/provider_keys.enc`, using an Android KeyStore AES-GCM key; provider secrets are passed only through Linux process environment and command output/errors are redacted.
 - `:core-runtime` accepts shell environment overrides; `:core-terminal` injects credentials at session spawn and detects supported OAuth links to offer browser opening. Agent XDG config/data/cache locations are isolated below `/root/.kubedroid/agents/<agentId>` while agent commands use `/workspace`.
 - `AiToolsSheet.kt` is the full-screen Agents/Keys UI, with provider key save/remove/test and catalog install/sign-in/open/uninstall actions. No API key is written by KubeDroid into workspace files.
 - Added JVM coverage for vault encryption/masking, provider probes, agent isolation, OAuth URL detection, Linux environment injection, and concurrent synchronous theme persistence. Local Android compilation was unavailable because Java/Gradle are absent; `git diff --check` passed.
-- App version is `6` / `0.6.0-alpha`. PR #7 run `50115606081` passed the design/code quality gate and Android test/build job; the Android job passed JVM tests, runtime preparation and binary checks, signed ARM64 release assembly, `apksigner verify`, and signed artifact upload. Artifact `kubedroid-phase06-arm64-signed-apk`, ID `17144933040`, size `22,131,967` bytes. Push run `50115589146` also passed for the same head commit.
-- PR #7 is open against `main`: https://github.com/Nazatric/KubeDroid/pull/7. No on-device smoke test was performed.
-- Strict scope boundary: no ACP/SSE bridge or agent timeline/diffs/tool approval, no MCP, worktrees, GUI preview, or sandbox work.
+- App version was `6` / `0.6.0-alpha`. PR #7 run `50116323061` passed the design/code quality gate and Android test/build job; the Android job passed JVM tests, runtime preparation and binary checks, signed ARM64 release assembly, `apksigner verify`, and signed artifact upload. Artifact `kubedroid-phase06-arm64-signed-apk`, ID `17144729435`, size `22,131,955` bytes. PR #7 was merged into `main` at `4bd029a`. No on-device smoke test was performed.
+- Phase 7 adds a separate ACP JSON-RPC 2.0 session bridge; it does not scrape terminal ANSI output. No Phase 8 thinking/tool timeline, inline diffs, slash-command picker, or multi-model menu; no MCP, worktrees, GUI preview, or sandbox work.
+
+## Phase 7 implementation status (implementation in progress; CI pending)
+
+- `:core-agent/agent/acp` defines JSON-RPC 2.0 frames, tolerant newline decoding, typed `AcpEvent` updates, session handshake/prompt/permission/cancel handling, and `AcpBridgeSupervisor` reconnect retries with 1s/2s/4s backoff. ACP capability mapping enables OpenCode and Gemini CLI; Claude Code and Codex remain Terminal mode.
+- `:core-runtime` refreshes `/usr/local/bin/kubedroid-setup-tools` and `/usr/local/bin/kubedroid-agent` in installed rootfs images and on launches. Ubuntu installs only `git curl ca-certificates xz-utils python3-minimal`, repairs dpkg/apt, and installs the official Node.js 22 ARM64 archive after SHA-256 verification; Alpine retains its package-manager setup. Wrapper actions are `install`, `uninstall`, `login`, `run`, and `acp`, with per-agent XDG paths and an install lock.
+- ACP process transport uses the existing Linux launch spec with separate stdin/stdout/stderr, a serialized writer, bounded/redacted diagnostics, and process teardown. The workspace FS handler accepts only canonical paths under `/workspace`, rejects traversal/symlink escapes, and bounds file reads/writes.
+- `:app` adds install-state gating and refresh in AI Tools/on return from Terminal, one-line wrapper commands, full-screen safe-area back controls, and haptic Create/Clone project actions. `ChatPanel` provides ACP agent selection/status, honest setup/install states, live user/assistant streaming, Stop cancellation, permission choices, reconnect, and calm errors. It deliberately exposes no Phase 8 timeline UI.
+- Added JVM coverage for catalog capability mapping, install-state gating, ACP frame/event/encoding, fake transport handshake/streaming/permission/cancel/reconnect, workspace filesystem containment, Ubuntu/Alpine setup scripts, wrapper actions, and Chat state reduction. Local compilation/tests are not run: GitHub Actions is the sole verification gate. PR #8 and Phase 7 artifact verification are pending.
 
 ## Phase checklist
 
@@ -101,7 +108,7 @@ WorkspaceTheme(darkTheme = true) {
 - [x] Phase 4 — Linux runtime integration; PR CI run `50059211058` passed and signed artifact `kubedroid-phase04-arm64-signed-apk` uploaded.
 - [x] Phase 5 — Secure projects/files, Linux commands, Git/GitHub workflow, device fixes, and signed ARM64 artifact; PR CI run `50105577022` passed.
 - [x] Phase 6 — AI provider foundation, device follow-ups, JVM tests, and signed ARM64 artifact; PR #7 run `50115606081` passed the quality gate, JVM tests, runtime checks, signature verification, and artifact upload.
-- [ ] Phase 7 — Agent/session orchestration.
+- [ ] Phase 7 — ACP bridge, Chat UI, device fixes, tests, and CI/artifact verification (implementation in progress).
 - [ ] Phase 8 — Agent interaction and tool contracts.
 - [ ] Phase 9 — MCP integrations.
 - [ ] Phase 10 — X11/GUI foundations.
