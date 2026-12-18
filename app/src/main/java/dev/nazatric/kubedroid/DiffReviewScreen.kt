@@ -3,13 +3,14 @@ package dev.nazatric.kubedroid
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,8 +46,8 @@ internal fun DiffReviewScreen(diff: String, onDismiss: () -> Unit) {
                     DiffColumn("After", added, Modifier.weight(1f))
                 }
             } else {
-                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState())) {
-                    diff.lineSequence().forEach { line ->
+                LazyColumn(Modifier.weight(1f).fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                    items(diff.lines()) { line ->
                         Text(line, color = when {
                             line.startsWith("+") -> colors.success
                             line.startsWith("-") -> colors.danger
@@ -63,8 +64,8 @@ internal fun DiffReviewScreen(diff: String, onDismiss: () -> Unit) {
 @Composable
 private fun DiffColumn(title: String, lines: List<String>, modifier: Modifier = Modifier) {
     val colors = WorkspaceThemeColors
-    Column(modifier.heightIn(min = 200.dp).verticalScroll(rememberScrollState())) {
-        Text(title, color = colors.textPrimary, style = MaterialTheme.typography.titleSmall)
-        lines.forEach { Text(it.drop(1), color = colors.textSecondary, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
+    LazyColumn(modifier.heightIn(min = 200.dp)) {
+        item { Text(title, color = colors.textPrimary, style = MaterialTheme.typography.titleSmall) }
+        items(lines) { line -> Text(line.drop(1), color = colors.textSecondary, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
     }
 }

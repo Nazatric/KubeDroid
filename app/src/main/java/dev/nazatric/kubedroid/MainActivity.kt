@@ -24,8 +24,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
@@ -873,7 +871,7 @@ private fun WorkspaceDrawer(
 ) {
     val colors = WorkspaceThemeColors
     Column(
-        Modifier.fillMaxSize().background(colors.surfaceLow).statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+        Modifier.fillMaxSize().background(colors.surfaceLow).statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp),
     ) {
         Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 28.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("KubeDroid", Modifier.weight(1f), color = colors.textPrimary, style = MaterialTheme.typography.titleLarge)
@@ -897,81 +895,85 @@ private fun WorkspaceDrawer(
                 Text("New Session", color = colors.onAccent, style = MaterialTheme.typography.titleMedium)
             }
         }
-        Spacer(Modifier.size(24.dp))
-        sessions.forEach { session ->
-            val active = session.id == activeId
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                    .tactileClickable(onClick = { onSessionSelected(session.id) }),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (active) Box(Modifier.size(width = 3.dp, height = 24.dp).clip(CircleShape).background(colors.accent)) else Spacer(Modifier.size(width = 3.dp, height = 24.dp))
-                Spacer(Modifier.size(14.dp))
-                Text(session.title, Modifier.weight(1f), color = if (active) colors.textPrimary else colors.textSecondary, style = MaterialTheme.typography.bodyLarge)
-                if (sessions.size > 1) {
-                    Surface(
-                        modifier = Modifier.size(48.dp)
-                            .tactileClickable(onClick = { onSessionDeleted(session.id) })
-                            .semantics { contentDescription = "Delete ${session.title}" },
-                        color = Color.Transparent,
-                        shape = WorkspaceShapes.pill,
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            WorkspaceIconView(WorkspaceIcons.X, contentDescription = "Delete ${session.title}", size = 18.dp)
-                        }
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.size(8.dp))
-        val toolsRotation by androidx.compose.animation.core.animateFloatAsState(if (toolsExpanded) 180f else 0f, label = "toolsChevron")
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 48.dp).tactileClickable(onClick = onToggleTools)
-                .semantics { contentDescription = if (toolsExpanded) "Collapse tools" else "Expand tools" },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            WorkspaceIconView(WorkspaceIcons.SquaresFour, contentDescription = null)
-            Text("Tools", Modifier.weight(1f), color = colors.textPrimary, style = MaterialTheme.typography.bodyLarge)
-            WorkspaceIconView(WorkspaceIcons.CaretDown, if (toolsExpanded) "Collapse tools" else "Expand tools", Modifier.rotate(toolsRotation), size = 18.dp)
-        }
-        androidx.compose.animation.AnimatedVisibility(toolsExpanded) {
-            Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 4.dp, bottom = 8.dp)) {
-                androidx.compose.foundation.Canvas(Modifier.width(30.dp).height(204.dp)) {
-                    val stroke = 1.5.dp.toPx()
-                    val spine = androidx.compose.ui.graphics.Path().apply {
-                        moveTo(2.dp.toPx(), 4.dp.toPx())
-                        cubicTo(2.dp.toPx(), 55.dp.toPx(), 25.dp.toPx(), 145.dp.toPx(), 25.dp.toPx(), 200.dp.toPx())
-                    }
-                    drawPath(spine, colors.borderSubtle, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
-                    listOf(24, 72, 120, 168).forEach { y ->
-                        val branch = androidx.compose.ui.graphics.Path().apply {
-                            moveTo(2.dp.toPx(), y.dp.toPx())
-                            cubicTo(10.dp.toPx(), y.dp.toPx(), 16.dp.toPx(), (y + 1).dp.toPx(), 28.dp.toPx(), (y + 1).dp.toPx())
-                        }
-                        drawPath(branch, colors.borderSubtle, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
-                    }
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val tools = listOf(
-                        Triple("Projects", WorkspaceIcons.FolderSimple, onProjects),
-                        Triple("AI Tools", WorkspaceIcons.Cpu, onAiTools),
-                        Triple("GitHub", WorkspaceIcons.GitBranch, onGitHub),
-                        Triple("Linux", WorkspaceIcons.TerminalWindow, onLinuxSettings),
-                    )
-                    tools.forEachIndexed { index, (label, icon, action) ->
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = true,
-                            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180, delayMillis = index * 45)) +
-                                androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(180, delayMillis = index * 45)) { it / 4 },
+        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+            item { Spacer(Modifier.size(24.dp)) }
+            items(sessions, key = { it.id }) { session ->
+                val active = session.id == activeId
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                        .tactileClickable(onClick = { onSessionSelected(session.id) }),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (active) Box(Modifier.size(width = 3.dp, height = 24.dp).clip(CircleShape).background(colors.accent)) else Spacer(Modifier.size(width = 3.dp, height = 24.dp))
+                    Spacer(Modifier.size(14.dp))
+                    Text(session.title, Modifier.weight(1f), color = if (active) colors.textPrimary else colors.textSecondary, style = MaterialTheme.typography.bodyLarge)
+                    if (sessions.size > 1) {
+                        Surface(
+                            modifier = Modifier.size(48.dp)
+                                .tactileClickable(onClick = { onSessionDeleted(session.id) })
+                                .semantics { contentDescription = "Delete ${session.title}" },
+                            color = Color.Transparent,
+                            shape = WorkspaceShapes.pill,
                         ) {
-                            DrawerToolPill(label, icon, action)
+                            Box(contentAlignment = Alignment.Center) {
+                                WorkspaceIconView(WorkspaceIcons.X, contentDescription = "Delete ${session.title}", size = 18.dp)
+                            }
                         }
                     }
                 }
             }
+            item {
+                Spacer(Modifier.size(8.dp))
+                val toolsRotation by androidx.compose.animation.core.animateFloatAsState(if (toolsExpanded) 180f else 0f, label = "toolsChevron")
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).tactileClickable(onClick = onToggleTools)
+                        .semantics { contentDescription = if (toolsExpanded) "Collapse tools" else "Expand tools" },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    WorkspaceIconView(WorkspaceIcons.SquaresFour, contentDescription = null)
+                    Text("Tools", Modifier.weight(1f), color = colors.textPrimary, style = MaterialTheme.typography.bodyLarge)
+                    WorkspaceIconView(WorkspaceIcons.CaretDown, if (toolsExpanded) "Collapse tools" else "Expand tools", Modifier.rotate(toolsRotation), size = 18.dp)
+                }
+                androidx.compose.animation.AnimatedVisibility(toolsExpanded) {
+                    Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 4.dp, bottom = 8.dp)) {
+                        androidx.compose.foundation.Canvas(Modifier.width(30.dp).height(204.dp)) {
+                            val stroke = 1.5.dp.toPx()
+                            val spine = androidx.compose.ui.graphics.Path().apply {
+                                moveTo(2.dp.toPx(), 4.dp.toPx())
+                                cubicTo(2.dp.toPx(), 55.dp.toPx(), 25.dp.toPx(), 145.dp.toPx(), 25.dp.toPx(), 200.dp.toPx())
+                            }
+                            drawPath(spine, colors.borderSubtle, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+                            listOf(24, 72, 120, 168).forEach { y ->
+                                val branch = androidx.compose.ui.graphics.Path().apply {
+                                    moveTo(2.dp.toPx(), y.dp.toPx())
+                                    cubicTo(10.dp.toPx(), y.dp.toPx(), 16.dp.toPx(), (y + 1).dp.toPx(), 28.dp.toPx(), (y + 1).dp.toPx())
+                                }
+                                drawPath(branch, colors.borderSubtle, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+                            }
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            val tools = listOf(
+                                Triple("Projects", WorkspaceIcons.FolderSimple, onProjects),
+                                Triple("AI Tools", WorkspaceIcons.Cpu, onAiTools),
+                                Triple("GitHub", WorkspaceIcons.GitBranch, onGitHub),
+                                Triple("Linux", WorkspaceIcons.TerminalWindow, onLinuxSettings),
+                            )
+                            tools.forEachIndexed { index, (label, icon, action) ->
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = true,
+                                    enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180, delayMillis = index * 45)) +
+                                        androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(180, delayMillis = index * 45)) { it / 4 },
+                                ) {
+                                    DrawerToolPill(label, icon, action)
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.size(10.dp))
+            }
         }
-        Spacer(Modifier.size(10.dp))
         WorkspaceRuntimeFooter(
             runtime = runtime,
             keepAwake = keepAwake,
