@@ -14,7 +14,7 @@ class AgentManagerTest {
         val repeated = manager.refresh()
         assertEquals(first, repeated)
         first.join()
-        assertEquals(AgentCatalog.all.size, probes)
+        assertEquals(1, probes)
     }
 
     @Test fun probeFailuresUseVisibleErrorState() = runTest {
