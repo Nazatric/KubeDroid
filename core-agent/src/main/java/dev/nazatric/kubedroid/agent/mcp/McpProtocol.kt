@@ -2,7 +2,6 @@ package dev.nazatric.kubedroid.agent.mcp
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
-import kotlinx.serialization.encodeToJsonElement
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -52,7 +51,7 @@ class McpProtocolHandler(
                 "notifications/initialized" -> ""
                 "ping" -> response(id, buildJsonObject { })
                 "tools/list" -> response(id, buildJsonObject {
-                    put("tools", json.encodeToJsonElement(ListSerializer, tools.values.filter { McpToolFilter.matches(it.name, toolAllowList) }))
+                    put("tools", json.parseToJsonElement(json.encodeToString(ListSerializer, tools.values.filter { McpToolFilter.matches(it.name, toolAllowList) })))
                 })
                 "tools/call" -> {
                     val name = params["name"]?.jsonPrimitive?.content
