@@ -115,7 +115,7 @@ chmod 0755 /usr/local/bin/node /usr/local/bin/npm /usr/local/bin/npx \
 node -v
 node /usr/local/lib/node_modules/npm/bin/npm-cli.js -v
 command -v git >/dev/null && command -v curl >/dev/null && command -v python3 >/dev/null
-echo "Done! Node ${'$'}(node -v) & git are ready."""
+echo "Done! Node ${'$'}(node -v) & git are ready.""""
 
     private val UBUNTU_GUI_SCRIPT = """#!/bin/sh
 set -eu
