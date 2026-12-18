@@ -7,9 +7,13 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
 import org.junit.Test
 
 class McpProtocolTest {
+    @get:Rule val temporaryFolder = TemporaryFolder()
+
     @Test fun listsAndCallsRegisteredTools() = runBlocking {
         val handler = McpProtocolHandler(
             listOf(McpTool("echo", "Returns input")),
@@ -31,6 +35,15 @@ class McpProtocolTest {
         assertTrue(McpToolFilter.matches("file.read", listOf("file.*")))
         assertTrue(McpToolFilter.matches("tool-7", listOf("tool-?")))
         assertTrue(!McpToolFilter.matches("x-file.read", listOf("file.*")))
+    }
+
+    @Test fun builtInWorkspaceToolsExposeProjectFilesReadOnly() = runBlocking {
+        val root = temporaryFolder.newFolder("workspace")
+        val project = dev.nazatric.kubedroid.core.agent.ProjectWorkspace(root).create("demo")
+        java.io.File(project.directory, "hello.txt").writeText("hello")
+        val handler = McpWorkspaceTools.create(root)
+        val result = Json.parseToJsonElement(handler.handle("""{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"projects.read","arguments":{"project":"demo","path":"hello.txt"}}}""")).jsonObject
+        assertEquals("hello", result["result"]!!.jsonObject["structuredContent"]!!.jsonObject["text"]!!.jsonPrimitive.content)
     }
 
     @Test fun configRoundTripsAndInvalidStorageIsSafe() {

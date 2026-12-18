@@ -83,6 +83,9 @@ import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import dev.nazatric.kubedroid.agent.mcp.McpServerConfig
+import dev.nazatric.kubedroid.agent.mcp.McpWorkspaceTools
+import dev.nazatric.kubedroid.runtime.service.LoopbackMcpHttpServer
 import dev.nazatric.kubedroid.core.agent.AgentInstallProbe
 import dev.nazatric.kubedroid.core.agent.AgentManager
 import dev.nazatric.kubedroid.agent.acp.AcpConnectionState
@@ -120,6 +123,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var runtimeClient: RuntimeServiceClient
     private lateinit var terminalSessions: TerminalSessionManager
     private lateinit var linuxEnvironment: LinuxEnvironmentController
+    private var mcpHttpServer: LoopbackMcpHttpServer? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -132,6 +136,9 @@ class MainActivity : ComponentActivity() {
         val providerStorage = ProviderVaultStorage(applicationContext)
         val providerVault = ProviderKeyVault(providerStorage, providerStorage)
         val projectWorkspace = ProjectWorkspace(filesDir)
+        val mcpServer = LoopbackMcpHttpServer(McpWorkspaceTools.create(filesDir))
+        val mcpEndpoint = mcpServer.start()
+        mcpHttpServer = mcpServer
         val commandRunner = LinuxCommandRunner(linuxEnvironment, providerVault)
         val workspaceGit = WorkspaceGit(commandExecutor = LinuxGitCommandExecutor(commandRunner))
         terminalSessions = TerminalSessionManager(
@@ -157,6 +164,7 @@ class MainActivity : ComponentActivity() {
                     commandRunner = commandRunner,
                     providerVault = providerVault,
                     linuxEnvironment = linuxEnvironment,
+                    mcpEndpoint = mcpEndpoint,
                     onActiveProjectChanged = { name ->
                         linuxEnvironment.setActiveProjectDirectory(name?.let { projectWorkspace.project(it)?.directory })
                     },
@@ -167,6 +175,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         if (::terminalSessions.isInitialized) terminalSessions.close()
+        mcpHttpServer?.close()
+        mcpHttpServer = null
         if (::linuxEnvironment.isInitialized) linuxEnvironment.close()
         if (::runtimeClient.isInitialized) runtimeClient.close()
         super.onDestroy()
@@ -183,6 +193,7 @@ private fun WorkspaceShell(
     commandRunner: LinuxCommandRunner,
     providerVault: ProviderKeyVault,
     linuxEnvironment: LinuxEnvironmentController,
+    mcpEndpoint: LoopbackMcpHttpServer.Endpoint,
     onActiveProjectChanged: (String?) -> Unit,
 ) {
     val state by viewModel.state.collectAsState()
@@ -217,8 +228,18 @@ private fun WorkspaceShell(
     val activeChatDirectory = remember(state.activeProjectName, projectWorkspace) {
         state.activeProjectName?.let(projectWorkspace::project)?.directory ?: java.io.File(context.filesDir, "workspace")
     }
-    val chatController = remember(scope, linuxEnvironment, projectWorkspace, commandRunner, providerVault, activeChatDirectory, state.activeSessionId, state.mcpServers) {
-        ChatAcpController(scope, linuxEnvironment, commandRunner, providerVault, { activeChatDirectory }, state.messages) { state.mcpServers }
+    val chatController = remember(scope, linuxEnvironment, projectWorkspace, commandRunner, providerVault, activeChatDirectory, state.activeSessionId, state.mcpServers, mcpEndpoint) {
+        ChatAcpController(scope, linuxEnvironment, commandRunner, providerVault, { activeChatDirectory }, state.messages) {
+            listOf(McpServerConfig(
+                name = "kubedroid-workspace",
+                command = "python3",
+                args = listOf("/workspace/.kubedroid/bin/kubedroid-mcp-stdio"),
+                env = mapOf(
+                    "KUBEDROID_MCP_URL" to "http://127.0.0.1:${mcpEndpoint.port}/mcp",
+                    "KUBEDROID_MCP_TOKEN" to mcpEndpoint.bearerToken,
+                ),
+            )) + state.mcpServers
+        }
     }
     val chatState by chatController.state.collectAsState()
     LaunchedEffect(chatState.messages, state.activeSessionId) {
