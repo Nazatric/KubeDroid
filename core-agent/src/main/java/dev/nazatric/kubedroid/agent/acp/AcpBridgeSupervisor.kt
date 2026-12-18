@@ -2,12 +2,13 @@ package dev.nazatric.kubedroid.agent.acp
 
 import dev.nazatric.kubedroid.core.agent.AgentId
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -124,8 +125,10 @@ class AcpBridgeSupervisor(
                 try {
                     establish(agent, cwd, protocolCwd, selectedGeneration)
                     if (mutableState.value !is AcpConnectionState.ERROR) return@launch
-                } catch (cancelled: CancellationException) {
-                    if (!currentCoroutineContext().isActive) return@launch
+                } catch (_: TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                } catch (_: CancellationException) {
+                    return@launch
                 } catch (_: Exception) {
                     Unit
                 }
