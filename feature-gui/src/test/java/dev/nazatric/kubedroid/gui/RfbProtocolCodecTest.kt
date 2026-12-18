@@ -30,7 +30,7 @@ class RfbProtocolCodecTest {
         assertEquals(0, pointer[3].toInt())
         assertEquals(0xff, pointer[4].toInt() and 0xff)
         assertEquals(0xff, pointer[5].toInt() and 0xff)
-        assertArrayEquals(byteArrayOf(4, 1, 0, 0, 0, 0, 0, 13), RfbProtocolCodec.encodeKeyEvent(true, 0xff0d))
+        assertArrayEquals(byteArrayOf(4, 1, 0, 0, 0, 0, -1, 13), RfbProtocolCodec.encodeKeyEvent(true, 0xff0d))
         val encodings = RfbProtocolCodec.encodeSetEncodings(intArrayOf(RfbProtocolCodec.RAW, RfbProtocolCodec.COPY_RECT, RfbProtocolCodec.ZLIB, RfbProtocolCodec.DESKTOP_SIZE))
         assertEquals(20, encodings.size)
         assertEquals(4, ((encodings[2].toInt() and 0xff) shl 8) or (encodings[3].toInt() and 0xff))
