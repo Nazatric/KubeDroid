@@ -152,6 +152,7 @@ class MainActivity : ComponentActivity() {
                     workspaceGit = workspaceGit,
                     commandRunner = commandRunner,
                     providerVault = providerVault,
+                    linuxEnvironment = linuxEnvironment,
                     onActiveProjectChanged = { name ->
                         linuxEnvironment.setActiveProjectDirectory(name?.let { projectWorkspace.project(it)?.directory })
                     },
@@ -177,6 +178,7 @@ private fun WorkspaceShell(
     workspaceGit: WorkspaceGit,
     commandRunner: LinuxCommandRunner,
     providerVault: ProviderKeyVault,
+    linuxEnvironment: LinuxEnvironmentController,
     onActiveProjectChanged: (String?) -> Unit,
 ) {
     val state by viewModel.state.collectAsState()

@@ -16,7 +16,7 @@ internal object ChatAcpStateReducer {
             current.copy(
                 connection = event.state,
                 errorMessage = if (event.state == AcpConnectionState.READY) null else current.errorMessage,
-                permission = if (event.state == AcpConnectionState.ERROR || event.state == AcpConnectionState.DISCONNECTED) null else current.permission,
+                permission = if (event.state is AcpConnectionState.ERROR || event.state == AcpConnectionState.DISCONNECTED) null else current.permission,
             ),
             nextMessageId,
         )

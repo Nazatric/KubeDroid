@@ -12,7 +12,7 @@ class LinuxSetupScriptsTest {
         assertTrue(script.contains("git curl ca-certificates xz-utils python3-minimal"))
         assertFalse(script.contains("apt-get install -y --no-install-recommends git curl ca-certificates nodejs npm"))
         assertTrue(script.contains("https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt"))
-        assertTrue(script.contains("node-v22\.[0-9]+\.[0-9]+-linux-arm64\.tar\.xz"))
+        assertTrue(script.contains("node-v22\\.[0-9]+\\.[0-9]+-linux-arm64\\.tar\\.xz"))
         assertTrue(script.contains("sha256sum -c -"))
         assertTrue(script.contains("tar -xJf \"${'$'}archive\" -C /usr/local --strip-components=1"))
         assertTrue(script.contains("[ \"${'$'}major\" -eq 22 ]"))
