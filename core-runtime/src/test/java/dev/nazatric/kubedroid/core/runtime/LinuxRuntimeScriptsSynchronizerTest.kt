@@ -48,7 +48,8 @@ class LinuxRuntimeScriptsSynchronizerTest {
         assertTrue(wrapper.isFile && setup.isFile && bridge.isFile)
         listOf(wrapper, setup, bridge).forEach { file ->
             val text = file.readText()
-            assertTrue(text.startsWith("#!/bin/sh\n"))
+            val expectedShebang = if (file == bridge) "#!/usr/bin/env python3\n" else "#!/bin/sh\n"
+            assertTrue(text.startsWith(expectedShebang))
             assertFalse(text.contains("\r"))
         }
         assertTrue(wrapper.readText().contains("kill -0"))
