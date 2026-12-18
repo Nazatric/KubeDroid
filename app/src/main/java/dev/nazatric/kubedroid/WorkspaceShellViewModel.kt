@@ -5,8 +5,11 @@ import dev.nazatric.kubedroid.core.agent.TimelinePlanStep
 import dev.nazatric.kubedroid.core.agent.TimelineToolCall
 import dev.nazatric.kubedroid.core.agent.PersistedWorkspaceSession
 import dev.nazatric.kubedroid.core.agent.PersistedWorkspaceState
+import dev.nazatric.kubedroid.core.agent.PersistedPhoneToolsSettings
 import dev.nazatric.kubedroid.agent.mcp.McpServerConfig
 import dev.nazatric.kubedroid.core.agent.WorkspaceMode
+import dev.nazatric.kubedroid.core.agent.AcpAgentSpec
+import dev.nazatric.kubedroid.core.agent.AgentInstallStatus
 import dev.nazatric.kubedroid.core.agent.WorkspaceSession
 import dev.nazatric.kubedroid.core.agent.WorkspaceStateStore
 import dev.nazatric.kubedroid.core.runtime.LinuxDistro
@@ -34,6 +37,37 @@ data class WorkspaceMessage(
 
 enum class WorkspaceDestination { PROJECTS, AI_TOOLS, GITHUB, LINUX }
 
+internal object LinuxSheetPolicy {
+    fun activeDistroStatus(state: LinuxEnvironmentState): String? =
+        state.activeDistro?.takeIf { !state.useBasicShell }?.let { "${it.title} is active" }
+    fun selectedDistroIsAction(state: LinuxEnvironmentState): Boolean =
+        state.installedDistro != state.selectedDistro || state.activeDistro != state.selectedDistro || state.useBasicShell
+}
+
+internal object ChatAgentUiPolicy {
+    fun installedChatAgents(statuses: Map<dev.nazatric.kubedroid.core.agent.AgentId, AgentInstallStatus>) =
+        AcpAgentSpec.acpAgents.filter { statuses[it.agentId] == AgentInstallStatus.INSTALLED }
+
+    fun shouldAutoConnect(mode: WorkspaceMode, linuxReady: Boolean, statuses: Map<dev.nazatric.kubedroid.core.agent.AgentId, AgentInstallStatus>): Boolean =
+        mode == WorkspaceMode.Chat && linuxReady && installedChatAgents(statuses).isNotEmpty()
+}
+
+data class PhoneToolsPreferences(
+    val enabled: Boolean = true,
+    val alerts: Boolean = true,
+    val workspaceFiles: Boolean = true,
+    val deviceInfo: Boolean = true,
+    val clipboard: Boolean = false,
+    val filterExpanded: Boolean = false,
+    val filter: String = "",
+    val alertTestCount: Int = 0,
+) {
+    val activeCount: Int get() = listOf(alerts, workspaceFiles, deviceInfo, clipboard).count { enabled && it }
+}
+
+enum class ScreenPreviewMode { DESKTOP, WEB }
+enum class ScreenPointerMode { TOUCH, TRACKPAD }
+
 data class WorkspaceShellState(
     val sessions: List<WorkspaceSession> = emptyList(),
     val activeSessionId: String? = null,
@@ -45,6 +79,11 @@ data class WorkspaceShellState(
     val toolsExpanded: Boolean = false,
     val destination: WorkspaceDestination? = null,
     val mcpServers: List<McpServerConfig> = emptyList(),
+    val phoneTools: PhoneToolsPreferences = PhoneToolsPreferences(),
+    val screenMode: ScreenPreviewMode = ScreenPreviewMode.DESKTOP,
+    val screenPointerMode: ScreenPointerMode = ScreenPointerMode.TOUCH,
+    val screenFullscreen: Boolean = false,
+    val screenWebAddress: String = "http://127.0.0.1:3000",
 )
 
 /** Local workspace state is saved atomically; runtime actions are delegated to the service client. */
@@ -152,6 +191,37 @@ class WorkspaceShellViewModel(
         persist()
     }
 
+    fun updatePhoneTools(update: PhoneToolsPreferences.() -> PhoneToolsPreferences) {
+        mutableState.value = mutableState.value.copy(phoneTools = mutableState.value.phoneTools.update())
+        persist()
+    }
+
+    fun testPhoneAlert() {
+        updatePhoneTools { copy(alertTestCount = alertTestCount + 1) }
+    }
+
+    fun addExtraServer(server: McpServerConfig) {
+        if (server.name.isBlank() || (server.command.isNullOrBlank() && server.url.isNullOrBlank())) return
+        setMcpServers(mutableState.value.mcpServers.filterNot { it.name == server.name } + server)
+    }
+
+    fun removeExtraServer(name: String) = setMcpServers(mutableState.value.mcpServers.filterNot { it.name == name })
+
+    fun setExtraServerEnabled(name: String, enabled: Boolean) = setMcpServers(
+        mutableState.value.mcpServers.map { if (it.name == name) it.copy(enabled = enabled) else it },
+    )
+
+    fun setScreenMode(mode: ScreenPreviewMode) { mutableState.value = mutableState.value.copy(screenMode = mode) }
+    fun toggleScreenPointerMode() {
+        val next = if (mutableState.value.screenPointerMode == ScreenPointerMode.TOUCH) ScreenPointerMode.TRACKPAD else ScreenPointerMode.TOUCH
+        mutableState.value = mutableState.value.copy(screenPointerMode = next)
+    }
+    fun setScreenFullscreen(fullscreen: Boolean) { mutableState.value = mutableState.value.copy(screenFullscreen = fullscreen) }
+    fun setScreenWebAddress(value: String) {
+        val normalized = dev.nazatric.kubedroid.gui.LocalWebPreviewSecurity.normalizeUrl(value) ?: value
+        mutableState.value = mutableState.value.copy(screenWebAddress = normalized)
+    }
+
     @Synchronized
     fun toggleTheme() {
         val updated = mutableState.value.copy(darkTheme = !mutableState.value.darkTheme)
@@ -207,6 +277,14 @@ class WorkspaceShellViewModel(
                     sessions = sessionsWithCurrentMessages,
                     activeProjectName = current.activeProjectName,
                     mcpServers = current.mcpServers,
+                    phoneTools = PersistedPhoneToolsSettings(
+                        enabled = current.phoneTools.enabled,
+                        alerts = current.phoneTools.alerts,
+                        workspaceFiles = current.phoneTools.workspaceFiles,
+                        deviceInfo = current.phoneTools.deviceInfo,
+                        clipboard = current.phoneTools.clipboard,
+                        filter = current.phoneTools.filter,
+                    ),
                 ),
             )
         }
@@ -242,6 +320,14 @@ class WorkspaceShellViewModel(
         ) },
             activeProjectName = safe.activeProjectName,
             mcpServers = safe.mcpServers,
+            phoneTools = PhoneToolsPreferences(
+                enabled = safe.phoneTools.enabled,
+                alerts = safe.phoneTools.alerts,
+                workspaceFiles = safe.phoneTools.workspaceFiles,
+                deviceInfo = safe.phoneTools.deviceInfo,
+                clipboard = safe.phoneTools.clipboard,
+                filter = safe.phoneTools.filter,
+            ),
         )
     }
 }

@@ -119,14 +119,18 @@ import dev.nazatric.kubedroid.core.ui.WorkspaceShapes
 import dev.nazatric.kubedroid.core.ui.WorkspaceTheme
 import dev.nazatric.kubedroid.core.ui.WorkspaceThemeColors
 import dev.nazatric.kubedroid.core.ui.tactileClickable
+import dev.nazatric.kubedroid.gui.GuiDesktopController
+import dev.nazatric.kubedroid.gui.ScreenPreview
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicReference
 
 class MainActivity : ComponentActivity() {
     private lateinit var runtimeClient: RuntimeServiceClient
     private lateinit var terminalSessions: TerminalSessionManager
     private lateinit var linuxEnvironment: LinuxEnvironmentController
     private var mcpHttpServer: LoopbackMcpHttpServer? = null
+    private val enabledPhoneTools = AtomicReference<Set<String>>(emptySet())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -139,7 +143,13 @@ class MainActivity : ComponentActivity() {
         val providerStorage = ProviderVaultStorage(applicationContext)
         val providerVault = ProviderKeyVault(providerStorage, providerStorage)
         val projectWorkspace = ProjectWorkspace(filesDir)
-        val mcpServer = LoopbackMcpHttpServer(McpWorkspaceTools.create(filesDir))
+        val phoneSettings = WorkspaceStateStore(filesDir).load().phoneTools
+        enabledPhoneTools.set(phoneToolNames(phoneSettings.enabled, phoneSettings.alerts, phoneSettings.workspaceFiles, phoneSettings.deviceInfo, phoneSettings.clipboard, phoneSettings.filter))
+        val mcpServer = LoopbackMcpHttpServer(McpWorkspaceTools.create(
+            filesDirectory = filesDir,
+            enabledTools = { enabledPhoneTools.get() },
+            phoneTools = phoneToolCallbacks(applicationContext),
+        ))
         val mcpEndpoint = mcpServer.start()
         mcpHttpServer = mcpServer
         val commandRunner = LinuxCommandRunner(linuxEnvironment, providerVault)
@@ -170,6 +180,7 @@ class MainActivity : ComponentActivity() {
                     providerVault = providerVault,
                     linuxEnvironment = linuxEnvironment,
                     mcpEndpoint = mcpEndpoint,
+                    enabledPhoneTools = enabledPhoneTools,
                     onActiveProjectChanged = { name ->
                         linuxEnvironment.setActiveProjectDirectory(name?.let { projectWorkspace.project(it)?.directory })
                     },
@@ -200,6 +211,7 @@ private fun WorkspaceShell(
     providerVault: ProviderKeyVault,
     linuxEnvironment: LinuxEnvironmentController,
     mcpEndpoint: LoopbackMcpHttpServer.Endpoint,
+    enabledPhoneTools: AtomicReference<Set<String>>,
     onActiveProjectChanged: (String?) -> Unit,
 ) {
     val state by viewModel.state.collectAsState()
@@ -210,6 +222,7 @@ private fun WorkspaceShell(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var headerSize by remember { mutableStateOf(IntSize.Zero) }
+    var screenFullscreen by remember { mutableStateOf(false) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val hazeState = rememberHazeState()
     val blurStyle = remember(colors.surface) {
@@ -234,6 +247,16 @@ private fun WorkspaceShell(
     val activeChatDirectory = remember(state.activeProjectName, projectWorkspace) {
         state.activeProjectName?.let(projectWorkspace::project)?.directory ?: java.io.File(context.filesDir, "workspace")
     }
+    val guiController = remember(commandRunner, activeChatDirectory) {
+        GuiDesktopController(runCommand = { command, environment ->
+            withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val result = commandRunner.run(command, activeChatDirectory, environment)
+                result.success to result.output
+            }
+        })
+    }
+    DisposableEffect(guiController) { onDispose { guiController.close() } }
+    LaunchedEffect(guiController, state.mode) { guiController.currentClient()?.setVisible(state.mode == WorkspaceMode.Screen) }
     val chatController = remember(scope, linuxEnvironment, projectWorkspace, commandRunner, providerVault, activeChatDirectory, state.activeSessionId, state.mcpServers, mcpEndpoint) {
         ChatAcpController(scope, linuxEnvironment, commandRunner, providerVault, { activeChatDirectory }, state.messages) {
             listOf(McpServerConfig(
@@ -289,11 +312,18 @@ private fun WorkspaceShell(
         notificationsOff = !granted
         viewModel.startRuntime()
     }
+    val phoneAlertPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) showPhoneToolsTestNotification(context)
+    }
 
+    LaunchedEffect(state.phoneTools) {
+        val settings = state.phoneTools
+        enabledPhoneTools.set(phoneToolNames(settings.enabled, settings.alerts, settings.workspaceFiles, settings.deviceInfo, settings.clipboard, settings.filter))
+    }
     LaunchedEffect(agentManager) { agentManager.refresh() }
     var previousMode by remember { mutableStateOf(state.mode) }
     LaunchedEffect(chatController, state.mode, linuxState.activeDistro, linuxState.useBasicShell, state.activeProjectName, chatState.agentId, agentStatuses[chatState.agentId]) {
-        if (state.mode == WorkspaceMode.Chat && linuxState.activeDistro != null && !linuxState.useBasicShell && agentStatuses[chatState.agentId] == AgentInstallStatus.INSTALLED) {
+        if (ChatAgentUiPolicy.shouldAutoConnect(state.mode, linuxState.activeDistro != null && !linuxState.useBasicShell, agentStatuses) && agentStatuses[chatState.agentId] == AgentInstallStatus.INSTALLED) {
             chatController.connect()
         }
     }
@@ -413,6 +443,9 @@ private fun WorkspaceShell(
                 state = state,
                 linuxState = linuxState,
                 viewModel = viewModel,
+                guiController = guiController,
+                workspaceDirectory = activeChatDirectory,
+                onFullscreenChanged = { screenFullscreen = it },
                 terminalSessions = terminalSessions,
                 chatState = chatState,
                 agentStatuses = agentStatuses,
@@ -434,9 +467,9 @@ private fun WorkspaceShell(
                 blurStyle = blurStyle,
                 onHyperlinkClick = { url -> BrowserHelper.openHttps(context, url) },
                 modifier = Modifier.fillMaxSize().hazeSource(hazeState)
-                    .padding(top = with(androidx.compose.ui.platform.LocalDensity.current) { (if (headerSize.height == 0) 100.dp.toPx() else headerSize.height.toFloat()).toDp() + 12.dp }, bottom = if (state.mode == WorkspaceMode.Chat) 108.dp else 24.dp),
+                    .padding(top = if (screenFullscreen) 0.dp else with(androidx.compose.ui.platform.LocalDensity.current) { (if (headerSize.height == 0) 100.dp.toPx() else headerSize.height.toFloat()).toDp() + 12.dp }, bottom = if (screenFullscreen) 0.dp else if (state.mode == WorkspaceMode.Chat) 108.dp else 24.dp),
             )
-            FloatingWorkspaceHeader(
+            if (!screenFullscreen) FloatingWorkspaceHeader(
                 mode = state.mode,
                 hazeState = hazeState,
                 blurStyle = blurStyle,
@@ -444,7 +477,7 @@ private fun WorkspaceShell(
                 onMode = viewModel::switchMode,
                 modifier = Modifier.align(Alignment.TopCenter).onSizeChanged { headerSize = it },
             )
-            if (state.mode == WorkspaceMode.Chat && linuxState.activeDistro != null && !linuxState.useBasicShell && agentStatuses[chatState.agentId] == AgentInstallStatus.INSTALLED) {
+            if (ChatAgentUiPolicy.shouldAutoConnect(state.mode, linuxState.activeDistro != null && !linuxState.useBasicShell, agentStatuses) && agentStatuses[chatState.agentId] == AgentInstallStatus.INSTALLED) {
                 FloatingCommandDock(
                     onSubmit = { text ->
                         if (viewModel.executeLocalSlashCommand(text)) {
@@ -496,6 +529,14 @@ private fun WorkspaceShell(
             },
             mcpServers = state.mcpServers,
             onMcpServersChanged = viewModel::setMcpServers,
+            phoneTools = state.phoneTools,
+            onPhoneToolsChanged = viewModel::updatePhoneTools,
+            onTestAlert = {
+                viewModel.testPhoneAlert()
+                if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    phoneAlertPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else showPhoneToolsTestNotification(context)
+            },
             onDismiss = viewModel::dismissDestination,
         )
     }
@@ -637,6 +678,9 @@ private fun WorkspaceContent(
     linuxState: LinuxEnvironmentState,
     viewModel: WorkspaceShellViewModel,
     terminalSessions: TerminalSessionManager,
+    guiController: GuiDesktopController,
+    workspaceDirectory: File,
+    onFullscreenChanged: (Boolean) -> Unit,
     chatState: ChatAgentState,
     agentStatuses: Map<AgentId, AgentInstallStatus>,
     parallelSessionIds: List<String>,
@@ -719,6 +763,20 @@ private fun WorkspaceContent(
             onOpenParallelSession = onOpenParallelSession,
             onSendParallelPrompt = onSendParallelPrompt,
             onCloseParallelSession = onCloseParallelSession,
+        )
+    } else if (state.mode == WorkspaceMode.Screen) {
+        ScreenPreview(
+            controller = guiController,
+            workspaceDirectory = workspaceDirectory,
+            linuxInstalled = linuxState.activeDistro != null && !linuxState.useBasicShell,
+            onGoToTerminal = { viewModel.switchMode(WorkspaceMode.Terminal) },
+            onInstallDesktop = {
+                val sessionId = state.activeSessionId ?: state.sessions.firstOrNull()?.id ?: "session-1"
+                terminalSessions.restartAndSend(sessionId, "bash /workspace/.kubedroid/bin/kubedroid-gui install", autoShowKeyboard = false)
+                viewModel.switchMode(WorkspaceMode.Terminal)
+            },
+            onFullscreenChanged = onFullscreenChanged,
+            modifier = modifier,
         )
     } else {
         Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {

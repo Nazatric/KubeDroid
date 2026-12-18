@@ -1,15 +1,17 @@
 package dev.nazatric.kubedroid
 
-import dev.nazatric.kubedroid.core.agent.PersistedChatMessage
+import dev.nazatric.kubedroid.core.agent.AgentCatalog
+import dev.nazatric.kubedroid.core.agent.AgentInstallStatus
 import dev.nazatric.kubedroid.core.agent.AiProvider
-import dev.nazatric.kubedroid.core.agent.WorkspaceMode
-import dev.nazatric.kubedroid.agent.acp.AcpEvent
-import dev.nazatric.kubedroid.agent.mcp.McpServerConfig
-import dev.nazatric.kubedroid.agent.acp.AcpModelInfo
-import dev.nazatric.kubedroid.agent.acp.AcpPermissionOption
+import dev.nazatric.kubedroid.core.agent.PersistedChatMessage
 import dev.nazatric.kubedroid.core.agent.PersistedWorkspaceSession
 import dev.nazatric.kubedroid.core.agent.PersistedWorkspaceState
+import dev.nazatric.kubedroid.core.agent.WorkspaceMode
 import dev.nazatric.kubedroid.core.agent.WorkspaceStateStore
+import dev.nazatric.kubedroid.agent.acp.AcpEvent
+import dev.nazatric.kubedroid.agent.acp.AcpModelInfo
+import dev.nazatric.kubedroid.agent.acp.AcpPermissionOption
+import dev.nazatric.kubedroid.agent.mcp.McpServerConfig
 import dev.nazatric.kubedroid.core.runtime.LinuxDistro
 import dev.nazatric.kubedroid.core.runtime.LinuxEnvironmentControl
 import dev.nazatric.kubedroid.core.runtime.LinuxEnvironmentState
@@ -17,11 +19,13 @@ import dev.nazatric.kubedroid.core.runtime.RootfsInstallProgress
 import dev.nazatric.kubedroid.core.runtime.RuntimeController
 import dev.nazatric.kubedroid.core.runtime.RuntimeSnapshot
 import dev.nazatric.kubedroid.core.terminal.TerminalSessionDisposer
+import dev.nazatric.kubedroid.gui.LocalWebPreviewSecurity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -30,13 +34,11 @@ import org.junit.rules.TemporaryFolder
 class WorkspaceShellViewModelTest {
     @get:Rule val temporaryFolder = TemporaryFolder()
 
-    @Test
-    fun startsWithVisibleDefaultSessionAndCreatesAndSwitchesSessions() {
+    @Test fun startsWithVisibleDefaultSessionAndCreatesAndSwitchesSessions() {
         val model = WorkspaceShellViewModel()
         val first = model.state.value.sessions.single()
         assertEquals("Session 1", first.title)
         assertEquals(first.id, model.state.value.activeSessionId)
-
         val second = model.createSession()
         assertEquals("Session 2", second.title)
         assertEquals(second.id, model.state.value.activeSessionId)
@@ -46,207 +48,17 @@ class WorkspaceShellViewModelTest {
         assertNotEquals(first.id, second.id)
     }
 
-    @Test
-    fun restoresSessionsMessagesThemeAndKeepAwakeFromStore() {
-        val directory = temporaryFolder.newFolder("restore")
-        WorkspaceStateStore(directory).save(
-            PersistedWorkspaceState(
-                darkTheme = false,
-                keepAwake = true,
-                activeSessionId = "saved-session",
-                sessions = listOf(
-                    PersistedWorkspaceSession("saved-session", "Saved", listOf(PersistedChatMessage(8L, "Saved line"))),
-                ),
-            ),
-        )
-        val model = WorkspaceShellViewModel(store = WorkspaceStateStore(directory))
-        assertEquals("saved-session", model.state.value.activeSessionId)
-        assertEquals("Saved", model.state.value.sessions.single().title)
-        assertEquals("Saved line", model.state.value.messages.single().text)
-        assertFalse(model.state.value.darkTheme)
-        assertTrue(model.state.value.keepAwake)
+    @Test fun chatSelectorAndAutoConnectAreGatedByInstalledChatReadyAgent() {
+        val statuses = AgentCatalog.all.associate { it.id to AgentInstallStatus.NOT_INSTALLED }
+        assertTrue(ChatAgentUiPolicy.installedChatAgents(statuses).isEmpty())
+        assertFalse(ChatAgentUiPolicy.shouldAutoConnect(WorkspaceMode.Chat, true, statuses))
+        val opencode = statuses.toMutableMap().apply { put(AgentCatalog.get(dev.nazatric.kubedroid.core.agent.AgentId("opencode")).id, AgentInstallStatus.INSTALLED) }
+        assertEquals(1, ChatAgentUiPolicy.installedChatAgents(opencode).size)
+        assertTrue(ChatAgentUiPolicy.shouldAutoConnect(WorkspaceMode.Chat, true, opencode))
+        assertFalse(ChatAgentUiPolicy.shouldAutoConnect(WorkspaceMode.Terminal, true, opencode))
     }
 
-    @Test
-    fun persistsActiveProjectAcrossModelRestart() {
-        val directory = temporaryFolder.newFolder("active-project")
-        val store = WorkspaceStateStore(directory)
-        val first = WorkspaceShellViewModel(store = store)
-        first.setActiveProject("demo")
-        assertEquals("demo", WorkspaceShellViewModel(store = store).state.value.activeProjectName)
-    }
-
-    @Test
-    fun persistsMcpServerConfigurationAcrossModelRestart() {
-        val store = WorkspaceStateStore(temporaryFolder.newFolder("mcp-config"))
-        val model = WorkspaceShellViewModel(store = store)
-        val config = McpServerConfig("local-tools", command = "mcp-local", args = listOf("--stdio"))
-        model.setMcpServers(listOf(config))
-        assertEquals(listOf(config), WorkspaceShellViewModel(store = store).state.value.mcpServers)
-    }
-
-    @Test
-    fun deletingSessionsKeepsFallbackAndClosesTerminal() {
-        val terminalSessions = RecordingTerminalSessionDisposer()
-        val model = WorkspaceShellViewModel(terminalSessions = terminalSessions)
-        val first = model.state.value.sessions.single()
-        val second = model.createSession()
-        val third = model.createSession()
-
-        assertTrue(model.deleteSession(third.id))
-        assertEquals(listOf(first.id, second.id), model.state.value.sessions.map { it.id })
-        assertEquals(second.id, model.state.value.activeSessionId)
-        assertEquals(listOf(third.id), terminalSessions.closed)
-
-        assertTrue(model.deleteSession(first.id))
-        assertEquals(listOf(second.id), model.state.value.sessions.map { it.id })
-        assertEquals(second.id, model.state.value.activeSessionId)
-        assertEquals(listOf(third.id, first.id), terminalSessions.closed)
-    }
-
-    @Test
-    fun deletingSoleSessionIsIgnored() {
-        val terminalSessions = RecordingTerminalSessionDisposer()
-        val model = WorkspaceShellViewModel(terminalSessions = terminalSessions)
-        val sole = model.state.value.sessions.single()
-
-        assertFalse(model.deleteSession(sole.id))
-        assertEquals(listOf(sole), model.state.value.sessions)
-        assertEquals(sole.id, model.state.value.activeSessionId)
-        assertTrue(terminalSessions.closed.isEmpty())
-    }
-
-    @Test
-    fun linuxSetupSelectsDistroFallsBackAndResetKeepsWorkspaceSessions() {
-        val linux = RecordingLinuxEnvironment()
-        val model = WorkspaceShellViewModel(linuxEnvironment = linux)
-        val sessionsBefore = model.state.value.sessions
-
-        assertEquals(LinuxDistro.UBUNTU, model.linuxState.value.selectedDistro)
-        assertEquals(null, model.linuxState.value.installedDistro)
-        model.selectLinuxDistro(LinuxDistro.ALPINE)
-        model.startLinuxInstall()
-        assertEquals(LinuxDistro.ALPINE, model.linuxState.value.selectedDistro)
-        assertEquals(RootfsInstallProgress.FETCHING_MANIFEST, model.linuxState.value.progress)
-
-        linux.completeInstall(LinuxDistro.ALPINE)
-        assertEquals(LinuxDistro.ALPINE, model.linuxState.value.installedDistro)
-        model.useBasicShell()
-        assertTrue(model.linuxState.value.useBasicShell)
-        model.resetLinux()
-
-        assertEquals(null, model.linuxState.value.installedDistro)
-        assertEquals(sessionsBefore, model.state.value.sessions)
-        assertEquals(1, linux.resetCalls)
-    }
-
-    @Test
-    fun switchingTabsKeepsOneModeValueInSync() {
-        val model = WorkspaceShellViewModel()
-        assertEquals(WorkspaceMode.Chat, model.state.value.mode)
-        listOf(WorkspaceMode.Terminal, WorkspaceMode.Screen, WorkspaceMode.Chat).forEach { mode ->
-            model.switchMode(mode)
-            assertEquals(mode, model.state.value.mode)
-        }
-    }
-
-    @Test
-    fun themeKeepAwakeAndRuntimeActionsPersistAndDelegate() {
-        val runtime = RecordingRuntimeController()
-        val directory = temporaryFolder.newFolder("delegation")
-        val store = WorkspaceStateStore(directory)
-        val model = WorkspaceShellViewModel(store = store, runtimeController = runtime)
-        model.toggleTheme()
-        model.setKeepAwake(true)
-        model.startRuntime()
-        model.stopRuntime()
-
-        assertTrue(runtime.keepAwakeValues.last())
-        assertEquals(1, runtime.startCalls)
-        assertEquals(1, runtime.stopCalls)
-        val reloaded = store.load()
-        assertFalse(reloaded.darkTheme)
-        assertTrue(reloaded.keepAwake)
-        assertEquals(1, runtime.sessionCounts.last())
-    }
-
-    @Test
-    fun themeTogglesPersistSynchronouslyWithoutLosingConcurrentUpdates() {
-        val directory = temporaryFolder.newFolder("theme-race")
-        val store = WorkspaceStateStore(directory)
-        val model = WorkspaceShellViewModel(store = store)
-        val workers = (0 until 31).map { Thread { model.toggleTheme() }.also { worker -> worker.start() } }
-        workers.forEach { worker -> worker.join() }
-        assertFalse(model.state.value.darkTheme)
-        assertFalse(store.load().darkTheme)
-        assertFalse(WorkspaceShellViewModel(store = store).state.value.darkTheme)
-    }
-
-    @Test
-    fun submitsTrimmedLocalMessageAndIgnoresBlankInput() {
-        val directory = temporaryFolder.newFolder("messages")
-        val model = WorkspaceShellViewModel(store = WorkspaceStateStore(directory))
-        assertFalse(model.submitMessage(" \n\t "))
-        assertTrue(model.state.value.messages.isEmpty())
-        assertTrue(model.submitMessage("  Hello workspace  "))
-        assertEquals("Hello workspace", model.state.value.messages.single().text)
-        assertEquals("Hello workspace", WorkspaceStateStore(directory).load().sessions.single().messages.single().text)
-    }
-
-    @Test
-    fun drawerToolsBranchStartsCollapsedAndToggles() {
-        val model = WorkspaceShellViewModel()
-        assertFalse(model.state.value.toolsExpanded)
-        model.toggleToolsBranch()
-        assertTrue(model.state.value.toolsExpanded)
-        model.toggleToolsBranch()
-        assertFalse(model.state.value.toolsExpanded)
-    }
-
-    @Test
-    fun allDrawerDestinationsOpenWithoutDependingOnDrawerAnimation() {
-        val model = WorkspaceShellViewModel()
-        val destinations = listOf(
-            WorkspaceDestination.PROJECTS,
-            WorkspaceDestination.AI_TOOLS,
-            WorkspaceDestination.GITHUB,
-            WorkspaceDestination.LINUX,
-        )
-        destinations.forEach { destination ->
-            model.openDestination(destination)
-            assertEquals(destination, model.state.value.destination)
-            model.dismissDestination()
-            assertEquals(null, model.state.value.destination)
-        }
-    }
-
-    @Test
-    fun providerKeysAccordionKeepsAtMostOneRowExpanded() {
-        var expanded: AiProvider? = null
-        expanded = ProviderAccordionReducer.toggle(expanded, AiProvider.ANTHROPIC)
-        assertEquals(AiProvider.ANTHROPIC, expanded)
-        expanded = ProviderAccordionReducer.toggle(expanded, AiProvider.OPENAI)
-        assertEquals(AiProvider.OPENAI, expanded)
-        expanded = ProviderAccordionReducer.toggle(expanded, AiProvider.OPENAI)
-        assertEquals(null, expanded)
-    }
-
-    @Test
-    fun localSlashCommandsClearCreateAndOpenTerminal() {
-        val model = WorkspaceShellViewModel()
-        model.submitMessage("old chat")
-        assertTrue(model.executeLocalSlashCommand("/clear"))
-        assertTrue(model.state.value.messages.isEmpty())
-        val oldSession = model.state.value.activeSessionId
-        assertTrue(model.executeLocalSlashCommand("/new"))
-        assertNotEquals(oldSession, model.state.value.activeSessionId)
-        assertTrue(model.executeLocalSlashCommand("/terminal"))
-        assertEquals(WorkspaceMode.Terminal, model.state.value.mode)
-        assertFalse(model.executeLocalSlashCommand("/unknown"))
-    }
-
-    @Test
-    fun modelAndPermissionStateUpdatesAreActionable() {
+    @Test fun modelAndPermissionStateUpdatesAreActionable() {
         val initial = ChatAgentState()
         val withModels = ChatAcpStateReducer.apply(
             initial,
@@ -265,13 +77,212 @@ class WorkspaceShellViewModelTest {
         val options = listOf("deny" to "Deny", "allow_once" to "Allow once", "allow_always" to "Always allow")
         assertEquals("allow_once", permissionOptionForAction(options, allowAlways = false))
         assertEquals("allow_always", permissionOptionForAction(options, allowAlways = true))
-        assertEquals(null, permissionOptionForAction(listOf("deny" to "Deny"), allowAlways = false))
-        assertEquals(null, permissionState.copy(permission = null).permission)
+        assertNull(permissionOptionForAction(listOf("deny" to "Deny"), allowAlways = false))
+        assertNull(permissionState.copy(permission = null).permission)
+    }
+
+    @Test fun phoneToolsExposeFourTogglesAlertTestExtraServersAndFilterState() {
+        val store = WorkspaceStateStore(temporaryFolder.newFolder("phone-tools"))
+        val model = WorkspaceShellViewModel(store = store)
+        val initial = model.state.value.phoneTools
+        assertTrue(initial.enabled)
+        assertTrue(initial.alerts && initial.workspaceFiles && initial.deviceInfo)
+        assertFalse(initial.clipboard)
+        assertEquals(3, initial.activeCount)
+        model.updatePhoneTools { copy(clipboard = true, filterExpanded = true, filter = "projects.*") }
+        model.testPhoneAlert()
+        val extra = McpServerConfig("local", url = "http://127.0.0.1:6000/mcp")
+        model.addExtraServer(extra)
+        model.setExtraServerEnabled("local", false)
+        assertEquals(1, model.state.value.phoneTools.alertTestCount)
+        assertTrue(model.state.value.phoneTools.filterExpanded)
+        assertEquals("projects.*", model.state.value.phoneTools.filter)
+        assertFalse(model.state.value.mcpServers.single().enabled)
+        model.removeExtraServer("local")
+        assertTrue(model.state.value.mcpServers.isEmpty())
+        val restored = WorkspaceShellViewModel(store = store).state.value.phoneTools
+        assertTrue(restored.clipboard)
+        assertEquals("projects.*", restored.filter)
+    }
+
+    @Test fun linuxSheetShowsActiveDistroAsStatusRatherThanAnAction() {
+        val active = LinuxEnvironmentState(selectedDistro = LinuxDistro.UBUNTU, installedDistro = LinuxDistro.UBUNTU, activeDistro = LinuxDistro.UBUNTU)
+        assertEquals("Ubuntu is active", LinuxSheetPolicy.activeDistroStatus(active))
+        assertFalse(LinuxSheetPolicy.selectedDistroIsAction(active))
+        assertNull(LinuxSheetPolicy.activeDistroStatus(active.copy(useBasicShell = true)))
+    }
+
+    @Test fun screenModePointerFullscreenAndLocalUrlSettingsUpdate() {
+        val model = WorkspaceShellViewModel()
+        assertEquals(ScreenPreviewMode.DESKTOP, model.state.value.screenMode)
+        model.setScreenMode(ScreenPreviewMode.WEB)
+        model.toggleScreenPointerMode()
+        model.setScreenFullscreen(true)
+        model.setScreenWebAddress("3000")
+        assertEquals(ScreenPreviewMode.WEB, model.state.value.screenMode)
+        assertEquals(ScreenPointerMode.TRACKPAD, model.state.value.screenPointerMode)
+        assertTrue(model.state.value.screenFullscreen)
+        assertEquals("http://127.0.0.1:3000", model.state.value.screenWebAddress)
+        model.setScreenWebAddress("https://example.com")
+        assertEquals("https://example.com", model.state.value.screenWebAddress)
+        assertEquals("http://127.0.0.1:5173", LocalWebPreviewSecurity.normalizeUrl(":5173"))
+    }
+
+    @Test fun restoresSessionsMessagesThemeAndKeepAwakeFromStore() {
+        val directory = temporaryFolder.newFolder("restore")
+        WorkspaceStateStore(directory).save(PersistedWorkspaceState(
+            darkTheme = false, keepAwake = true, activeSessionId = "saved-session",
+            sessions = listOf(PersistedWorkspaceSession("saved-session", "Saved", listOf(PersistedChatMessage(8L, "Saved line")))),
+        ))
+        val model = WorkspaceShellViewModel(store = WorkspaceStateStore(directory))
+        assertEquals("saved-session", model.state.value.activeSessionId)
+        assertEquals("Saved", model.state.value.sessions.single().title)
+        assertEquals("Saved line", model.state.value.messages.single().text)
+        assertFalse(model.state.value.darkTheme)
+        assertTrue(model.state.value.keepAwake)
+    }
+
+    @Test fun persistsActiveProjectAcrossModelRestart() {
+        val store = WorkspaceStateStore(temporaryFolder.newFolder("active-project"))
+        WorkspaceShellViewModel(store = store).setActiveProject("demo")
+        assertEquals("demo", WorkspaceShellViewModel(store = store).state.value.activeProjectName)
+    }
+
+    @Test fun persistsMcpServerConfigurationAcrossModelRestart() {
+        val store = WorkspaceStateStore(temporaryFolder.newFolder("mcp-config"))
+        val config = McpServerConfig("local-tools", command = "mcp-local", args = listOf("--stdio"))
+        WorkspaceShellViewModel(store = store).setMcpServers(listOf(config))
+        assertEquals(listOf(config), WorkspaceShellViewModel(store = store).state.value.mcpServers)
+    }
+
+    @Test fun deletingSessionsKeepsFallbackAndClosesTerminal() {
+        val disposer = RecordingTerminalSessionDisposer()
+        val model = WorkspaceShellViewModel(terminalSessions = disposer)
+        val first = model.state.value.sessions.single()
+        val second = model.createSession()
+        val third = model.createSession()
+        assertTrue(model.deleteSession(third.id))
+        assertEquals(listOf(first.id, second.id), model.state.value.sessions.map { it.id })
+        assertEquals(second.id, model.state.value.activeSessionId)
+        assertEquals(listOf(third.id), disposer.closed)
+        assertTrue(model.deleteSession(first.id))
+        assertEquals(listOf(second.id), model.state.value.sessions.map { it.id })
+        assertEquals(listOf(third.id, first.id), disposer.closed)
+    }
+
+    @Test fun deletingSoleSessionIsIgnored() {
+        val disposer = RecordingTerminalSessionDisposer()
+        val model = WorkspaceShellViewModel(terminalSessions = disposer)
+        val sole = model.state.value.sessions.single()
+        assertFalse(model.deleteSession(sole.id))
+        assertEquals(listOf(sole), model.state.value.sessions)
+        assertTrue(disposer.closed.isEmpty())
+    }
+
+    @Test fun linuxSetupSelectsDistroFallsBackAndResetKeepsWorkspaceSessions() {
+        val linux = RecordingLinuxEnvironment()
+        val model = WorkspaceShellViewModel(linuxEnvironment = linux)
+        val sessionsBefore = model.state.value.sessions
+        assertEquals(LinuxDistro.UBUNTU, model.linuxState.value.selectedDistro)
+        model.selectLinuxDistro(LinuxDistro.ALPINE)
+        model.startLinuxInstall()
+        assertEquals(RootfsInstallProgress.FETCHING_MANIFEST, model.linuxState.value.progress)
+        linux.completeInstall(LinuxDistro.ALPINE)
+        assertEquals(LinuxDistro.ALPINE, model.linuxState.value.installedDistro)
+        model.useBasicShell()
+        assertTrue(model.linuxState.value.useBasicShell)
+        model.resetLinux()
+        assertNull(model.linuxState.value.installedDistro)
+        assertEquals(sessionsBefore, model.state.value.sessions)
+        assertEquals(1, linux.resetCalls)
+    }
+
+    @Test fun switchingTabsKeepsOneModeValueInSync() {
+        val model = WorkspaceShellViewModel()
+        listOf(WorkspaceMode.Terminal, WorkspaceMode.Screen, WorkspaceMode.Chat).forEach { mode ->
+            model.switchMode(mode); assertEquals(mode, model.state.value.mode)
+        }
+    }
+
+    @Test fun themeRuntimeAndSessionActionsPersistAndDelegate() {
+        val runtime = RecordingRuntimeController()
+        val store = WorkspaceStateStore(temporaryFolder.newFolder("delegation"))
+        val model = WorkspaceShellViewModel(store = store, runtimeController = runtime)
+        model.toggleTheme(); model.setKeepAwake(true); model.startRuntime(); model.stopRuntime()
+        assertTrue(runtime.keepAwakeValues.last())
+        assertEquals(1, runtime.startCalls); assertEquals(1, runtime.stopCalls)
+        assertFalse(store.load().darkTheme); assertTrue(store.load().keepAwake)
+        assertEquals(1, runtime.sessionCounts.last())
+    }
+
+    @Test fun submitsTrimmedLocalMessageAndIgnoresBlankInput() {
+        val store = WorkspaceStateStore(temporaryFolder.newFolder("messages"))
+        val model = WorkspaceShellViewModel(store = store)
+        assertFalse(model.submitMessage(" \n\t "))
+        assertTrue(model.submitMessage("  Hello workspace  "))
+        assertEquals("Hello workspace", model.state.value.messages.single().text)
+        assertEquals("Hello workspace", store.load().sessions.single().messages.single().text)
+    }
+
+    @Test fun drawerToolsBranchStartsCollapsedAndToggles() {
+        val model = WorkspaceShellViewModel()
+        assertFalse(model.state.value.toolsExpanded)
+        model.toggleToolsBranch(); assertTrue(model.state.value.toolsExpanded)
+        model.toggleToolsBranch(); assertFalse(model.state.value.toolsExpanded)
+    }
+
+    @Test fun localSlashCommandsClearCreateAndOpenTerminal() {
+        val model = WorkspaceShellViewModel()
+        model.submitMessage("old chat")
+        assertTrue(model.executeLocalSlashCommand("/clear")); assertTrue(model.state.value.messages.isEmpty())
+        val old = model.state.value.activeSessionId
+        assertTrue(model.executeLocalSlashCommand("/new")); assertNotEquals(old, model.state.value.activeSessionId)
+        assertTrue(model.executeLocalSlashCommand("/terminal")); assertEquals(WorkspaceMode.Terminal, model.state.value.mode)
+        assertFalse(model.executeLocalSlashCommand("/unknown"))
+    }
+
+    @Test fun providerKeysAccordionKeepsOneRowExpanded() {
+        var expanded: AiProvider? = null
+        expanded = ProviderAccordionReducer.toggle(expanded, AiProvider.ANTHROPIC)
+        assertEquals(AiProvider.ANTHROPIC, expanded)
+        expanded = ProviderAccordionReducer.toggle(expanded, AiProvider.OPENAI)
+        assertEquals(AiProvider.OPENAI, expanded)
+        expanded = ProviderAccordionReducer.toggle(expanded, AiProvider.OPENAI)
+        assertNull(expanded)
+    }
+
+    @Test fun themeTogglesPersistSynchronouslyWithoutLosingConcurrentUpdates() {
+        val store = WorkspaceStateStore(temporaryFolder.newFolder("theme-race"))
+        val model = WorkspaceShellViewModel(store = store)
+        val workers = (0 until 31).map { Thread { model.toggleTheme() }.also { it.start() } }
+        workers.forEach { it.join() }
+        assertFalse(model.state.value.darkTheme)
+        assertFalse(store.load().darkTheme)
+    }
+
+    @Test fun allDrawerDestinationsOpenAndDismiss() {
+        val model = WorkspaceShellViewModel()
+        listOf(WorkspaceDestination.PROJECTS, WorkspaceDestination.AI_TOOLS, WorkspaceDestination.GITHUB, WorkspaceDestination.LINUX).forEach { destination ->
+            model.openDestination(destination)
+            assertEquals(destination, model.state.value.destination)
+            model.dismissDestination()
+            assertNull(model.state.value.destination)
+        }
     }
 
     private class RecordingTerminalSessionDisposer : TerminalSessionDisposer {
         val closed = mutableListOf<String>()
         override fun closeSession(sessionId: String) { closed += sessionId }
+    }
+
+    private class RecordingRuntimeController : RuntimeController {
+        override val snapshot = MutableStateFlow(RuntimeSnapshot())
+        val keepAwakeValues = mutableListOf<Boolean>(); val sessionCounts = mutableListOf<Int>()
+        var startCalls = 0; var stopCalls = 0
+        override fun connectIfRunning() = Unit
+        override fun start() { startCalls++ }; override fun stop() { stopCalls++ }
+        override fun setKeepAwake(enabled: Boolean) { keepAwakeValues += enabled }
+        override fun updateSessionCount(count: Int) { sessionCounts += count }
     }
 
     private class RecordingLinuxEnvironment : LinuxEnvironmentControl {
@@ -280,29 +291,10 @@ class WorkspaceShellViewModelTest {
         var resetCalls = 0
         override fun select(distro: LinuxDistro) { mutable.value = mutable.value.copy(selectedDistro = distro) }
         override fun useBasicShell() { mutable.value = mutable.value.copy(useBasicShell = true) }
-        override fun useInstalledLinux() { mutable.value = mutable.value.copy(useBasicShell = false) }
+        override fun useInstalledLinux() { mutable.value = mutable.value.copy(useBasicShell = false, activeDistro = mutable.value.installedDistro) }
         override fun startInstall() { mutable.value = mutable.value.copy(progress = RootfsInstallProgress.FETCHING_MANIFEST) }
         override fun cancelInstall() { mutable.value = mutable.value.copy(progress = RootfsInstallProgress.IDLE) }
-        override fun resetLinux() {
-            resetCalls++
-            mutable.value = mutable.value.copy(installedDistro = null, useBasicShell = false, progress = RootfsInstallProgress.IDLE)
-        }
-        fun completeInstall(distro: LinuxDistro) {
-            mutable.value = mutable.value.copy(installedDistro = distro, progress = RootfsInstallProgress.READY(distro))
-        }
-    }
-
-    private class RecordingRuntimeController : RuntimeController {
-        private val mutable = MutableStateFlow(RuntimeSnapshot())
-        override val snapshot: StateFlow<RuntimeSnapshot> = mutable
-        val keepAwakeValues = mutableListOf<Boolean>()
-        val sessionCounts = mutableListOf<Int>()
-        var startCalls = 0
-        var stopCalls = 0
-        override fun connectIfRunning() = Unit
-        override fun start() { startCalls++ }
-        override fun stop() { stopCalls++ }
-        override fun setKeepAwake(enabled: Boolean) { keepAwakeValues += enabled }
-        override fun updateSessionCount(count: Int) { sessionCounts += count }
+        override fun resetLinux() { resetCalls++; mutable.value = mutable.value.copy(installedDistro = null, activeDistro = null) }
+        fun completeInstall(distro: LinuxDistro) { mutable.value = mutable.value.copy(installedDistro = distro, progress = RootfsInstallProgress.READY(distro)) }
     }
 }

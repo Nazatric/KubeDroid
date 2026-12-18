@@ -46,6 +46,28 @@ class McpProtocolTest {
         assertEquals("hello", result["result"]!!.jsonObject["structuredContent"]!!.jsonObject["text"]!!.jsonPrimitive.content)
     }
 
+    @Test fun phoneToolsAreFilteredDynamicallyAndCallbacksRunOnlyWhenEnabled() = runBlocking {
+        val root = temporaryFolder.newFolder("phone-tools")
+        val enabled = mutableSetOf("phone.alert")
+        val handler = McpWorkspaceTools.create(
+            root,
+            enabledTools = { enabled },
+            phoneTools = McpPhoneToolCallbacks(
+                alert = { kotlinx.serialization.json.JsonPrimitive("sent:$it") },
+                deviceInfo = { kotlinx.serialization.json.JsonPrimitive("device") },
+                clipboardRead = { kotlinx.serialization.json.JsonPrimitive("clipboard") },
+                clipboardCopy = { kotlinx.serialization.json.JsonPrimitive("copied:$it") },
+            ),
+        )
+        val list = Json.parseToJsonElement(handler.handle("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""")).jsonObject
+        assertEquals(listOf("phone.alert"), list["result"]!!.jsonObject["tools"]!!.jsonArray.map { it.jsonObject["name"]!!.jsonPrimitive.content })
+        val response = handler.handle("""{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"phone.alert","arguments":{"message":"done"}}}""")
+        assertEquals("sent:done", Json.parseToJsonElement(response).jsonObject["result"]!!.jsonObject["structuredContent"]!!.jsonPrimitive.content)
+        enabled.clear()
+        val hidden = Json.parseToJsonElement(handler.handle("""{"jsonrpc":"2.0","id":3,"method":"tools/list"}""")).jsonObject
+        assertTrue(hidden["result"]!!.jsonObject["tools"]!!.jsonArray.isEmpty())
+    }
+
     @Test fun configRoundTripsAndInvalidStorageIsSafe() {
         val configs = listOf(McpServerConfig("local", command = "mcp", args = listOf("--stdio"), toolAllowList = listOf("read.*")))
         assertEquals(configs, McpServerConfigCodec.decode(McpServerConfigCodec.encode(configs)))

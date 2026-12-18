@@ -15,6 +15,7 @@ object LinuxRuntimeScriptsSynchronizer {
         if (!profileDirectory.exists() && !profileDirectory.mkdirs()) error("Could not prepare Linux profile")
         writeExecutable(File(binaryDirectory, SETUP_TOOLS), LinuxSetupScripts.setupToolsScript(distro))
         writeExecutable(File(binaryDirectory, AGENT_WRAPPER), LinuxSetupScripts.agentWrapperScript())
+        writeExecutable(File(binaryDirectory, GUI_HELPER), LinuxSetupScripts.guiScript(distro))
         writeExecutable(File(binaryDirectory, MCP_STDIO_BRIDGE), MCP_STDIO_BRIDGE_SCRIPT)
         writeExecutable(File(profileDirectory, PROFILE_SCRIPT), PROFILE_TEXT)
         return true
@@ -27,6 +28,7 @@ object LinuxRuntimeScriptsSynchronizer {
         val bin = File(workspaceDirectory, ".kubedroid/bin")
         if (!bin.exists() && !bin.mkdirs()) error("Could not prepare workspace commands")
         writeExecutable(File(bin, AGENT_WRAPPER), LinuxSetupScripts.agentWrapperScript())
+        writeExecutable(File(bin, GUI_HELPER), LinuxSetupScripts.guiScript(distro))
         writeExecutable(File(bin, SETUP_TOOLS), LinuxSetupScripts.setupToolsScript(distro))
         writeExecutable(File(bin, MCP_STDIO_BRIDGE), MCP_STDIO_BRIDGE_SCRIPT)
         return true
@@ -45,11 +47,16 @@ object LinuxRuntimeScriptsSynchronizer {
         } finally {
             temporary.delete()
         }
-        check(target.setExecutable(true, false) || target.canExecute()) { "Could not enable Linux command" }
+        target.setReadable(false, false)
+        target.setWritable(false, false)
+        target.setExecutable(false, false)
+        val permissionsSet = target.setReadable(true, false) && target.setWritable(true, true) && target.setExecutable(true, false)
+        check(permissionsSet || target.canExecute()) { "Could not enable Linux command" }
     }
 
     private const val SETUP_TOOLS = "kubedroid-setup-tools"
     private const val AGENT_WRAPPER = "kubedroid-agent"
+    private const val GUI_HELPER = "kubedroid-gui"
     private const val MCP_STDIO_BRIDGE = "kubedroid-mcp-stdio"
     private const val PROFILE_SCRIPT = "kubedroid.sh"
     private val MCP_STDIO_BRIDGE_SCRIPT = """#!/usr/bin/env python3

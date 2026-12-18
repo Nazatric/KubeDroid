@@ -75,6 +75,9 @@ fun AiToolsSheet(
     onRunCommand: (String) -> Unit,
     mcpServers: List<McpServerConfig> = emptyList(),
     onMcpServersChanged: (List<McpServerConfig>) -> Unit = {},
+    phoneTools: PhoneToolsPreferences = PhoneToolsPreferences(),
+    onPhoneToolsChanged: (PhoneToolsPreferences.() -> PhoneToolsPreferences) -> Unit = {},
+    onTestAlert: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     var tab by remember { mutableStateOf(AiToolsTab.AGENTS) }
@@ -113,7 +116,7 @@ fun AiToolsSheet(
                 when (tab) {
                     AiToolsTab.AGENTS -> if (linuxReady) AgentList(agentStatuses, onRunCommand, agentManager) else AgentSetup(onOpenTerminal)
                     AiToolsTab.KEYS -> ProviderList(vault)
-                    AiToolsTab.PLUGINS -> McpPluginList(mcpServers, onMcpServersChanged)
+                    AiToolsTab.PLUGINS -> McpPluginList(mcpServers, onMcpServersChanged, phoneTools, onPhoneToolsChanged, onTestAlert)
                 }
             }
         }
