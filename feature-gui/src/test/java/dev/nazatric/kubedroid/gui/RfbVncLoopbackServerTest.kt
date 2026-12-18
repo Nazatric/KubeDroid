@@ -13,7 +13,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RfbVncLoopbackServerTest {
-    @Test fun authenticatesDecodesFrameAndSendsPointerAndKeyEvents() = runBlocking {
+    @Test fun authenticatesDecodesFrameAndSendsPointerAndKeyEvents(): Unit = runBlocking {
         val listener = ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))
         val serverFailure = AtomicReference<Throwable?>()
         val receivedEvents = AtomicReference(false)
@@ -47,6 +47,7 @@ class RfbVncLoopbackServerTest {
             server.join(2_000)
         }
         serverFailure.get()?.let { throw AssertionError("Fake RFB server failed", it) }
+        Unit
     }
 
     @Test fun rejectsNonLoopbackHostsBeforeConnecting() = runBlocking {
