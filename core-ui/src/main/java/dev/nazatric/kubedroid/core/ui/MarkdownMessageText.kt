@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -60,7 +59,7 @@ fun MarkdownMessageText(markdown: String, modifier: Modifier = Modifier) {
                 is MarkdownBlock.BulletList -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     block.items.forEach { item ->
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
-                            Box(Modifier.padding(top = 9.dp).size(5.dp).clip(CircleShape).background(colors.textMuted))
+                            Text("–", Modifier.padding(top = 1.dp), color = colors.textMuted, style = MaterialTheme.typography.bodyLarge)
                             Text(inlineMarkdown(item, colors), color = colors.textPrimary, style = MaterialTheme.typography.bodyLarge)
                         }
                     }

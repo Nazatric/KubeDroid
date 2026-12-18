@@ -41,8 +41,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -691,9 +689,9 @@ private fun FloatingCommandDock(
             color = colors.surface,
             shape = WorkspaceShapes.panel,
         ) {
-            Column(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState())) {
-                if (filtered.isEmpty()) Text("No matching commands", Modifier.padding(16.dp), color = colors.textMuted)
-                filtered.forEach { command ->
+            LazyColumn(Modifier.heightIn(max = 240.dp)) {
+                if (filtered.isEmpty()) item { Text("No matching commands", Modifier.padding(16.dp), color = colors.textMuted) }
+                items(filtered, key = { it.name }) { command ->
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 48.dp).tactileClickable {
                             if (command in localCommands) {

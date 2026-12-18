@@ -1,6 +1,5 @@
 package dev.nazatric.kubedroid
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,7 +34,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -291,7 +289,6 @@ private fun ProviderKeyRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(provider.displayName, Modifier.weight(1f), color = colors.textPrimary, style = MaterialTheme.typography.titleSmall)
-            Box(Modifier.size(8.dp).clip(androidx.compose.foundation.shape.CircleShape).background(statusColor))
             Text(statusLabel, color = statusColor, style = MaterialTheme.typography.labelSmall)
             WorkspaceIconView(WorkspaceIcons.CaretDown, if (expanded) "Collapse ${provider.displayName}" else "Expand ${provider.displayName}", Modifier.rotate(rotation), size = 18.dp)
         }
