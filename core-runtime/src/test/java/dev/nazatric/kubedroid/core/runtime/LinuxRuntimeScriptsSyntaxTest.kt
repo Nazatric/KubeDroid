@@ -57,7 +57,7 @@ class LinuxRuntimeScriptsSyntaxTest {
         assertTrue(gui.contains("start_daemon /tmp/kubedroid-x11vnc.log"))
         assertTrue(gui.contains("\"${'$'}@\" </dev/null >\"${'$'}log\" 2>&1 &"))
         assertTrue(gui.contains("x11vnc -storepasswd"))
-        assertTrue(gui.contains("test -s /tmp/kubedroid-gui.passwd"))
+        assertTrue(gui.contains("[ ! -s /tmp/kubedroid-gui.passwd ]"))
         assertTrue(gui.contains("mkdir -p /tmp/.X11-unix"))
         assertTrue(gui.contains("chmod 1777 /tmp/.X11-unix"))
         listOf("-noshm", "-noxrecord", "-noxfixes", "-noxdamage", "-xkb", "-forever", "-shared", "-localhost", "-wait 10", "-defer 10").forEach { assertTrue(gui.contains(it)) }
