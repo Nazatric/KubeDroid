@@ -90,10 +90,13 @@ class AcpClientSessionAndReconnectTest {
     @Test fun unexpectedExitRetriesWithCappedBackoffThenShowsReconnectError() = runTest {
         val transports = mutableListOf<FakeTransport>()
         val waits = mutableListOf<Long>()
+        var attempts = 0
         val supervisor = AcpBridgeSupervisor(
             scope = backgroundScope,
             transportFactory = AcpTransportFactory { _, _ ->
-                FakeTransport(answerHandshake = transports.isEmpty()).also(transports::add)
+                attempts++
+                if (attempts == 1) FakeTransport().also(transports::add)
+                else error("Agent process could not be started")
             },
             backoff = listOf(1_000, 2_000, 4_000),
             pause = { waits += it },
@@ -104,7 +107,8 @@ class AcpClientSessionAndReconnectTest {
         runCurrent()
         advanceUntilIdle()
         assertEquals(listOf(1_000L, 2_000L, 4_000L), waits)
-        assertEquals(4, transports.size)
+        assertEquals(4, attempts)
+        assertEquals(1, transports.size)
         assertEquals(AcpConnectionState.ERROR("Connection lost"), supervisor.state.value)
         supervisor.close()
     }
