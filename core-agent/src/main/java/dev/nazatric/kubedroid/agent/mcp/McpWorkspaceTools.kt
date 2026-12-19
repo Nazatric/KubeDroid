@@ -72,7 +72,11 @@ object McpWorkspaceTools {
                     "phone.clipboard_read" -> phoneTools?.clipboardRead?.invoke() ?: error("Clipboard is off")
                     "phone.clipboard_copy" -> phoneTools?.clipboardCopy(args.requiredString("text")) ?: error("Clipboard is off")
                     "desktop.status" -> phoneTools?.desktopStatus?.invoke() ?: error("Desktop control is off")
-                    "desktop.open_app" -> phoneTools?.desktopOpenApp(args.requiredString("app")) ?: error("Desktop control is off")
+                    "desktop.open_app" -> {
+                        val app = args.requiredString("app")
+                        require(app in SUPPORTED_DESKTOP_APPS) { "Choose terminal, browser, or files" }
+                        phoneTools?.desktopOpenApp(app) ?: error("Desktop control is off")
+                    }
                     "desktop.stop" -> phoneTools?.desktopStop?.invoke() ?: error("Desktop control is off")
                     else -> error("Unknown tool")
                 }
@@ -106,4 +110,5 @@ object McpWorkspaceTools {
         this[key]?.let { (it as? JsonPrimitive)?.content } ?: ""
 
     private val DEFAULT_WORKSPACE_TOOLS = setOf("projects.list", "projects.files", "projects.read")
+    private val SUPPORTED_DESKTOP_APPS = setOf("terminal", "browser", "files")
 }
