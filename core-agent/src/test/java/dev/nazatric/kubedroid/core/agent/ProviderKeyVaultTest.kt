@@ -30,6 +30,16 @@ class ProviderKeyVaultTest {
         assertEquals("sk-secret-1234", vault.environment()["OPENAI_API_KEY"])
     }
 
+    @Test fun providerEnvironmentIncludesExpectedCliAliasesAndBaseUrls() {
+        val vault = ProviderKeyVault(MemoryStore(), TestCipher())
+        vault.set(AiProvider.GEMINI, "gem-secret", "https://generativelanguage.example.test")
+        val env = vault.environment()
+        assertEquals("gem-secret", env["GEMINI_API_KEY"])
+        assertEquals("gem-secret", env["GOOGLE_API_KEY"])
+        assertEquals("https://generativelanguage.example.test", env["GEMINI_BASE_URL"])
+        assertEquals("https://generativelanguage.example.test", env["GOOGLE_API_BASE_URL"])
+    }
+
     @Test fun encryptedRecordCanBeLoadedByANewVaultInstance() {
         val store = MemoryStore()
         ProviderKeyVault(store, TestCipher()).set(AiProvider.ANTHROPIC, "anthropic-secret")

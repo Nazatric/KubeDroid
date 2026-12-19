@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 /** ACP stdio subprocess launched inside the selected Linux rootfs and workspace bind. */
 class AcpProcessTransport private constructor(
     private val process: Process,
-    private val redact: (String) -> String,
+    private val redactText: (String) -> String,
 ) : AcpTransport {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val incoming = Channel<String>(Channel.BUFFERED)
@@ -54,7 +54,7 @@ class AcpProcessTransport private constructor(
                 process.errorStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
                     lines.forEach { line -> synchronized(diagnostics) {
                         if (diagnostics.size == STDERR_LINES) diagnostics.removeFirst()
-                        diagnostics.addLast(redact(line).take(MAX_DIAGNOSTIC_CHARS))
+                        diagnostics.addLast(redactText(line).take(MAX_DIAGNOSTIC_CHARS))
                     } }
                 }
             }
@@ -66,6 +66,8 @@ class AcpProcessTransport private constructor(
     }
 
     override fun stderrTail(maxLines: Int): List<String> = synchronized(diagnostics) { diagnostics.toList().takeLast(maxLines.coerceAtLeast(0)) }
+
+    override fun redact(value: String): String = redactText(value)
 
     fun diagnosticTail(): List<String> = stderrTail(STDERR_LINES)
 

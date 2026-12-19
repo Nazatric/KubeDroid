@@ -62,7 +62,7 @@ class AcpJsonRpcCodec(
         } else AcpInboundFrame.IgnoredNonJsonLine(rawLine)
     }
 
-    fun encodeInitialize(id: Long, clientName: String = "KubeDroid", clientVersion: String = "0.11.2-alpha"): String =
+    fun encodeInitialize(id: Long, clientName: String = "KubeDroid", clientVersion: String = "0.11.3-alpha"): String =
         encodeRequest(
             id,
             "initialize",
@@ -112,11 +112,32 @@ class AcpJsonRpcCodec(
         },
     )
 
-    fun redactedRequestShape(frame: String): String {
-        val root = runCatching { json.parseToJsonElement(frame).jsonObject }.getOrNull() ?: return "<invalid JSON-RPC frame>"
-        val method = root.string("method") ?: "unknown"
-        val params = root["params"] ?: JsonObject(emptyMap())
-        return "$method params=${encodeRaw(redactElement(params))}"
+    fun redactedRequestShape(frame: String): String = redactedFrameSummary(frame)
+
+    /** Redacted method plus a bounded payload shape for the in-app ACP trace. */
+    fun redactedFrameSummary(frame: String, maxCharacters: Int = 320): String {
+        val limit = maxCharacters.coerceAtLeast(0)
+        val root = runCatching { json.parseToJsonElement(frame).jsonObject }.getOrNull()
+            ?: return "<non-JSON frame>".take(limit)
+        val method = root.string("method") ?: if (root.containsKey("error")) "response.error" else "response"
+        val params = root["params"] ?: root["result"] ?: root["error"] ?: JsonObject(emptyMap())
+        val summary = "$method ${encodeRaw(payloadShape(params))}"
+        return summary.take(limit)
+    }
+
+    private fun payloadShape(element: JsonElement): JsonElement = when (element) {
+        is JsonObject -> buildJsonObject {
+            element.entries.take(20).forEach { (key, value) ->
+                val safeKey = if (key.contains(Regex("(?i)(password|token|secret|api.?key|authorization)"))) "[redacted-key]" else key.take(48)
+                put(safeKey, payloadShape(value))
+            }
+        }
+        is JsonArray -> JsonArray(element.take(4).map(::payloadShape))
+        is JsonPrimitive -> when {
+            element.isString -> JsonPrimitive(if (element.contentOrNull in setOf("agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan", "current_mode_update", "config_option_update", "available_commands_update")) element.content else "[text]")
+            else -> element
+        }
+        else -> element
     }
 
     fun redactedJson(element: JsonElement): String = encodeRaw(redactElement(element))
@@ -237,26 +258,46 @@ class AcpJsonRpcCodec(
         )
     }
 
+    fun parsePromptResultText(result: JsonElement?): String? = (result as? JsonObject)?.chunkText()
+
+    fun parsePromptStopReason(result: JsonElement?): String =
+        (result as? JsonObject)?.string("stopReason") ?: "completed"
+
     fun parseSessionUpdate(params: JsonObject?, fallbackSessionId: String? = null): List<AcpEvent> {
         params ?: return emptyList()
         val sessionId = params.string("sessionId") ?: fallbackSessionId ?: ""
-        val update = (params["update"] as? JsonObject)?.get("sessionUpdate")?.jsonPrimitive?.contentOrNull
-            ?: params.string("sessionUpdate")
-            ?: params.string("type")
+        val nested = params["update"] as? JsonObject
+        val topLevel = params["sessionUpdate"] as? JsonObject
+        val updatePayload = nested ?: topLevel ?: params
+        val updateValue = nested?.get("sessionUpdate") ?: topLevel?.get("sessionUpdate") ?: params["sessionUpdate"] ?: params["type"]
+        val update = (updateValue as? JsonPrimitive)?.contentOrNull
+            ?: updatePayload.string("type")
             ?: return emptyList()
-        val payload = (params["update"] as? JsonObject) ?: params
         return when (update) {
-            "agent_message_chunk" -> payload.textFrom("content")?.let { listOf(AcpEvent.TextChunk(sessionId, it)) }.orEmpty()
-            "agent_thought_chunk" -> payload.textFrom("content")?.let { listOf(AcpEvent.ThoughtChunk(sessionId, it)) }.orEmpty()
-            "tool_call", "tool_call_update" -> parseToolCall(payload)?.let { listOf(AcpEvent.ToolCallUpdated(sessionId, it)) }.orEmpty()
-            "plan" -> listOf(AcpEvent.PlanUpdated(sessionId, payload.array("entries").mapNotNull { item ->
+            "agent_message_chunk" -> updatePayload.chunkText()?.let { listOf(AcpEvent.TextChunk(sessionId, it)) }.orEmpty()
+            "agent_thought_chunk" -> updatePayload.chunkText()?.let { listOf(AcpEvent.ThoughtChunk(sessionId, it)) }.orEmpty()
+            "tool_call", "tool_call_update" -> parseToolCall(updatePayload)?.let { listOf(AcpEvent.ToolCallUpdated(sessionId, it)) }.orEmpty()
+            "plan" -> listOf(AcpEvent.PlanUpdated(sessionId, updatePayload.array("entries").mapNotNull { item ->
                 val entry = item as? JsonObject ?: return@mapNotNull null
                 AcpPlanEntry(entry.string("content") ?: entry.string("title") ?: "", entry.string("status"))
             }))
-            "available_commands_update" -> listOf(AcpEvent.CommandsUpdated(sessionId, payload.array("availableCommands").mapNotNull { item ->
+            "available_commands_update" -> listOf(AcpEvent.CommandsUpdated(sessionId, updatePayload.array("availableCommands").mapNotNull { item ->
                 val command = item as? JsonObject ?: return@mapNotNull null
                 command.string("name")?.let { AcpSlashCommand(it, command.string("description")) }
             }))
+            "current_mode_update" -> listOf(AcpEvent.CurrentModeUpdated(sessionId, updatePayload.string("currentModeId") ?: updatePayload.string("modeId")))
+            "config_option_update" -> {
+                val entries = (updatePayload["configOptions"] as? JsonArray)
+                    ?: (updatePayload["configOption"] as? JsonArray)
+                    ?: JsonArray(listOfNotNull(updatePayload["configOption"] as? JsonObject))
+                listOf(AcpEvent.ConfigOptionsUpdated(sessionId, entries.mapNotNull { item ->
+                    val option = item as? JsonObject ?: return@mapNotNull null
+                    val id = option.string("id") ?: option.string("configId") ?: return@mapNotNull null
+                    val sensitive = id.contains(Regex("(?i)(password|token|secret|key|authorization)")) ||
+                        option.string("name")?.contains(Regex("(?i)(password|token|secret|key|authorization)")) == true
+                    AcpConfigOption(id, option.string("name"), if (sensitive) JsonPrimitive("[redacted]") else option["currentValue"])
+                }))
+            }
             else -> emptyList()
         }
     }
@@ -309,13 +350,18 @@ class AcpJsonRpcCodec(
     private fun JsonObject.string(key: String): String? = this[key]?.jsonPrimitive?.contentOrNull
     private fun JsonObject.int(key: String): Int? = this[key]?.jsonPrimitive?.intOrNull
     private fun JsonObject.array(key: String): JsonArray = this[key] as? JsonArray ?: JsonArray(emptyList())
-    private fun JsonObject.textFrom(key: String): String? {
-        val value = this[key] ?: return null
-        return when (value) {
-            is JsonPrimitive -> value.contentOrNull
-            is JsonObject -> value.string("text") ?: value.string("content")
+    private fun JsonObject.chunkText(): String? {
+        val content = this["content"]
+        val fromContent = when (content) {
+            is JsonPrimitive -> content.contentOrNull
+            is JsonObject -> content.string("text") ?: content.string("delta") ?: content.string("content")
+            is JsonArray -> content.mapNotNull { item ->
+                val block = item as? JsonObject ?: return@mapNotNull (item as? JsonPrimitive)?.contentOrNull
+                block.string("text") ?: block.string("delta")
+            }.joinToString("")
             else -> null
         }
+        return fromContent?.takeIf(String::isNotEmpty) ?: string("text") ?: string("delta")
     }
 
     private fun JsonElement.asRpcIdString(): String = when (this) {

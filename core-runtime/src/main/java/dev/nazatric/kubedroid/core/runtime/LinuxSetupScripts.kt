@@ -126,19 +126,24 @@ echo "Done! Node ${'$'}(node -v) & git are ready.""""
 
     private val UBUNTU_GUI_SCRIPT = """#!/bin/sh
 set -eu
+export DISPLAY=:1
 ACTION="${'$'}{1:-status}"
+PIDS=/tmp/kubedroid-gui.pids
+PASSFILE=/tmp/kubedroid-gui.passwd
 stop_session() {
-  if [ -f /tmp/kubedroid-gui.pids ]; then
-    read -r xpid fpid vpid port < /tmp/kubedroid-gui.pids
-    for pid in "${'$'}xpid" "${'$'}fpid" "${'$'}vpid"; do case "${'$'}pid" in ''|*[!0-9]*) ;; *) kill "${'$'}pid" 2>/dev/null || true ;; esac; done
+  if [ -f "${'$'}PIDS" ]; then
+    xpid=; fpid=; tpid=; vpid=; port=
+    read -r xpid fpid tpid vpid port < "${'$'}PIDS" || true
+    for pid in "${'$'}xpid" "${'$'}fpid" "${'$'}tpid" "${'$'}vpid"; do case "${'$'}pid" in ''|-|*[!0-9]*) ;; *) kill "${'$'}pid" 2>/dev/null || true ;; esac; done
+    for pid in "${'$'}xpid" "${'$'}fpid" "${'$'}tpid" "${'$'}vpid"; do case "${'$'}pid" in ''|-|*[!0-9]*) ;; *) i=0; while kill -0 "${'$'}pid" 2>/dev/null && [ "${'$'}i" -lt 20 ]; do sleep 0.1; i=${'$'}((i + 1)); done; if kill -0 "${'$'}pid" 2>/dev/null; then kill -KILL "${'$'}pid" 2>/dev/null || true; fi ;; esac; done
   fi
-  i=0; while [ -S /tmp/.X11-unix/X1 ] && [ "${'$'}i" -lt 30 ]; do sleep 0.1; i=${'$'}((i + 1)); done
-  rm -f /tmp/kubedroid-gui.pids /tmp/kubedroid-gui.passwd /tmp/.X1-lock /tmp/.X11-unix/X1
+  rm -f "${'$'}PIDS" "${'$'}PASSFILE" /tmp/.X1-lock /tmp/.X11-unix/X1
 }
 print_failure_logs() {
-  for log in /tmp/kubedroid-xvfb.log /tmp/kubedroid-x11vnc.log; do
+  for log in /tmp/kubedroid-xvnc.log /tmp/kubedroid-xvfb.log /tmp/kubedroid-fluxbox.log /tmp/kubedroid-xterm.log /tmp/kubedroid-x11vnc.log; do
+    [ -f "${'$'}log" ] || continue
     echo "--- Last 12 lines: ${'$'}log ---" >&2
-    if [ -f "${'$'}log" ]; then tail -n 12 "${'$'}log" >&2; else echo '(log not created)' >&2; fi
+    tail -n 12 "${'$'}log" >&2 || true
   done
 }
 start_daemon() {
@@ -147,19 +152,20 @@ start_daemon() {
   else "${'$'}@" </dev/null >"${'$'}log" 2>&1 & fi
   printf '%s' "${'$'}!"
 }
+valid_pid() { case "${'$'}1" in ''|-|*[!0-9]*) return 1 ;; *) return 0 ;; esac; }
 case "${'$'}ACTION" in
   install)
     export DEBIAN_FRONTEND=noninteractive
     echo 'Preparing desktop packages...'
     dpkg --configure -a || true
     apt-get update
-    apt-get install -y --no-install-recommends xvfb x11vnc fluxbox xterm x11-utils procps
+    apt-get install -y --no-install-recommends tigervnc-standalone-server xvfb x11vnc fluxbox xterm x11-utils procps
     echo 'Done! Desktop is ready.' ;;
   status)
-    if command -v Xvfb >/dev/null 2>&1 && command -v x11vnc >/dev/null 2>&1 && command -v fluxbox >/dev/null 2>&1; then echo INSTALLED; else echo NOT_INSTALLED; fi
-    if [ -f /tmp/kubedroid-gui.pids ]; then
-      read -r xpid fpid vpid port < /tmp/kubedroid-gui.pids
-      if kill -0 "${'$'}xpid" 2>/dev/null; then echo "RUNNING ${'$'}port"; else echo STOPPED; fi
+    if command -v fluxbox >/dev/null 2>&1 && command -v xterm >/dev/null 2>&1 && { command -v Xvnc >/dev/null 2>&1 || command -v Xtigervnc >/dev/null 2>&1 || { command -v Xvfb >/dev/null 2>&1 && command -v x11vnc >/dev/null 2>&1; }; }; then echo INSTALLED; else echo NOT_INSTALLED; fi
+    if [ -f "${'$'}PIDS" ]; then
+      read -r xpid fpid tpid vpid port < "${'$'}PIDS" || { echo STOPPED; exit 0; }
+      if valid_pid "${'$'}xpid" && valid_pid "${'$'}fpid" && valid_pid "${'$'}tpid" && kill -0 "${'$'}xpid" 2>/dev/null && kill -0 "${'$'}fpid" 2>/dev/null && kill -0 "${'$'}tpid" 2>/dev/null && { ! valid_pid "${'$'}vpid" || kill -0 "${'$'}vpid" 2>/dev/null; }; then echo "RUNNING ${'$'}port"; else echo STOPPED; fi
     else echo STOPPED; fi ;;
   start)
     W="${'$'}{2:-}"; H="${'$'}{3:-}"; PORT="${'$'}{4:-}"
@@ -169,38 +175,54 @@ case "${'$'}ACTION" in
     [ "${'$'}W" -ge 480 ] && [ "${'$'}W" -le 1920 ] && [ "${'$'}H" -ge 480 ] && [ "${'$'}H" -le 1920 ] && [ "${'$'}PORT" -ge 5901 ] && [ "${'$'}PORT" -le 5999 ] || { echo 'Size or port is outside the allowed range' >&2; exit 2; }
     [ -n "${'$'}{KUBEDROID_VNC_PASS:-}" ] || { echo 'VNC password is required' >&2; exit 2; }
     stop_session
-    command -v Xvfb >/dev/null && command -v x11vnc >/dev/null && command -v fluxbox >/dev/null || { echo 'Install desktop packages first' >&2; exit 1; }
-    if ! x11vnc -storepasswd "${'$'}KUBEDROID_VNC_PASS" /tmp/kubedroid-gui.passwd; then
-      echo 'Could not create the VNC password file.' >&2
-      unset KUBEDROID_VNC_PASS
-      exit 1
-    fi
-    if [ ! -s /tmp/kubedroid-gui.passwd ]; then
-      echo 'The VNC password file is empty.' >&2
-      unset KUBEDROID_VNC_PASS
-      exit 1
-    fi
-    chmod 0600 /tmp/kubedroid-gui.passwd
+    command -v fluxbox >/dev/null && command -v xterm >/dev/null || { echo 'Install desktop packages first' >&2; exit 1; }
+    if ! command -v Xvnc >/dev/null 2>&1 && ! command -v Xtigervnc >/dev/null 2>&1 && { ! command -v Xvfb >/dev/null 2>&1 || ! command -v x11vnc >/dev/null 2>&1; }; then echo 'Install a VNC X server or Xvfb and x11vnc first' >&2; exit 1; fi
+    if ! x11vnc -storepasswd "${'$'}KUBEDROID_VNC_PASS" "${'$'}PASSFILE" >/dev/null 2>&1; then echo 'Could not create the VNC password file.' >&2; unset KUBEDROID_VNC_PASS; exit 1; fi
+    [ -s "${'$'}PASSFILE" ] || { echo 'The VNC password file is empty.' >&2; unset KUBEDROID_VNC_PASS; exit 1; }
+    chmod 0600 "${'$'}PASSFILE"
     unset KUBEDROID_VNC_PASS
     mkdir -p /tmp/.X11-unix
     chmod 1777 /tmp/.X11-unix
-    XPID="${'$'}(start_daemon /tmp/kubedroid-xvfb.log Xvfb :1 -screen 0 "${'$'}{W}x${'$'}{H}x24" -nolisten tcp -noreset -ac)"
-    i=0; while [ ! -S /tmp/.X11-unix/X1 ] && [ "${'$'}i" -lt 50 ]; do
-      if ! kill -0 "${'$'}XPID" 2>/dev/null; then break; fi
-      sleep 0.1; i=${'$'}((i + 1))
-    done
+    XPID=-; FPID=-; TPID=-; VPID=-
+    XVNC=$(command -v Xvnc || command -v Xtigervnc || true)
+    if [ -n "${'$'}XVNC" ]; then
+      XPID="${'$'}(start_daemon /tmp/kubedroid-xvnc.log "${'$'}XVNC" :1 -geometry "${'$'}{W}x${'$'}{H}" -depth 24 -localhost -nolisten tcp -rfbport "${'$'}PORT" -rfbauth "${'$'}PASSFILE" -SecurityTypes VncAuth -AlwaysShared)"
+    else
+      XPID="${'$'}(start_daemon /tmp/kubedroid-xvfb.log Xvfb :1 -screen 0 "${'$'}{W}x${'$'}{H}x24" -nolisten tcp -noreset -ac)"
+    fi
+    printf '%s %s %s %s %s\n' "${'$'}XPID" "${'$'}FPID" "${'$'}TPID" "${'$'}VPID" "${'$'}PORT" > "${'$'}PIDS"
+    i=0; while [ ! -S /tmp/.X11-unix/X1 ] && [ "${'$'}i" -lt 60 ]; do if ! kill -0 "${'$'}XPID" 2>/dev/null; then break; fi; sleep 0.1; i=${'$'}((i + 1)); done
     if [ ! -S /tmp/.X11-unix/X1 ] || ! kill -0 "${'$'}XPID" 2>/dev/null; then print_failure_logs; stop_session; exit 1; fi
     FPID="${'$'}(start_daemon /tmp/kubedroid-fluxbox.log env DISPLAY=:1 fluxbox)"
-    VPID="${'$'}(start_daemon /tmp/kubedroid-x11vnc.log x11vnc -display :1 -noshm -noxrecord -noxfixes -noxdamage -xkb -forever -shared -localhost -rfbport "${'$'}PORT" -rfbauth /tmp/kubedroid-gui.passwd -wait 10 -defer 10)"
-    printf '%s %s %s %s\n' "${'$'}XPID" "${'$'}FPID" "${'$'}VPID" "${'$'}PORT" > /tmp/kubedroid-gui.pids
+    TPID="${'$'}(start_daemon /tmp/kubedroid-xterm.log env DISPLAY=:1 xterm -geometry 110x32+16+16 -title KubeDroid -e /bin/sh -lc 'cd /workspace 2>/dev/null || cd /root; exec /bin/sh')"
+    if [ -z "${'$'}XVNC" ]; then VPID="${'$'}(start_daemon /tmp/kubedroid-x11vnc.log x11vnc -display :1 -noshm -noxrecord -noxfixes -noxdamage -xkb -forever -shared -localhost -rfbport "${'$'}PORT" -rfbauth "${'$'}PASSFILE" -wait 10 -defer 10)"; fi
+    printf '%s %s %s %s %s\n' "${'$'}XPID" "${'$'}FPID" "${'$'}TPID" "${'$'}VPID" "${'$'}PORT" > "${'$'}PIDS"
     i=0; while [ "${'$'}i" -lt 100 ]; do
-      if ! kill -0 "${'$'}VPID" 2>/dev/null; then break; fi
-      if (echo >/dev/tcp/127.0.0.1/"${'$'}PORT") >/dev/null 2>&1; then echo "READY ${'$'}PORT"; exit 0; fi
+      if ! kill -0 "${'$'}XPID" 2>/dev/null || ! kill -0 "${'$'}FPID" 2>/dev/null || ! kill -0 "${'$'}TPID" 2>/dev/null || { valid_pid "${'$'}VPID" && ! kill -0 "${'$'}VPID" 2>/dev/null; }; then break; fi
+      if bash -c "</dev/tcp/127.0.0.1/${'$'}PORT" >/dev/null 2>&1; then echo "READY ${'$'}PORT"; exit 0; fi
       sleep 0.1; i=${'$'}((i + 1))
     done
     print_failure_logs
     stop_session
     exit 1 ;;
+  app)
+    APP="${'$'}{2:-}"
+    [ -f "${'$'}PIDS" ] || { echo 'Start the desktop first' >&2; exit 1; }
+    read -r xpid fpid tpid vpid port < "${'$'}PIDS" || { echo 'Desktop is not running' >&2; exit 1; }
+    valid_pid "${'$'}xpid" && valid_pid "${'$'}fpid" && kill -0 "${'$'}xpid" 2>/dev/null && kill -0 "${'$'}fpid" 2>/dev/null || { echo 'Desktop is not running' >&2; exit 1; }
+    case "${'$'}APP" in
+      terminal) BINARY=$(command -v xterm || true) ;;
+      browser)
+        BINARY=
+        for candidate in chromium chromium-browser firefox; do if command -v "${'$'}candidate" >/dev/null 2>&1; then BINARY=$(command -v "${'$'}candidate"); break; fi; done ;;
+      files)
+        BINARY=
+        for candidate in thunar pcmanfm nautilus; do if command -v "${'$'}candidate" >/dev/null 2>&1; then BINARY=$(command -v "${'$'}candidate"); break; fi; done ;;
+      *) echo 'Choose terminal, browser, or files.' >&2; exit 2 ;;
+    esac
+    [ -n "${'$'}BINARY" ] || { echo "No ${'$'}APP app is installed" >&2; exit 1; }
+    start_daemon "/tmp/kubedroid-gui-app-${'$'}APP.log" env DISPLAY=:1 "${'$'}BINARY" >/dev/null
+    echo "OPENED ${'$'}APP" ;;
   stop) stop_session; echo STOPPED ;;
   ports)
     EXCLUDE="${'$'}{2:-}"
@@ -211,6 +233,10 @@ esac
 
     private val ALPINE_GUI_SCRIPT = UBUNTU_GUI_SCRIPT
         .replace("apt-get update", "apk update")
-        .replace("apt-get install -y --no-install-recommends xvfb x11vnc fluxbox xterm x11-utils procps", "apk add --no-cache bash xvfb x11vnc fluxbox xterm xdpyinfo procps")
+        .replace(
+            "apt-get install -y --no-install-recommends tigervnc-standalone-server xvfb x11vnc fluxbox xterm x11-utils procps",
+            "apk add --no-cache xvfb x11vnc fluxbox xterm xdpyinfo procps\napk add --no-cache tigervnc || echo 'TigerVNC server unavailable; using Xvfb fallback'",
+        )
         .replace("dpkg --configure -a || true", ":")
+
 }

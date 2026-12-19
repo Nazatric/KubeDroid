@@ -17,6 +17,7 @@ import dev.nazatric.kubedroid.core.runtime.AcpWorkspaceFsHandler
 import dev.nazatric.kubedroid.core.runtime.AcpProcessTransport
 import dev.nazatric.kubedroid.core.runtime.LinuxEnvironmentController
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -70,6 +71,9 @@ internal data class ChatAgentState(
     val availableModels: List<AcpModelInfo> = emptyList(),
     val currentModelId: String? = null,
     val commands: List<AcpSlashCommand> = emptyList(),
+    val availableModes: List<dev.nazatric.kubedroid.agent.acp.AcpModeInfo> = emptyList(),
+    val currentModeId: String? = null,
+    val configOptions: List<dev.nazatric.kubedroid.agent.acp.AcpConfigOption> = emptyList(),
 )
 
 /** Bridges the compact chat surface to the real stdio ACP process. */
@@ -87,6 +91,9 @@ internal class ChatAcpController(
     private var promptJob: Job? = null
     private var eventJob: Job? = null
     private var pendingPrompt: String? = null
+    private var pendingHandoffContext: String? = null
+    private var projectInstructions: String? = null
+    private var projectInstructionsDirectory: String? = null
     private var nextId = initialMessages.maxOfOrNull { it.id }?.plus(1L) ?: 1L
     private val supervisorPool = dev.nazatric.kubedroid.agent.acp.AcpSessionPool<AcpBridgeSupervisor>()
     private val supervisor = supervisorPool.add("primary") { createSupervisor(activeDirectory()) }
@@ -126,7 +133,8 @@ internal class ChatAcpController(
     }
 
     fun select(agentId: AgentId) {
-        if (!AcpAgentSpec.forAgent(agentId).supportsAcp) return
+        if (!AcpAgentSpec.forAgent(agentId).supportsAcp || agentId == mutableState.value.agentId) return
+        pendingHandoffContext = ChatConversationHandoff.build(mutableState.value.messages)?.let(vault::redact)
         supervisor.disconnect()
         mutableState.value = mutableState.value.copy(
             agentId = agentId,
@@ -137,6 +145,9 @@ internal class ChatAcpController(
             availableModels = emptyList(),
             currentModelId = null,
             commands = emptyList(),
+            availableModes = emptyList(),
+            currentModeId = null,
+            configOptions = emptyList(),
         )
     }
 
@@ -165,7 +176,22 @@ internal class ChatAcpController(
     }
 
     fun setModel(modelId: String) {
-        scope.launch(Dispatchers.IO) { runCatching { supervisor.setModel(modelId) } }
+        scope.launch(Dispatchers.IO) {
+            try {
+                if (!supervisor.setModel(modelId)) {
+                    mutableState.value = mutableState.value.copy(errorMessage = "This agent cannot change models in the current session.")
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                mutableState.value = mutableState.value.copy(errorMessage = failure.message ?: "Could not switch models")
+            }
+        }
+    }
+
+    fun setProjectInstructions(projectDirectory: File, instructions: String?) {
+        projectInstructionsDirectory = projectDirectory.canonicalPath
+        projectInstructions = instructions?.trim()?.takeIf(String::isNotBlank)?.let(vault::redact)?.take(64 * 1024)
     }
 
     fun clear() { mutableState.value = mutableState.value.copy(messages = emptyList(), errorMessage = null, technicalDetail = null) }
@@ -227,15 +253,42 @@ internal class ChatAcpController(
     private fun sendReadyPrompt(text: String) {
         val current = mutableState.value
         mutableState.value = current.copy(messages = current.messages + ChatLine(nextId++, text, assistant = false), errorMessage = null, technicalDetail = null)
+        val handoff = pendingHandoffContext
+        val instructions = projectInstructions?.takeIf {
+            runCatching { projectInstructionsDirectory == activeDirectory().canonicalPath }.getOrDefault(false)
+        }
+        pendingHandoffContext = null
+        val contextPrefix = listOfNotNull(
+            instructions?.let { "Project instructions from AGENTS.md:\n$it" },
+            handoff,
+        ).joinToString("\n\n")
+        val wireText = if (contextPrefix.isBlank()) text else "$contextPrefix\n\nNew user request:\n$text"
         promptJob?.cancel()
         promptJob = scope.launch {
-            runCatching { supervisor.sendPrompt(text) }
-                .onFailure { failure -> mutableState.value = mutableState.value.copy(errorMessage = failure.message ?: "The agent could not finish that message", technicalDetail = failure.message?.let(vault::redact)?.take(500)) }
+            try {
+                supervisor.sendPrompt(wireText)
+            } catch (cancelled: CancellationException) {
+                if (handoff != null) pendingHandoffContext = handoff
+                throw cancelled
+            } catch (failure: Exception) {
+                if (handoff != null) pendingHandoffContext = handoff
+                if (mutableState.value.errorMessage == null) {
+                    mutableState.value = mutableState.value.copy(
+                        errorMessage = "The agent could not finish that message",
+                        technicalDetail = failure.message?.let(vault::redact)?.take(3_500),
+                    )
+                }
+            }
         }
     }
 
     private fun handleEvent(event: AcpEvent) {
-        val safeEvent = if (event is AcpEvent.ErrorOccurred) event.copy(technicalDetail = event.technicalDetail?.let(vault::redact)?.take(3_500)) else event
+        val safeEvent = when (event) {
+            is AcpEvent.ErrorOccurred -> event.copy(technicalDetail = event.technicalDetail?.let(vault::redact)?.take(3_500))
+            is AcpEvent.EmptyTurn -> event.copy(details = vault.redact(event.details).take(3_500))
+            is AcpEvent.TurnFailed -> event.copy(details = vault.redact(event.details).take(3_500))
+            else -> event
+        }
         val update = ChatAcpStateReducer.apply(mutableState.value, safeEvent, nextId)
         mutableState.value = update.state
         nextId = update.nextMessageId

@@ -47,7 +47,7 @@ class McpProtocolHandler(
                 "initialize" -> response(id, buildJsonObject {
                     put("protocolVersion", "2024-11-05")
                     put("capabilities", buildJsonObject { put("tools", buildJsonObject { }) })
-                    put("serverInfo", buildJsonObject { put("name", "KubeDroid"); put("version", "0.11.2-alpha") })
+                    put("serverInfo", buildJsonObject { put("name", "KubeDroid"); put("version", "0.11.3-alpha") })
                 })
                 "notifications/initialized" -> ""
                 "ping" -> response(id, buildJsonObject { })

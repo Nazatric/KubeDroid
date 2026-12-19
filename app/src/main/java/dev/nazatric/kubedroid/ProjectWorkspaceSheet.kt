@@ -68,6 +68,7 @@ fun ProjectWorkspaceSheet(
     commandRunner: LinuxCommandRunner,
     activeProject: String?,
     onProjectSelected: (String?) -> Unit,
+    onInjectInstructions: (File, String) -> Unit = { _, _ -> },
     onExport: (File) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -77,6 +78,10 @@ fun ProjectWorkspaceSheet(
     var projects by remember { mutableStateOf(workspace.projects()) }
     var selected by remember(activeProject) { mutableStateOf(activeProject?.let(workspace::project)) }
     var files by remember(selected?.name) { mutableStateOf(selected?.let { workspace.files(it.name) }.orEmpty()) }
+    val agentInstructions = remember(selected?.name) {
+        selected?.let { runCatching { workspace.readAgentInstructions(it.name) }.getOrNull() }
+    }
+    var viewingInstructions by remember(selected?.name) { mutableStateOf(false) }
     var newProjectName by remember { mutableStateOf("") }
     var cloneUrl by remember { mutableStateOf("") }
     var gitOutput by remember { mutableStateOf<String?>(null) }
@@ -202,6 +207,31 @@ fun ProjectWorkspaceSheet(
                     Text(selected!!.name, Modifier.weight(1f), color = colors.textPrimary, style = MaterialTheme.typography.titleMedium)
                     TextButton(onClick = { onExport(selected!!.directory) }) { Text("Export") }
                 }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = colors.surfaceLow,
+                    shape = WorkspaceShapes.composer,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.borderSubtle),
+                ) {
+                    Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Project memory", color = colors.textPrimary, style = MaterialTheme.typography.labelLarge)
+                                Text(if (agentInstructions == null) "No root AGENTS.md" else "AGENTS.md is available to the agent", color = colors.textMuted, style = MaterialTheme.typography.bodySmall)
+                            }
+                            TextButton(
+                                enabled = !agentInstructions.isNullOrBlank(),
+                                onClick = { viewingInstructions = true },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) { Text("View") }
+                            TextButton(
+                                enabled = !agentInstructions.isNullOrBlank(),
+                                onClick = { agentInstructions?.let { instructions -> selected?.let { project -> onInjectInstructions(project.directory, instructions) } } },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) { Text("Use in chat") }
+                        }
+                    }
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         value = commandText,
@@ -278,6 +308,14 @@ fun ProjectWorkspaceSheet(
                     TextButton(enabled = !gitWorking && selected!!.isGitRepository, onClick = { runGit { git.push(selected!!.directory, tokenStore.read()) } }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Push") }
                 }
                 if (selected!!.isGitRepository) {
+                    TextButton(
+                        enabled = !gitWorking,
+                        onClick = { runGit { git.checkpoint(selected!!.directory, "Before further edits") } },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) { Text("Save non-destructive checkpoint") }
+                    Text("Tracked changes only; the working files stay in place.", color = colors.textMuted, style = MaterialTheme.typography.bodySmall)
+                }
+                if (selected!!.isGitRepository) {
                     Text("Worktrees", color = colors.textSecondary, style = MaterialTheme.typography.labelLarge)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(worktreeName, { worktreeName = it.take(48) }, Modifier.weight(1f), label = { Text("Name") }, singleLine = true, shape = WorkspaceShapes.composer)
@@ -343,6 +381,31 @@ fun ProjectWorkspaceSheet(
                 )
             }
         }
+        }
+    }
+    if (viewingInstructions && agentInstructions != null) {
+        Dialog(
+            onDismissRequest = { viewingInstructions = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            Surface(Modifier.fillMaxSize(), color = colors.canvas) {
+                Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 18.dp, vertical = 10.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("${selected?.name ?: "Project"} · AGENTS.md", Modifier.weight(1f), color = colors.textPrimary, style = MaterialTheme.typography.titleMedium)
+                        TextButton(onClick = { viewingInstructions = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Close") }
+                    }
+                    LazyColumn(Modifier.weight(1f)) {
+                        item {
+                            Text(
+                                agentInstructions,
+                                Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                                color = colors.textSecondary,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
     diffReview?.let { diff -> DiffReviewScreen(diff) { diffReview = null } }

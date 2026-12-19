@@ -198,6 +198,23 @@ fun ScreenPreview(
                         onKey = { down, key -> client?.key(down, key) },
                     )
                     Row(
+                        Modifier.fillMaxWidth().padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        listOf("terminal" to "Terminal", "browser" to "Browser", "files" to "Files").forEach { (app, label) ->
+                            TextButton(
+                                onClick = {
+                                    scope.launch {
+                                        val (ok, output) = controller.launchQuickApp(app)
+                                        error = if (ok) null else output.ifBlank { "Could not open $label" }
+                                    }
+                                },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            ) { Text(label, maxLines = 1, softWrap = false) }
+                        }
+                    }
+                    Row(
                         Modifier.fillMaxWidth().navigationBarsPadding().padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),

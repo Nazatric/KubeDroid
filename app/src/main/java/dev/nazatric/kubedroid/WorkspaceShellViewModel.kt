@@ -44,6 +44,17 @@ internal object LinuxSheetPolicy {
         state.installedDistro != state.selectedDistro || state.activeDistro != state.selectedDistro || state.useBasicShell
 }
 
+internal object WorkspaceInteractionPolicy {
+    fun shouldShowInstallToolsOffer(linuxReady: Boolean, setupRunning: Boolean, hasDevTools: Boolean?, dismissed: Boolean): Boolean =
+        linuxReady && !setupRunning && hasDevTools == false && !dismissed
+
+    fun shouldDismissKeyboard(mode: WorkspaceMode, drawerOpen: Boolean, destination: WorkspaceDestination?): Boolean =
+        mode != WorkspaceMode.Chat || drawerOpen || destination != null
+
+    fun shouldPromptForRuntimeSwitch(state: LinuxEnvironmentState, targetBasicShell: Boolean): Boolean =
+        if (targetBasicShell) !state.useBasicShell else state.useBasicShell || state.activeDistro != state.selectedDistro
+}
+
 internal object ChatAgentUiPolicy {
     fun beginConnecting(state: ChatAgentState): ChatAgentState = state.copy(
         connection = dev.nazatric.kubedroid.agent.acp.AcpConnectionState.CONNECTING,

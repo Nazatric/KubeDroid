@@ -44,6 +44,7 @@ class LinuxRuntimeScriptsSyntaxTest {
         val alpine = LinuxSetupScripts.setupToolsScript(LinuxDistro.ALPINE)
         val agent = LinuxSetupScripts.agentWrapperScript()
         val gui = LinuxSetupScripts.guiScript(LinuxDistro.UBUNTU)
+        val alpineGui = LinuxSetupScripts.guiScript(LinuxDistro.ALPINE)
         assertTrue(ubuntu.contains("Downloading Node.js"))
         assertTrue(ubuntu.contains("--progress-bar"))
         assertTrue(ubuntu.contains("Done! Node ${'$'}(node -v) & git are ready."))
@@ -52,12 +53,18 @@ class LinuxRuntimeScriptsSyntaxTest {
         assertTrue(agent.contains("export DISPLAY=:1"))
         assertTrue(agent.contains("export NODE_OPTIONS=--dns-result-order=ipv4first"))
         assertTrue(agent.contains("/tmp/kubedroid-agent-install.lock"))
+        assertTrue(gui.contains("tigervnc-standalone-server"))
+        assertTrue(gui.contains("start_daemon /tmp/kubedroid-xvnc.log"))
         assertTrue(gui.contains("start_daemon /tmp/kubedroid-xvfb.log"))
         assertTrue(gui.contains("start_daemon /tmp/kubedroid-fluxbox.log"))
+        assertTrue(gui.contains("start_daemon /tmp/kubedroid-xterm.log"))
         assertTrue(gui.contains("start_daemon /tmp/kubedroid-x11vnc.log"))
+        assertTrue(gui.contains("-localhost -nolisten tcp -rfbport"))
+        assertTrue(gui.contains("APP=\"${'$'}{2:-}\""))
+        assertTrue(gui.contains("OPENED ${'$'}APP"))
         assertTrue(gui.contains("\"${'$'}@\" </dev/null >\"${'$'}log\" 2>&1 &"))
         assertTrue(gui.contains("x11vnc -storepasswd"))
-        assertTrue(gui.contains("[ ! -s /tmp/kubedroid-gui.passwd ]"))
+        assertTrue(gui.contains("[ -s \"${'$'}PASSFILE\" ]"))
         assertTrue(gui.contains("mkdir -p /tmp/.X11-unix"))
         assertTrue(gui.contains("chmod 1777 /tmp/.X11-unix"))
         listOf("-noshm", "-noxrecord", "-noxfixes", "-noxdamage", "-xkb", "-forever", "-shared", "-localhost", "-wait 10", "-defer 10").forEach { assertTrue(gui.contains(it)) }
@@ -66,6 +73,8 @@ class LinuxRuntimeScriptsSyntaxTest {
         assertTrue(gui.contains("print_failure_logs"))
         assertTrue(gui.contains("tail -n 12 \"${'$'}log\""))
         assertTrue(gui.contains("Done! Desktop is ready."))
+        assertTrue(alpineGui.contains("TigerVNC server unavailable; using Xvfb fallback"))
+        assertTrue(alpineGui.contains("apk add --no-cache xvfb x11vnc fluxbox xterm xdpyinfo procps"))
     }
 
     @Test fun setupToolsExitsQuicklyWhenRequiredToolsAlreadyWork() {

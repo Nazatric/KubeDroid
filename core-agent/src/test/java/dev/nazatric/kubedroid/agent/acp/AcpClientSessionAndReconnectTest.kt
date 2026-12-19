@@ -22,6 +22,9 @@ class AcpClientSessionAndReconnectTest {
     private class FakeTransport(
         private val answerHandshake: Boolean = true,
         private val modelSwitchSupported: Boolean = true,
+        private val emitPromptText: Boolean = true,
+        private val failPrompt: Boolean = false,
+        private val promptStopReason: String = "end_turn",
     ) : AcpTransport {
         private val incoming = Channel<String>(Channel.UNLIMITED)
         override val incomingLines = incoming.receiveAsFlow()
@@ -40,9 +43,15 @@ class AcpClientSessionAndReconnectTest {
                 "session/set_model" -> if (modelSwitchSupported) incoming.send("""{"jsonrpc":"2.0","id":$id,"result":{}}""")
                     else incoming.send("""{"jsonrpc":"2.0","id":$id,"error":{"code":-32601,"message":"Method not found"}}""")
                 "session/prompt" -> {
-                    incoming.send("""{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hello"}}}}""")
-                    incoming.send("""{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-1","update":{"sessionUpdate":"tool_call","toolCallId":"tool-1","title":"Read files","status":"in_progress"}}}""")
-                    incoming.send("""{"jsonrpc":"2.0","id":$id,"result":{"stopReason":"end_turn"}}""")
+                    if (failPrompt) {
+                        incoming.send("""{"jsonrpc":"2.0","id":$id,"error":{"code":-32000,"message":"provider failed"}}""")
+                        return
+                    }
+                    if (emitPromptText) {
+                        incoming.send("""{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hello"}}}}""")
+                        incoming.send("""{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-1","update":{"sessionUpdate":"tool_call","toolCallId":"tool-1","title":"Read files","status":"in_progress"}}}""")
+                    }
+                    incoming.send("""{"jsonrpc":"2.0","id":$id,"result":{"stopReason":"$promptStopReason"}}""")
                 }
             }
         }
@@ -75,6 +84,34 @@ class AcpClientSessionAndReconnectTest {
         session.closeManually()
     }
 
+    @Test fun promptWithNoAssistantTextEmitsVisibleEmptyTurnAndFailureIsSurfaced() = runTest {
+        val emptySession = AcpClientSession(FakeTransport(emitPromptText = false), backgroundScope)
+        val emptyEvents = Channel<AcpEvent>(Channel.UNLIMITED)
+        backgroundScope.launch { emptySession.events.collect { emptyEvents.send(it) } }
+        emptySession.connect("/workspace")
+        emptySession.sendPrompt("Say nothing")
+        val received = mutableListOf<AcpEvent>()
+        withTimeout(1_000) { while (received.none { it is AcpEvent.TurnCompleted }) received += emptyEvents.receive() }
+        assertTrue(received.any { it is AcpEvent.EmptyTurn })
+        emptySession.closeManually()
+
+        val failedSession = AcpClientSession(FakeTransport(failPrompt = true), backgroundScope)
+        val failures = Channel<AcpEvent.TurnFailed>(Channel.UNLIMITED)
+        backgroundScope.launch { failedSession.events.collect { if (it is AcpEvent.TurnFailed) failures.send(it) } }
+        failedSession.connect("/workspace")
+        runCatching { failedSession.sendPrompt("Cause an error") }
+        assertTrue(failures.receive().details.contains("provider failed"))
+        failedSession.closeManually()
+
+        val stopReasonSession = AcpClientSession(FakeTransport(emitPromptText = false, promptStopReason = "error"), backgroundScope)
+        val stopReasonFailures = Channel<AcpEvent.TurnFailed>(Channel.UNLIMITED)
+        backgroundScope.launch { stopReasonSession.events.collect { if (it is AcpEvent.TurnFailed) stopReasonFailures.send(it) } }
+        stopReasonSession.connect("/workspace")
+        stopReasonSession.sendPrompt("Trigger a provider error")
+        assertTrue(stopReasonFailures.receive().details.contains("stop reason: error"))
+        stopReasonSession.closeManually()
+    }
+
     @Test fun permissionRequestsRoundTripWithOriginalJsonRpcId() = runTest {
         val transport = FakeTransport()
         val session = AcpClientSession(transport, backgroundScope)
@@ -98,6 +135,7 @@ class AcpClientSessionAndReconnectTest {
         val description = supported.connect("/workspace")
         assertEquals(listOf(AcpModelInfo("model-1", "Model One")), description.availableModels)
         assertTrue(supported.setModel("model-1"))
+        assertTrue(supported.state.value == AcpConnectionState.READY)
         assertTrue(supportedTransport.sent.any { it.contains("session/set_model") && it.contains("model-1") })
         assertTrue(!supported.setModel("unknown-model"))
         supported.closeManually()

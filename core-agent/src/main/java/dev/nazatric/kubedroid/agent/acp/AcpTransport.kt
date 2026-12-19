@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.Flow
 interface AcpTransport : AutoCloseable {
     val incomingLines: Flow<String>
     fun stderrTail(maxLines: Int = 8): List<String> = emptyList()
+    fun redact(value: String): String = value
     suspend fun sendLine(line: String)
     override fun close()
 }
