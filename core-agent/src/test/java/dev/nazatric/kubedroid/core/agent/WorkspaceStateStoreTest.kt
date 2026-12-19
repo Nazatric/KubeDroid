@@ -19,6 +19,7 @@ class WorkspaceStateStoreTest {
             keepAwake = true,
             activeSessionId = "second",
             activeProjectName = "Demo project",
+            phoneTools = PersistedPhoneToolsSettings(desktopControl = true, filter = "desktop.*"),
             sessions = listOf(
                 PersistedWorkspaceSession("first", "Session 1", listOf(PersistedChatMessage(1L, "Earlier note"))),
                 PersistedWorkspaceSession("second", "Session 2", listOf(PersistedChatMessage(2L, "Saved message"))),

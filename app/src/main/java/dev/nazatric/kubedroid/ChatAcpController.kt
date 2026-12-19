@@ -85,6 +85,7 @@ internal class ChatAcpController(
     private val activeDirectory: () -> File,
     initialMessages: List<WorkspaceMessage> = emptyList(),
     private val mcpServers: () -> List<dev.nazatric.kubedroid.agent.mcp.McpServerConfig> = { emptyList() },
+    private val liveDesktopContext: suspend () -> String = { "" },
 ) {
     private val mutableState = MutableStateFlow(ChatAgentState(messages = initialMessages.map { it.toChatLine() }))
     val state: StateFlow<ChatAgentState> = mutableState.asStateFlow()
@@ -258,14 +259,22 @@ internal class ChatAcpController(
             runCatching { projectInstructionsDirectory == activeDirectory().canonicalPath }.getOrDefault(false)
         }
         pendingHandoffContext = null
-        val contextPrefix = listOfNotNull(
-            instructions?.let { "Project instructions from AGENTS.md:\n$it" },
-            handoff,
-        ).joinToString("\n\n")
-        val wireText = if (contextPrefix.isBlank()) text else "$contextPrefix\n\nNew user request:\n$text"
         promptJob?.cancel()
         promptJob = scope.launch {
             try {
+                val desktopContext = try {
+                    liveDesktopContext().take(1_000)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    "Live desktop status could not be checked. Do not claim it is running."
+                }
+                val contextPrefix = listOfNotNull(
+                    instructions?.let { "Project instructions from AGENTS.md:\n$it" },
+                    handoff,
+                    desktopContext.takeIf(String::isNotBlank),
+                ).joinToString("\n\n")
+                val wireText = if (contextPrefix.isBlank()) text else "$contextPrefix\n\nNew user request:\n$text"
                 supervisor.sendPrompt(wireText)
             } catch (cancelled: CancellationException) {
                 if (handoff != null) pendingHandoffContext = handoff

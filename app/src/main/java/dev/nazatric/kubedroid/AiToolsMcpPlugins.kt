@@ -66,6 +66,7 @@ internal fun McpPluginList(
         Triple("Workspace files", "Read and list project files", WorkspaceIcons.FolderSimple),
         Triple("Device info", "Android version and battery", WorkspaceIcons.Monitor),
         Triple("Clipboard", "Read and copy text", WorkspaceIcons.Copy),
+        Triple("Desktop control", "Check and open Linux apps", WorkspaceIcons.Monitor),
     )
     LazyColumn(
         Modifier.fillMaxSize().imePadding().padding(horizontal = 20.dp, vertical = 10.dp),
@@ -84,7 +85,8 @@ internal fun McpPluginList(
                     "Alerts" -> phoneTools.alerts
                     "Workspace files" -> phoneTools.workspaceFiles
                     "Device info" -> phoneTools.deviceInfo
-                    else -> phoneTools.clipboard
+                    "Clipboard" -> phoneTools.clipboard
+                    else -> phoneTools.desktopControl
                 }
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(top = 8.dp, bottom = 8.dp),
@@ -103,7 +105,8 @@ internal fun McpPluginList(
                                 "Alerts" -> copy(alerts = value)
                                 "Workspace files" -> copy(workspaceFiles = value)
                                 "Device info" -> copy(deviceInfo = value)
-                                else -> copy(clipboard = value)
+                                "Clipboard" -> copy(clipboard = value)
+                                else -> copy(desktopControl = value)
                             }
                         }
                     })

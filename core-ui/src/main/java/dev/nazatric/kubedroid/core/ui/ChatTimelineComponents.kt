@@ -67,7 +67,7 @@ fun AssistantTimelineTurn(turn: AssistantTurn, modifier: Modifier = Modifier) {
 @Composable
 private fun ThinkingBlock(id: String, thoughtText: String, thinking: Boolean) {
     val colors = WorkspaceThemeColors
-    var expanded by remember(id) { mutableStateOf(false) }
+    var expanded by remember(id) { mutableStateOf(thinking) }
     val rotation by animateFloatAsState(if (expanded) 180f else 0f, label = "thoughtChevron")
     Column {
         Row(

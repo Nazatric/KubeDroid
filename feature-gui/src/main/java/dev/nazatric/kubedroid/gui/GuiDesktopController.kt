@@ -110,10 +110,15 @@ class GuiDesktopController(
     /** Starts one time when the Desktop view is first opened during this controller's lifetime. */
     suspend fun startOnDesktopEntry(width: Int, height: Int): Result<RfbVncClient>? {
         if (screenEntryChecked || userStopped) return null
-        screenEntryChecked = true
         val current = status()
-        if (!current.installed || current.running) return null
-        return start(width, height)
+        if (!current.installed || (current.running && client != null)) return null
+        screenEntryChecked = true
+        return try {
+            start(width, height)
+        } catch (cancelled: CancellationException) {
+            screenEntryChecked = false
+            throw cancelled
+        }
     }
 
     fun markStoppedByUser() {
@@ -145,7 +150,13 @@ class GuiDesktopController(
             append("bash /workspace/.kubedroid/bin/kubedroid-gui ports")
             excludePort?.let { append(' '); append(it) }
         }
-        val (ok, output) = runCommand(command, emptyMap())
+        val (ok, output) = try {
+            runCommand(command, emptyMap())
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return@withContext emptyList<Int>()
+        }
         if (!ok) return@withContext emptyList<Int>()
         output.lineSequence().mapNotNull { line -> line.toIntOrNull() }
             .filter { port -> port in 1..65_535 }
@@ -156,9 +167,20 @@ class GuiDesktopController(
 
     fun currentClient(): RfbVncClient? = client
 
+    fun agentContext(status: GuiDesktopStatus? = knownStatus): String = when {
+        status?.running == true ->
+            "KubeDroid reports the Linux desktop running. Use desktop.status to verify its current state and desktop.open_app only for terminal, browser, or files."
+        status?.installed == true ->
+            "KubeDroid reports the Linux desktop installed but not running. Use desktop.status before saying it is open."
+        status?.installed == false ->
+            "KubeDroid reports desktop packages are not installed. Do not claim Linux apps are open."
+        else ->
+            "Linux desktop status has not been checked yet. Use desktop.status before describing the live desktop."
+    }
+
     override fun close() {
         client?.close(); client = null
-        cleanupScope.launch { runCommand("bash /workspace/.kubedroid/bin/kubedroid-gui stop", emptyMap()) }
+        cleanupScope.launch { runCatching { runCommand("bash /workspace/.kubedroid/bin/kubedroid-gui stop", emptyMap()) } }
     }
 
     private fun randomPassword(): String {

@@ -3,6 +3,7 @@ package dev.nazatric.kubedroid.gui
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.widget.TextView
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceError
 import android.webkit.WebResourceResponse
@@ -61,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -107,7 +109,7 @@ fun ScreenPreview(
     workspaceDirectory: File,
     linuxInstalled: Boolean,
     onGoToTerminal: () -> Unit,
-    onInstallDesktop: () -> Unit,
+    onInstallDesktop: suspend () -> Pair<Boolean, String>,
     onFullscreenChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -145,32 +147,15 @@ fun ScreenPreview(
         }
     }
     LaunchedEffect(fullscreen) { onFullscreenChanged(fullscreen) }
-    LaunchedEffect(mode, status.installed, status.running) {
-        if (mode == PreviewMode.DESKTOP && status.installed && !status.running) {
-            busy = true
-            startJob = scope.launch {
-                try {
-                    val result = controller.startOnDesktopEntry(if (portrait) 768 else 1280, if (portrait) 1024 else 720)
-                    result?.onFailure {
-                        error = it.message ?: "Desktop could not start. Try again."
-                        startDetails = controller.lastStartLog()
-                    }
-                    status = controller.status()
-                } finally {
-                    busy = false
-                }
-            }
-        }
-    }
     Column(
         modifier.fillMaxSize().imePadding()
             .padding(horizontal = if (fullscreen) 0.dp else 16.dp),
     ) {
-        if (!fullscreen) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!fullscreen) Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 listOf(PreviewMode.DESKTOP to "Desktop", PreviewMode.WEB to "Web").forEach { (entry, label) ->
                     Surface(
-                        Modifier.weight(1f).heightIn(min = 48.dp).tactileClickable { mode = entry },
+                        Modifier.weight(1f).height(48.dp).tactileClickable { mode = entry },
                         color = if (mode == entry) colors.accent else colors.surfaceLow,
                         shape = WorkspaceShapes.pill,
                     ) { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(label, color = if (mode == entry) colors.onAccent else colors.textPrimary, maxLines = 1, softWrap = false) } }
@@ -188,7 +173,24 @@ fun ScreenPreview(
                 val connectionState by (client?.state ?: remember { kotlinx.coroutines.flow.MutableStateFlow<GuiConnectionState>(GuiConnectionState.DISCONNECTED) }).collectAsState()
                 val frame by (client?.frameState ?: remember { kotlinx.coroutines.flow.MutableStateFlow(GuiFrameSnapshot()) }).collectAsState()
                 if (!linuxInstalled) CalmState("Set up Linux first", "The desktop runs inside Linux.", "Go to Terminal", onGoToTerminal)
-                else if (!status.installed) CalmState("Set up Desktop", "View Linux apps right here.", "Install", onInstallDesktop)
+                else if (!status.installed && busy) CalmLoading("Installing desktop packages...", Modifier.fillMaxWidth().weight(1f))
+                else if (!status.installed) CalmState("Set up Desktop", "View Linux apps right here.", "Install") {
+                    busy = true
+                    error = null
+                    scope.launch {
+                        try {
+                            val result = onInstallDesktop()
+                            if (!result.first) error = result.second.ifBlank { "Could not install desktop packages." }
+                            refreshKey++
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            error = failure.message ?: "Could not install desktop packages."
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }
                 else if (status.running && connectionState == GuiConnectionState.CONNECTED && frame.width > 0) {
                     DesktopCanvas(
                         frame = frame,
@@ -232,7 +234,17 @@ fun ScreenPreview(
                         }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Save") }
                         TextButton(onClick = {
                             controller.markStoppedByUser()
-                            scope.launch { controller.stop(); status = controller.status() }
+                            scope.launch {
+                                try {
+                                    controller.stop()
+                                    status = controller.status()
+                                    error = null
+                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                    throw cancelled
+                                } catch (failure: Exception) {
+                                    error = failure.message ?: "Could not stop desktop. Try again."
+                                }
+                            }
                         }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Stop") }
                     }
                     error?.let { Text(it, color = colors.textSecondary, modifier = Modifier.padding(bottom = 6.dp)) }
@@ -278,7 +290,7 @@ fun ScreenPreview(
                         Text("Choose a screen size.", Modifier.padding(top = 8.dp), color = colors.textSecondary)
                         Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(true to "Portrait", false to "Landscape").forEach { (isPortrait, label) ->
-                                Surface(Modifier.heightIn(min = 48.dp).tactileClickable { portrait = isPortrait }, color = if (portrait == isPortrait) colors.accent else colors.surfaceLow, shape = WorkspaceShapes.pill) {
+                                Surface(Modifier.height(48.dp).tactileClickable { portrait = isPortrait }, color = if (portrait == isPortrait) colors.accent else colors.surfaceLow, shape = WorkspaceShapes.pill) {
                                     Box(Modifier.fillMaxSize().padding(horizontal = 12.dp), contentAlignment = Alignment.Center) { Text(label, color = if (portrait == isPortrait) colors.onAccent else colors.textPrimary, maxLines = 1, softWrap = false) }
                                 }
                             }
@@ -318,7 +330,12 @@ fun ScreenPreview(
                     }
                     item {
                         OutlinedButton(
-                            onClick = { LocalWebPreviewSecurity.normalizeUrl(webAddress)?.let { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) } },
+                            onClick = {
+                                LocalWebPreviewSecurity.normalizeUrl(webAddress)?.let { safe ->
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safe))) }
+                                        .onFailure { webError = true }
+                                }
+                            },
                             modifier = Modifier.heightIn(min = 48.dp),
                         ) { Text("Open in browser", maxLines = 1, softWrap = false) }
                     }
@@ -335,15 +352,19 @@ fun ScreenPreview(
                 }
                 if (externalUrl != null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("This link is outside localhost.", Modifier.weight(1f), color = colors.textSecondary)
-                    TextButton(onClick = { externalUrl?.let { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) }; externalUrl = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Open in browser") }
+                    TextButton(onClick = {
+                        externalUrl?.let { url -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.onFailure { webError = true } }
+                        externalUrl = null
+                    }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Open in browser") }
                 }
                 if (webError) CalmState("Nothing on ${webAddress.substringAfterLast(':').substringBefore('/')}", "Start a web server in Terminal, then retry.", "Retry") {
                     loadedWebAddress = LocalWebPreviewSecurity.normalizeUrl(webAddress); webError = false
                 }
                 else if (loadedWebAddress != null) {
-                    AndroidView(
+                    AndroidView<android.view.View>(
                         modifier = Modifier.fillMaxSize().clip(WorkspaceShapes.panel),
-                        factory = { viewContext -> WebView(viewContext).apply {
+                        factory = { viewContext ->
+                            try { WebView(viewContext).apply {
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             settings.allowFileAccess = false
@@ -367,13 +388,27 @@ fun ScreenPreview(
                                 override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
                                     if (request.isForMainFrame && response.statusCode >= 400) webError = true
                                 }
+                                override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                                    webError = true
+                                    return true
+                                }
                             }
                             tag = ""
+                        } } catch (_: Exception) {
+                            webError = true
+                            TextView(viewContext).apply {
+                                text = "Web preview is unavailable."
+                                setTextColor(colors.textSecondary.toArgb())
+                            }
                         } },
-                        update = { webView ->
-                            if (webView.tag != loadedWebAddress) {
+                        update = { view ->
+                            val webView = view as? WebView
+                            if (webView != null && webView.tag != loadedWebAddress) {
                                 val safe = loadedWebAddress?.let(LocalWebPreviewSecurity::normalizeUrl)
-                                if (safe != null) { webView.tag = safe; webView.loadUrl(safe) } else webError = true
+                                if (safe != null) {
+                                    runCatching { webView.tag = safe; webView.loadUrl(safe) }
+                                        .onFailure { webError = true }
+                                } else webError = true
                             }
                         },
                     )
@@ -414,9 +449,10 @@ private fun DesktopCanvas(
     var keyboardOpen by remember { mutableStateOf(false) }
     var keyboardText by remember { mutableStateOf("") }
     val bitmap = remember(frame.generation, frame.width, frame.height) {
-        if (frame.width > 0 && frame.height > 0 && frame.argb.size == frame.width * frame.height)
-            Bitmap.createBitmap(frame.argb, frame.width, frame.height, Bitmap.Config.ARGB_8888)
-        else null
+        val expectedPixels = frame.width.toLong() * frame.height.toLong()
+        if (isSupportedGuiFrame(frame.width, frame.height) && frame.argb.size.toLong() == expectedPixels) {
+            runCatching { Bitmap.createBitmap(frame.argb, frame.width, frame.height, Bitmap.Config.ARGB_8888) }.getOrNull()
+        } else null
     }
     DisposableEffect(bitmap) { onDispose { bitmap?.recycle() } }
     fun sendKey(keysym: Int) { onKey(true, keysym); onKey(false, keysym) }
@@ -428,12 +464,15 @@ private fun DesktopCanvas(
         keyboardText = value.takeLast(256)
     }
     fun toDesktop(x: Float, y: Float, width: Float, height: Float): Pair<Int, Int> {
+        val frameWidth = frame.width.coerceAtLeast(1)
+        val frameHeight = frame.height.coerceAtLeast(1)
         val baseX = ((x - width / 2f - panX) / zoom) + width / 2f
         val baseY = ((y - height / 2f - panY) / zoom) + height / 2f
-        val ratio = minOf(width / frame.width.coerceAtLeast(1), height / frame.height.coerceAtLeast(1))
-        val drawnWidth = frame.width * ratio; val drawnHeight = frame.height * ratio
+        val ratio = minOf(width / frameWidth, height / frameHeight)
+        if (!ratio.isFinite() || ratio <= 0f) return 0 to 0
+        val drawnWidth = frameWidth * ratio; val drawnHeight = frameHeight * ratio
         val left = (width - drawnWidth) / 2f; val top = (height - drawnHeight) / 2f
-        return (((baseX - left) / ratio).toInt().coerceIn(0, frame.width - 1)) to (((baseY - top) / ratio).toInt().coerceIn(0, frame.height - 1))
+        return (((baseX - left) / ratio).toInt().coerceIn(0, frameWidth - 1)) to (((baseY - top) / ratio).toInt().coerceIn(0, frameHeight - 1))
     }
     Box(modifier.background(colors.canvas)) {
         Canvas(

@@ -159,7 +159,7 @@ case "${'$'}ACTION" in
     echo 'Preparing desktop packages...'
     dpkg --configure -a || true
     apt-get update
-    apt-get install -y --no-install-recommends tigervnc-standalone-server xvfb x11vnc fluxbox xterm x11-utils procps
+    apt-get install -y --no-install-recommends tigervnc-standalone-server xvfb x11vnc fluxbox xterm x11-utils xdotool wmctrl xclip procps
     echo 'Done! Desktop is ready.' ;;
   status)
     if command -v fluxbox >/dev/null 2>&1 && command -v xterm >/dev/null 2>&1 && { command -v Xvnc >/dev/null 2>&1 || command -v Xtigervnc >/dev/null 2>&1 || { command -v Xvfb >/dev/null 2>&1 && command -v x11vnc >/dev/null 2>&1; }; }; then echo INSTALLED; else echo NOT_INSTALLED; fi
@@ -234,8 +234,8 @@ esac
     private val ALPINE_GUI_SCRIPT = UBUNTU_GUI_SCRIPT
         .replace("apt-get update", "apk update")
         .replace(
-            "apt-get install -y --no-install-recommends tigervnc-standalone-server xvfb x11vnc fluxbox xterm x11-utils procps",
-            "apk add --no-cache xvfb x11vnc fluxbox xterm xdpyinfo procps\napk add --no-cache tigervnc || echo 'TigerVNC server unavailable; using Xvfb fallback'",
+            "apt-get install -y --no-install-recommends tigervnc-standalone-server xvfb x11vnc fluxbox xterm x11-utils xdotool wmctrl xclip procps",
+            "apk add --no-cache xvfb x11vnc fluxbox xterm xdpyinfo xdotool wmctrl xclip procps\napk add --no-cache tigervnc || echo 'TigerVNC server unavailable; using Xvfb fallback'",
         )
         .replace("dpkg --configure -a || true", ":")
 

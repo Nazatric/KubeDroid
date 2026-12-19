@@ -15,6 +15,7 @@ data class PersistedPhoneToolsSettings(
     val workspaceFiles: Boolean = true,
     val deviceInfo: Boolean = true,
     val clipboard: Boolean = false,
+    val desktopControl: Boolean = false,
     val filter: String = "",
 )
 

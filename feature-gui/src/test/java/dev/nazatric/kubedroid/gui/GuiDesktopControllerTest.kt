@@ -57,6 +57,22 @@ class GuiDesktopControllerTest {
         controller.close()
     }
 
+    @Test fun liveAgentContextOnlyDescribesObservedDesktopState() = runBlocking {
+        val controller = GuiDesktopController(runCommand = { command, _ ->
+            when {
+                command.endsWith(" status") -> true to "INSTALLED\nRUNNING 5901"
+                else -> true to "STOPPED"
+            }
+        })
+        assertTrue(controller.agentContext(null).contains("status has not been checked yet"))
+        val status = controller.status()
+        assertEquals(true, status.running)
+        assertTrue(controller.agentContext(status).contains("reports the Linux desktop running"))
+        assertTrue(controller.agentContext(GuiDesktopStatus(installed = true)).contains("installed but not running"))
+        assertTrue(controller.agentContext(GuiDesktopStatus(installed = false)).contains("packages are not installed"))
+        controller.close()
+    }
+
     @Test fun desktopEntryAttemptsAtMostOnceAndHonorsUserStop() = runBlocking {
         var starts = 0
         val controller = GuiDesktopController(runCommand = { command, _ ->

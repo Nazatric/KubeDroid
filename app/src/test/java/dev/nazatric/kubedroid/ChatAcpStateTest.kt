@@ -89,6 +89,15 @@ class ChatAcpStateTest {
         assertEquals("error", partialFailure.state.messages.last().stopReason)
     }
 
+    @Test fun thoughtChunksStayLiveAndShareTheAssistantTurn() {
+        val first = ChatAcpStateReducer.apply(ChatAgentState(), AcpEvent.ThoughtChunk("s1", "Plan "), 1L)
+        val second = ChatAcpStateReducer.apply(first.state, AcpEvent.ThoughtChunk("s1", "step"), first.nextMessageId)
+        val line = second.state.messages.single()
+        assertEquals("Plan step", line.thoughtText)
+        assertTrue(line.isStreaming)
+        assertEquals(2L, second.nextMessageId)
+    }
+
     @Test fun liveTextChunksStreamIntoOneAssistantMessageAndPermissionsRemainActionable() {
         var state = ChatAgentState(agentId = AcpAgentSpec.OPENCODE.agentId)
         var nextId = 10L

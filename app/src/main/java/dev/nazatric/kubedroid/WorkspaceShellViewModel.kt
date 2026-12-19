@@ -45,6 +45,9 @@ internal object LinuxSheetPolicy {
 }
 
 internal object WorkspaceInteractionPolicy {
+    fun shouldAutoStartDesktop(preferenceEnabled: Boolean, mode: WorkspaceMode, linuxReady: Boolean): Boolean =
+        linuxReady && (preferenceEnabled || mode == WorkspaceMode.Screen)
+
     fun shouldShowInstallToolsOffer(linuxReady: Boolean, setupRunning: Boolean, hasDevTools: Boolean?, dismissed: Boolean): Boolean =
         linuxReady && !setupRunning && hasDevTools == false && !dismissed
 
@@ -76,11 +79,12 @@ data class PhoneToolsPreferences(
     val workspaceFiles: Boolean = true,
     val deviceInfo: Boolean = true,
     val clipboard: Boolean = false,
+    val desktopControl: Boolean = false,
     val filterExpanded: Boolean = false,
     val filter: String = "",
     val alertTestCount: Int = 0,
 ) {
-    val activeCount: Int get() = listOf(alerts, workspaceFiles, deviceInfo, clipboard).count { enabled && it }
+    val activeCount: Int get() = listOf(alerts, workspaceFiles, deviceInfo, clipboard, desktopControl).count { enabled && it }
 }
 
 enum class ScreenPreviewMode { DESKTOP, WEB }
@@ -322,6 +326,7 @@ class WorkspaceShellViewModel(
                         workspaceFiles = current.phoneTools.workspaceFiles,
                         deviceInfo = current.phoneTools.deviceInfo,
                         clipboard = current.phoneTools.clipboard,
+                        desktopControl = current.phoneTools.desktopControl,
                         filter = current.phoneTools.filter,
                     ),
                 ),
@@ -365,6 +370,7 @@ class WorkspaceShellViewModel(
                 workspaceFiles = safe.phoneTools.workspaceFiles,
                 deviceInfo = safe.phoneTools.deviceInfo,
                 clipboard = safe.phoneTools.clipboard,
+                desktopControl = safe.phoneTools.desktopControl,
                 filter = safe.phoneTools.filter,
             ),
         )

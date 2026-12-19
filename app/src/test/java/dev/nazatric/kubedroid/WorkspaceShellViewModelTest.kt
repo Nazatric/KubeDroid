@@ -81,7 +81,7 @@ class WorkspaceShellViewModelTest {
         assertNull(permissionState.copy(permission = null).permission)
     }
 
-    @Test fun phoneToolsExposeFourTogglesAlertTestExtraServersAndFilterState() {
+    @Test fun phoneToolsExposeOptInActionsServersAndFiltering() {
         val store = WorkspaceStateStore(temporaryFolder.newFolder("phone-tools"))
         val model = WorkspaceShellViewModel(store = store)
         val initial = model.state.value.phoneTools
@@ -89,20 +89,22 @@ class WorkspaceShellViewModelTest {
         assertTrue(initial.alerts && initial.workspaceFiles && initial.deviceInfo)
         assertFalse(initial.clipboard)
         assertEquals(3, initial.activeCount)
-        model.updatePhoneTools { copy(clipboard = true, filterExpanded = true, filter = "projects.*") }
+        model.updatePhoneTools { copy(clipboard = true, desktopControl = true, filterExpanded = true, filter = "desktop.*") }
         model.testPhoneAlert()
         val extra = McpServerConfig("local", url = "http://127.0.0.1:6000/mcp")
         model.addExtraServer(extra)
         model.setExtraServerEnabled("local", false)
         assertEquals(1, model.state.value.phoneTools.alertTestCount)
         assertTrue(model.state.value.phoneTools.filterExpanded)
-        assertEquals("projects.*", model.state.value.phoneTools.filter)
+        assertTrue(model.state.value.phoneTools.desktopControl)
+        assertEquals("desktop.*", model.state.value.phoneTools.filter)
         assertFalse(model.state.value.mcpServers.single().enabled)
         model.removeExtraServer("local")
         assertTrue(model.state.value.mcpServers.isEmpty())
         val restored = WorkspaceShellViewModel(store = store).state.value.phoneTools
         assertTrue(restored.clipboard)
-        assertEquals("projects.*", restored.filter)
+        assertTrue(restored.desktopControl)
+        assertEquals("desktop.*", restored.filter)
     }
 
     @Test fun linuxSheetShowsActiveDistroAsStatusRatherThanAnAction() {
@@ -151,6 +153,10 @@ class WorkspaceShellViewModelTest {
         assertTrue(WorkspaceInteractionPolicy.shouldShowInstallToolsOffer(true, false, false, false))
         assertFalse(WorkspaceInteractionPolicy.shouldShowInstallToolsOffer(true, false, true, false))
         assertFalse(WorkspaceInteractionPolicy.shouldShowInstallToolsOffer(true, false, false, true))
+        assertFalse(WorkspaceInteractionPolicy.shouldAutoStartDesktop(false, WorkspaceMode.Chat, true))
+        assertTrue(WorkspaceInteractionPolicy.shouldAutoStartDesktop(true, WorkspaceMode.Chat, true))
+        assertTrue(WorkspaceInteractionPolicy.shouldAutoStartDesktop(false, WorkspaceMode.Screen, true))
+        assertFalse(WorkspaceInteractionPolicy.shouldAutoStartDesktop(true, WorkspaceMode.Chat, false))
         assertFalse(WorkspaceInteractionPolicy.shouldDismissKeyboard(WorkspaceMode.Chat, false, null))
         assertTrue(WorkspaceInteractionPolicy.shouldDismissKeyboard(WorkspaceMode.Terminal, false, null))
         assertTrue(WorkspaceInteractionPolicy.shouldDismissKeyboard(WorkspaceMode.Chat, true, null))
