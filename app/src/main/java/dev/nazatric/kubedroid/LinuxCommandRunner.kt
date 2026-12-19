@@ -105,7 +105,7 @@ class LinuxCommandRunner(
                     }
                 }
             }
-        }.apply { isDaemon = true; start() }
+        }, "kubedroid-command-stream").apply { isDaemon = true; start() }
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)
         try {
             while (!process.waitFor(100, TimeUnit.MILLISECONDS)) {
