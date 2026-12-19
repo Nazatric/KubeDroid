@@ -10,6 +10,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import dev.nazatric.kubedroid.core.runtime.DiagnosticSecretRedactor
 
 data class GuiDesktopStatus(val installed: Boolean = false, val running: Boolean = false, val port: Int? = null)
 
@@ -18,6 +19,7 @@ class GuiDesktopController(
     private val runCommand: suspend (String, Map<String, String>) -> Pair<Boolean, String>,
     private val clientFactory: () -> RfbVncClient = ::RfbVncClient,
     private val startTimeoutMillis: Long = START_TIMEOUT_MILLIS,
+    private val runCommandStreaming: (suspend (String, Map<String, String>, (String) -> Unit) -> Pair<Boolean, String>)? = null,
 ) : AutoCloseable {
     @Volatile private var client: RfbVncClient? = null
     private var screenEntryChecked = false
@@ -46,10 +48,20 @@ class GuiDesktopController(
         GuiDesktopStatus(installed, port != null, port).also { knownStatus = it }
     }
 
-    suspend fun install(): Pair<Boolean, String> = withContext(Dispatchers.IO) {
-        val result = runCommand("bash /workspace/.kubedroid/bin/kubedroid-gui install", emptyMap())
-        if (result.first) knownStatus = GuiDesktopStatus(installed = true)
-        result
+    suspend fun install(onOutput: (String) -> Unit = {}): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        try {
+            val command = "bash /workspace/.kubedroid/bin/kubedroid-gui install"
+            val result = runCommandStreaming?.invoke(command, emptyMap()) { line -> onOutput(redactLog(line)) }
+                ?: runCommand(command, emptyMap()).also { output ->
+                    output.second.lineSequence().filter(String::isNotBlank).forEach { onOutput(redactLog(it)) }
+                }
+            if (result.first) knownStatus = GuiDesktopStatus(installed = true)
+            result
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            false to redactLog(failure.message ?: "Could not install desktop packages")
+        }
     }
 
     suspend fun start(width: Int, height: Int, port: Int = DEFAULT_VNC_PORT): Result<RfbVncClient> {
@@ -190,7 +202,7 @@ class GuiDesktopController(
     }
 
     private fun redactLog(value: String): String = value.lineSequence()
-        .map { line -> line.replace(Regex("(?i)([A-Z0-9_]*(?:PASSWORD|PASS|TOKEN|SECRET)[A-Z0-9_]*\\s*[=:]\\s*)\\S+"), "${'$'}1[redacted]") }
+        .map { line -> DiagnosticSecretRedactor.redact(line).replace(Regex("(?i)([A-Z0-9_]*(?:PASSWORD|PASS|TOKEN|SECRET)[A-Z0-9_]*\\s*[=:]\\s*)\\S+"), "${'$'}1[redacted]") }
         .filter { it.isNotBlank() }
         .toList()
         .takeLast(12)

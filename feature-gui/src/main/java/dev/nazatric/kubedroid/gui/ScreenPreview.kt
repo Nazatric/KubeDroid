@@ -109,7 +109,7 @@ fun ScreenPreview(
     workspaceDirectory: File,
     linuxInstalled: Boolean,
     onGoToTerminal: () -> Unit,
-    onInstallDesktop: suspend () -> Pair<Boolean, String>,
+    onInstallDesktop: suspend ((String) -> Unit) -> Pair<Boolean, String>,
     onFullscreenChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -118,6 +118,8 @@ fun ScreenPreview(
     var status by remember { mutableStateOf(GuiDesktopStatus()) }
     var busy by remember { mutableStateOf(false) }
     var startJob by remember { mutableStateOf<Job?>(null) }
+    var installJob by remember { mutableStateOf<Job?>(null) }
+    var installOutput by remember { mutableStateOf("") }
     var startDetails by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var refreshKey by remember { mutableIntStateOf(0) }
@@ -148,7 +150,7 @@ fun ScreenPreview(
     }
     LaunchedEffect(fullscreen) { onFullscreenChanged(fullscreen) }
     Column(
-        modifier.fillMaxSize().imePadding()
+        modifier.fillMaxSize().background(colors.canvas).imePadding()
             .padding(horizontal = if (fullscreen) 0.dp else 16.dp),
     ) {
         if (!fullscreen) Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -173,21 +175,30 @@ fun ScreenPreview(
                 val connectionState by (client?.state ?: remember { kotlinx.coroutines.flow.MutableStateFlow<GuiConnectionState>(GuiConnectionState.DISCONNECTED) }).collectAsState()
                 val frame by (client?.frameState ?: remember { kotlinx.coroutines.flow.MutableStateFlow(GuiFrameSnapshot()) }).collectAsState()
                 if (!linuxInstalled) CalmState("Set up Linux first", "The desktop runs inside Linux.", "Go to Terminal", onGoToTerminal)
-                else if (!status.installed && busy) CalmLoading("Installing desktop packages...", Modifier.fillMaxWidth().weight(1f))
+                else if (!status.installed && busy) {
+                    Column(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                        CalmLoading("Installing desktop packages...", Modifier.fillMaxWidth())
+                        if (installOutput.isNotBlank()) Text(installOutput, color = colors.textSecondary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+                        TextButton(onClick = { installJob?.cancel() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel installation") }
+                    }
+                }
                 else if (!status.installed) CalmState("Set up Desktop", "View Linux apps right here.", "Install") {
                     busy = true
                     error = null
-                    scope.launch {
+                    installOutput = ""
+                    installJob = scope.launch {
                         try {
-                            val result = onInstallDesktop()
+                            val result = onInstallDesktop { line -> installOutput = line.take(240) }
                             if (!result.first) error = result.second.ifBlank { "Could not install desktop packages." }
                             refreshKey++
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            error = "Desktop package installation was cancelled."
                             throw cancelled
                         } catch (failure: Exception) {
                             error = failure.message ?: "Could not install desktop packages."
                         } finally {
                             busy = false
+                            installJob = null
                         }
                     }
                 }

@@ -26,6 +26,15 @@ class CrashRecoveryRecorderTest {
         assertTrue(File(directory, "last-crash.txt").let { !it.exists() })
     }
 
+    @Test fun crashReportSecretsAreRedactedBeforeWriteAndRead() {
+        val directory = temporaryFolder.newFolder()
+        CrashRecoveryRecorder.write(directory, Thread("worker"), IllegalStateException("Authorization: Bearer private-token api_key=private-key"))
+        val report = CrashRecoveryRecorder.read(directory).orEmpty()
+        assertTrue(report.contains("[redacted]"))
+        assertTrue(!report.contains("private-token"))
+        assertTrue(!report.contains("private-key"))
+    }
+
     @Test fun missingOrUnreadableCrashRecordsAreIgnored() {
         val directory = temporaryFolder.newFolder()
         assertNull(CrashRecoveryRecorder.read(directory))

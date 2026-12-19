@@ -135,6 +135,14 @@ class WorkspaceShellViewModelTest {
         assertEquals("http://127.0.0.1:5173", LocalWebPreviewSecurity.normalizeUrl(":5173"))
     }
 
+    @Test fun developerToolsProbeRequiresStableMissingResultsButAcceptsFirstSuccess() {
+        assertEquals(null, DeveloperToolsProbePolicy.result(listOf(false), requiredFailures = 5))
+        assertEquals(true, DeveloperToolsProbePolicy.result(listOf(false, true), requiredFailures = 5))
+        assertEquals(false, DeveloperToolsProbePolicy.result(List(5) { false }, requiredFailures = 5))
+        assertEquals(null, DeveloperToolsProbePolicy.result(List(5) { false }, requiredFailures = 90))
+        assertEquals(false, DeveloperToolsProbePolicy.result(List(90) { false }, requiredFailures = 90))
+    }
+
     @Test fun installToolsOfferAppearsOnlyAfterConfirmedMissingToolsAndCanBeDismissed() {
         val model = WorkspaceShellViewModel()
         assertFalse(model.state.value.shouldShowInstallToolsOffer)

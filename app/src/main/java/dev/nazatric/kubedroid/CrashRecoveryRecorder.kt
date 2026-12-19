@@ -3,6 +3,7 @@ package dev.nazatric.kubedroid
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
+import dev.nazatric.kubedroid.core.runtime.DiagnosticSecretRedactor
 
 /** Keeps a small local diagnostic when a fatal app error forces Android to restart the process. */
 internal object CrashRecoveryRecorder {
@@ -17,7 +18,7 @@ internal object CrashRecoveryRecorder {
 
     fun read(filesDirectory: File): String? = runCatching {
         File(filesDirectory, FILE_NAME).takeIf(File::isFile)?.readText()?.take(MAX_REPORT_CHARS)
-    }.getOrNull()?.takeIf(String::isNotBlank)
+    }.getOrNull()?.let(DiagnosticSecretRedactor::redact)?.takeIf(String::isNotBlank)
 
     fun clear(filesDirectory: File) {
         runCatching { File(filesDirectory, FILE_NAME).delete() }
@@ -25,11 +26,12 @@ internal object CrashRecoveryRecorder {
 
     internal fun write(filesDirectory: File, thread: Thread, failure: Throwable) {
         runCatching {
-            val detail = StringWriter().also { writer -> failure.printStackTrace(PrintWriter(writer)) }.toString()
-                .take(MAX_REPORT_CHARS)
+            val detail = DiagnosticSecretRedactor.redact(
+                StringWriter().also { writer -> failure.printStackTrace(PrintWriter(writer)) }.toString(),
+            ).take(MAX_REPORT_CHARS)
             val target = File(filesDirectory, FILE_NAME)
             val temporary = File(filesDirectory, "$FILE_NAME.tmp")
-            temporary.writeText("Thread: ${thread.name.take(120)}\n$detail")
+            temporary.writeText(DiagnosticSecretRedactor.redact("Thread: ${thread.name.take(120)}\n$detail"))
             if (!temporary.renameTo(target)) {
                 target.writeText(temporary.readText().take(MAX_REPORT_CHARS))
                 temporary.delete()

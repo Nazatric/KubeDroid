@@ -35,7 +35,15 @@ data class WorkspaceMessage(
     val stopReason: String? = null,
 )
 
-enum class WorkspaceDestination { PROJECTS, AI_TOOLS, GITHUB, LINUX }
+enum class WorkspaceDestination { PROJECTS, AI_TOOLS, GITHUB, LINUX, SETTINGS }
+
+internal object DeveloperToolsProbePolicy {
+    fun result(observations: List<Boolean>, requiredFailures: Int): Boolean? {
+        require(requiredFailures > 0)
+        if (observations.any { it }) return true
+        return false.takeIf { observations.size >= requiredFailures }
+    }
+}
 
 internal object LinuxSheetPolicy {
     fun activeDistroStatus(state: LinuxEnvironmentState): String? =
@@ -191,6 +199,7 @@ class WorkspaceShellViewModel(
     fun openAiTools() = openDestination(WorkspaceDestination.AI_TOOLS)
     fun openGitHub() = openDestination(WorkspaceDestination.GITHUB)
     fun openLinux() = openDestination(WorkspaceDestination.LINUX)
+    fun openSettings() = openDestination(WorkspaceDestination.SETTINGS)
 
     fun dismissDestination() {
         mutableState.value = mutableState.value.copy(destination = null)
