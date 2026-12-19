@@ -254,7 +254,7 @@ private fun WorkspaceShell(
     var startDesktopOnLaunch by remember { mutableStateOf(preferences.getBoolean(START_DESKTOP_ON_LAUNCH, true)) }
     var diagnosticLogsEnabled by remember { mutableStateOf(preferences.getBoolean(DIAGNOSTIC_LOGGING_ENABLED, false)) }
     val diagnosticLogManager = remember(context) {
-        DiagnosticLogManager(context) { preferences.getBoolean(DIAGNOSTIC_LOGGING_ENABLED, false) }
+        DiagnosticLogManager(context, isEnabled = { preferences.getBoolean(DIAGNOSTIC_LOGGING_ENABLED, false) })
     }
     LaunchedEffect(diagnosticLogManager) { diagnosticLogManager.log("app", "session_started", "version=${BuildConfig.VERSION_NAME}") }
     var crashReport by remember(context) { mutableStateOf(CrashRecoveryRecorder.read(context.filesDir)) }
@@ -872,7 +872,7 @@ private fun WorkspaceShell(
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(onClick = {
                         val report = crashReport.orEmpty()
-                        val manager = context.getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                        val manager = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as ClipboardManager
                         manager.setPrimaryClip(ClipData.newPlainText("KubeDroid crash report", report))
                         crashReportMessage = "Crash report copied."
                     }) { Text("Copy") }
