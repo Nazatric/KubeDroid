@@ -1,5 +1,6 @@
 package dev.nazatric.kubedroid.runtime.service
 
+import dev.nazatric.kubedroid.agent.DiagnosticLogSink
 import dev.nazatric.kubedroid.agent.mcp.McpProtocolHandler
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -9,7 +10,11 @@ import java.net.SocketException
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
-import java.util.concurrent.Executors
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.runBlocking
 
@@ -17,9 +22,19 @@ import kotlinx.coroutines.runBlocking
 class LoopbackMcpHttpServer(
     private val handler: McpProtocolHandler,
     private val maxBodyBytes: Int = DEFAULT_MAX_BODY_BYTES,
+    private val diagnostics: DiagnosticLogSink? = null,
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
-    private val executor = Executors.newCachedThreadPool()
+    private val clients = ConcurrentHashMap.newKeySet<Socket>()
+    private val executor = ThreadPoolExecutor(
+        MCP_WORKER_COUNT,
+        MCP_WORKER_COUNT,
+        0L,
+        TimeUnit.MILLISECONDS,
+        ArrayBlockingQueue(MCP_QUEUE_CAPACITY),
+        { task -> Thread(task, "kubedroid-mcp-client").apply { isDaemon = true } },
+        ThreadPoolExecutor.AbortPolicy(),
+    )
     private var socket: ServerSocket? = null
     private var acceptThread: Thread? = null
     @Volatile private var bearerToken: String? = null
@@ -34,6 +49,7 @@ class LoopbackMcpHttpServer(
         val token = ByteArray(TOKEN_BYTES).also(SecureRandom()::nextBytes).let(Base64.getUrlEncoder().withoutPadding()::encodeToString)
         socket = server
         bearerToken = token
+        diagnostics?.event("mcp", "server_started", "loopback=true")
         acceptThread = Thread({ accept(server) }, "kubedroid-mcp-http").apply { isDaemon = true; start() }
         return Endpoint(server.localPort, token)
     }
@@ -42,13 +58,30 @@ class LoopbackMcpHttpServer(
         while (!closed.get()) {
             try {
                 val client = server.accept()
-                executor.execute { serve(client) }
-            } catch (_: SocketException) { if (!closed.get()) close() }
+                clients.add(client)
+                try {
+                    executor.execute { serve(client) }
+                } catch (_: RejectedExecutionException) {
+                    clients.remove(client)
+                    runCatching { client.close() }
+                }
+            } catch (_: SocketException) {
+                if (!closed.get()) {
+                    closed.set(true)
+                    bearerToken = null
+                    runCatching { server.close() }
+                    clients.toList().forEach { client -> runCatching { client.close() } }
+                    executor.shutdownNow()
+                    diagnostics?.critical("mcp", "accept_loop_stopped", "socket_error=true")
+                }
+                return
+            }
         }
     }
 
     private fun serve(client: Socket) {
-        client.use { connection ->
+        try {
+            client.use { connection ->
             connection.soTimeout = SOCKET_TIMEOUT_MS
             val input = BufferedInputStream(connection.getInputStream())
             val output = BufferedOutputStream(connection.getOutputStream())
@@ -80,11 +113,18 @@ class LoopbackMcpHttpServer(
                 if (count < 0) { respond(output, 400, "Bad Request"); return }
                 offset += count
             }
-            val result = runCatching { runBlocking { handler.handle(body.toString(Charsets.UTF_8)) } }.getOrElse { "{}" }
+            val result = runCatching { runBlocking { handler.handle(body.toString(Charsets.UTF_8)) } }
+                .onFailure { diagnostics?.critical("mcp", "request_failed", "type=${it.javaClass.simpleName.take(64)}") }
+                .getOrElse { "{}" }
             if (result.isEmpty()) { respond(output, 202, "Accepted"); return }
             val bytes = result.toByteArray(Charsets.UTF_8)
             output.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
             output.write(bytes); output.flush()
+            }
+        } catch (failure: Exception) {
+            diagnostics?.event("mcp", "client_io_failed", "type=${failure.javaClass.simpleName.take(64)}")
+        } finally {
+            clients.remove(client)
         }
     }
 
@@ -113,7 +153,13 @@ class LoopbackMcpHttpServer(
         bearerToken = null
         runCatching { socket?.close() }
         socket = null
+        clients.toList().forEach { client -> runCatching { client.close() } }
         executor.shutdownNow()
+        if (Thread.currentThread() !== acceptThread) {
+            runCatching { acceptThread?.join(SHUTDOWN_WAIT_MS) }
+        }
+        runCatching { executor.awaitTermination(SHUTDOWN_WAIT_MS, TimeUnit.MILLISECONDS) }
+        diagnostics?.event("mcp", "server_stopped", "")
     }
 
     companion object {
@@ -121,6 +167,9 @@ class LoopbackMcpHttpServer(
         private const val TOKEN_BYTES = 32
         private const val MAX_HEADER_BYTES = 16 * 1024
         private const val SOCKET_TIMEOUT_MS = 5_000
+        private const val MCP_WORKER_COUNT = 4
+        private const val MCP_QUEUE_CAPACITY = 16
+        private const val SHUTDOWN_WAIT_MS = 1_000L
         private val ALLOWED_ORIGINS = setOf("http://localhost", "http://127.0.0.1")
     }
 }

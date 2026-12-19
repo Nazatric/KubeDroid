@@ -33,34 +33,40 @@ class LinuxCommandRunner(
             redirectErrorStream(true)
         }.start()
         val output = ByteArrayOutputStream()
-        val reader = Thread {
-            process.inputStream.use { input ->
-                val buffer = ByteArray(8 * 1024)
-                var remaining = MAX_OUTPUT
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    if (remaining > 0) {
-                        val saved = minOf(count, remaining)
-                        output.write(buffer, 0, saved)
-                        remaining -= saved
+        val reader = Thread({
+            runCatching {
+                process.inputStream.use { input ->
+                    val buffer = ByteArray(8 * 1024)
+                    var remaining = MAX_OUTPUT
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        if (remaining > 0) {
+                            val saved = minOf(count, remaining)
+                            synchronized(output) { output.write(buffer, 0, saved) }
+                            remaining -= saved
+                        }
                     }
                 }
             }
-        }.apply { isDaemon = true; start() }
+        }, "kubedroid-command-output").apply { isDaemon = true; start() }
         val finished = try {
             process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
         } catch (interrupted: InterruptedException) {
-            process.destroyForcibly()
+            stopProcessAndJoin(process, reader)
             Thread.currentThread().interrupt()
             throw interrupted
         }
         if (!finished) {
-            process.destroyForcibly()
+            stopProcessAndJoin(process, reader)
             LinuxCommandResult(false, "Command timed out")
         } else {
-            reader.join(2_000)
-            val raw = output.toString(Charsets.UTF_8.name()).trim()
+            joinReaderBounded(reader, READER_JOIN_MILLIS)
+            if (reader.isAlive) {
+                runCatching { process.inputStream.close() }
+                joinReaderBounded(reader, READER_JOIN_MILLIS)
+            }
+            val raw = synchronized(output) { output.toString(Charsets.UTF_8.name()).trim() }
             val safe = providerVault?.let { vault -> runCatching { vault.redact(raw) }.getOrDefault("Command output unavailable") } ?: raw
             LinuxCommandResult(process.exitValue() == 0, safe.ifBlank { if (process.exitValue() == 0) "Done" else "Command failed" })
         }
@@ -85,7 +91,7 @@ class LinuxCommandRunner(
             redirectErrorStream(true)
         }.start()
         val output = ByteArrayOutputStream()
-        val reader = Thread {
+        val reader = Thread({
             runCatching {
                 process.inputStream.bufferedReader().useLines { lines ->
                     lines.forEach { line ->
@@ -109,18 +115,59 @@ class LinuxCommandRunner(
                     return@withContext LinuxCommandResult(false, "Command timed out")
                 }
             }
-            reader.join(2_000)
+            joinReaderBounded(reader, 2_000)
+            if (reader.isAlive) {
+                runCatching { process.inputStream.close() }
+                joinReaderBounded(reader, READER_JOIN_MILLIS)
+            }
             val raw = synchronized(output) { output.toString(Charsets.UTF_8.name()).trim() }
             val safe = providerVault?.let { vault -> runCatching { vault.redact(raw) }.getOrDefault("Command output unavailable") } ?: raw
             LinuxCommandResult(process.exitValue() == 0, DiagnosticSecretRedactor.redact(safe).ifBlank { if (process.exitValue() == 0) "Done" else "Command failed" })
         } finally {
-            if (process.isAlive) process.destroyForcibly()
-            reader.join(1_000)
+            if (process.isAlive) stopProcessAndJoin(process, reader)
+            else if (reader.isAlive) {
+                runCatching { process.inputStream.close() }
+                joinReaderBounded(reader, READER_JOIN_MILLIS)
+            }
         }
     }
 
     companion object {
         private const val DEFAULT_TIMEOUT_SECONDS = 120L
         private const val MAX_OUTPUT = 64 * 1024
+        private const val READER_JOIN_MILLIS = 1_000L
+    }
+}
+
+internal fun stopProcessAndJoin(process: Process, reader: Thread) {
+    var interrupted = false
+    if (process.isAlive) {
+        runCatching { process.destroy() }
+        try {
+            if (!process.waitFor(250, TimeUnit.MILLISECONDS)) process.destroyForcibly()
+        } catch (_: InterruptedException) {
+            interrupted = true
+            runCatching { process.destroyForcibly() }
+        }
+        try {
+            process.waitFor(1, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            interrupted = true
+        }
+    }
+    runCatching { process.inputStream.close() }
+    try {
+        reader.join(1_000)
+    } catch (_: InterruptedException) {
+        interrupted = true
+    }
+    if (interrupted) Thread.currentThread().interrupt()
+}
+
+internal fun joinReaderBounded(reader: Thread, timeoutMillis: Long) {
+    try {
+        reader.join(timeoutMillis)
+    } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
     }
 }

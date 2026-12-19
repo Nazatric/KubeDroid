@@ -20,6 +20,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,11 +39,13 @@ import dev.nazatric.kubedroid.core.ui.tactileClickable
 fun DiagnosticSettingsSheet(
     enabled: Boolean,
     onEnabledChange: (Boolean) -> Unit,
-    onExport: () -> String?,
+    onExport: suspend () -> String?,
     onDismiss: () -> Unit,
 ) {
     val colors = WorkspaceThemeColors
     var exportMessage by remember { mutableStateOf<String?>(null) }
+    var exportInProgress by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Surface(Modifier.fillMaxSize(), color = colors.canvas) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp)) {
@@ -66,10 +70,22 @@ fun DiagnosticSettingsSheet(
                     Switch(checked = enabled, onCheckedChange = onEnabledChange, modifier = Modifier.semantics { contentDescription = "Diagnostic logging" })
                 }
                 Text("Secrets are removed before any line is written. Sessions stop at 5 MB. Exported logs go to Download/Logs.", color = colors.textSecondary, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 16.dp))
-                TextButton(onClick = {
-                    exportMessage = if (onExport() != null) "Saved to Download/Logs." else "No log is available to export yet."
-                }, modifier = Modifier.fillMaxWidth().padding(top = 16.dp).heightIn(min = 48.dp)) {
-                    Text("Export current log")
+                TextButton(
+                    enabled = !exportInProgress,
+                    onClick = {
+                        exportInProgress = true
+                        scope.launch {
+                            exportMessage = runCatching { onExport() }
+                                .fold(
+                                    onSuccess = { if (it != null) "Saved to Download/Logs." else "No log is available to export yet." },
+                                    onFailure = { "Could not save the log." },
+                                )
+                            exportInProgress = false
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp).heightIn(min = 48.dp),
+                ) {
+                    Text(if (exportInProgress) "Saving log" else "Export current log")
                 }
                 exportMessage?.let { Text(it, color = colors.textSecondary, style = MaterialTheme.typography.bodySmall) }
             }

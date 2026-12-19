@@ -106,8 +106,12 @@ class TerminalSessionController(
             writerJob = scope.launch(Dispatchers.IO) {
                 for (bytes in outgoing) {
                     val stream = output ?: break
-                    runCatching { stream.write(bytes); stream.flush() }
-                        .onFailure { mutableState.value = TerminalSessionState.ERROR("Shell stopped unexpectedly") }
+                    val writeResult = runCatching { stream.write(bytes); stream.flush() }
+                    if (writeResult.isFailure) {
+                        mutableState.value = TerminalSessionState.ERROR("Shell stopped unexpectedly")
+                        outgoing.close(writeResult.exceptionOrNull())
+                        break
+                    }
                 }
             }
             emulator = TerminalEmulatorFactory.create(
@@ -203,7 +207,7 @@ class TerminalSessionController(
             runCatching { bridge.nativeSignalProcessGroup(pid, SIGKILL) }
         }
         val result = withContext(Dispatchers.IO) {
-            if (pid > 0) bridge.nativeWaitForExit(pid) else 0
+            if (pid > 0) runCatching { bridge.nativeWaitForExit(pid) }.getOrDefault(-1) else 0
         }
         if (processId == pid) finishProcessHandles()
         if (!closed) {
