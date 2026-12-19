@@ -74,7 +74,9 @@ class AcpWatchdogAndForceStopTest {
         val prompt = backgroundScope.launch { runCatching { supervisor.sendPrompt("hang") } }
         runCurrent()
         assertEquals(AcpConnectionState.BUSY, supervisor.state.value)
-        supervisor.forceRestart()
+        val restart = launch { supervisor.forceRestart() }
+        runCurrent()
+        restart.join()
         assertEquals(AcpConnectionState.READY, supervisor.state.value)
         assertTrue(transports.first().closed)
         assertEquals(2, transports.size)
