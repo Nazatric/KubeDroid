@@ -17,6 +17,7 @@ internal fun phoneToolNames(
     workspaceFiles: Boolean,
     deviceInfo: Boolean,
     clipboard: Boolean,
+    desktopControl: Boolean,
     filter: String,
 ): Set<String> {
     if (!masterEnabled) return emptySet()
@@ -25,12 +26,16 @@ internal fun phoneToolNames(
         if (alerts) add("phone.alert")
         if (deviceInfo) add("phone.device_info")
         if (clipboard) addAll(listOf("phone.clipboard_read", "phone.clipboard_copy"))
+        if (desktopControl) addAll(listOf("desktop.status", "desktop.open_app", "desktop.stop"))
     }
     val patterns = filter.split(',', '\n', ' ').map(String::trim).filter(String::isNotEmpty)
     return if (patterns.isEmpty()) names else names.filterTo(mutableSetOf()) { name -> patterns.any { McpToolFilter.matches(name, listOf(it)) } }
 }
 
-internal fun phoneToolCallbacks(context: Context): McpPhoneToolCallbacks = McpPhoneToolCallbacks(
+internal fun phoneToolCallbacks(
+    context: Context,
+    desktopCommand: (suspend (String) -> Pair<Boolean, String>)? = null,
+): McpPhoneToolCallbacks = McpPhoneToolCallbacks(
     alert = { message ->
         val sent = showPhoneToolsTestNotification(context, message.take(120))
         JsonPrimitive(if (sent) "Alert sent" else "Notifications are off")
@@ -54,5 +59,26 @@ internal fun phoneToolCallbacks(context: Context): McpPhoneToolCallbacks = McpPh
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         clipboard?.setPrimaryClip(ClipData.newPlainText("KubeDroid", text.take(16_384)))
         JsonPrimitive("Text copied")
+    },
+    desktopStatus = {
+        val result = desktopCommand?.invoke("status") ?: (false to "Desktop control is unavailable")
+        if (!result.first) JsonPrimitive(result.second.take(240)) else {
+            val installed = result.second.lineSequence().any { it.trim() == "INSTALLED" }
+            val running = Regex("RUNNING (\\d+)").find(result.second)?.groupValues?.getOrNull(1)
+            buildJsonObject {
+                put("installed", installed)
+                put("running", running != null)
+                running?.let { put("port", it.toIntOrNull() ?: 0) }
+            }
+        }
+    },
+    desktopOpenApp = { app ->
+        require(app in setOf("terminal", "browser", "files")) { "Choose terminal, browser, or files" }
+        val result = desktopCommand?.invoke(app) ?: (false to "Desktop control is unavailable")
+        JsonPrimitive(if (result.first) "Opened $app" else result.second.take(240))
+    },
+    desktopStop = {
+        val result = desktopCommand?.invoke("stop") ?: (false to "Desktop control is unavailable")
+        JsonPrimitive(if (result.first) "Desktop stopped" else result.second.take(240))
     },
 )

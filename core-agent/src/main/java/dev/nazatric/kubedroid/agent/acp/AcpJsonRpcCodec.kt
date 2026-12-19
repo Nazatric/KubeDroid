@@ -62,7 +62,7 @@ class AcpJsonRpcCodec(
         } else AcpInboundFrame.IgnoredNonJsonLine(rawLine)
     }
 
-    fun encodeInitialize(id: Long, clientName: String = "KubeDroid", clientVersion: String = "0.11.3-alpha"): String =
+    fun encodeInitialize(id: Long, clientName: String = "KubeDroid", clientVersion: String = "0.11.4-alpha"): String =
         encodeRequest(
             id,
             "initialize",

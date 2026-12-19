@@ -16,6 +16,9 @@ data class McpPhoneToolCallbacks(
     val deviceInfo: () -> JsonElement,
     val clipboardRead: () -> JsonElement,
     val clipboardCopy: (String) -> JsonElement,
+    val desktopStatus: suspend () -> JsonElement = { JsonPrimitive("Desktop status is unavailable") },
+    val desktopOpenApp: suspend (String) -> JsonElement = { throw IllegalStateException("Desktop control is unavailable") },
+    val desktopStop: suspend () -> JsonElement = { throw IllegalStateException("Desktop control is unavailable") },
 )
 
 /** Project and opt-in phone actions exposed by the embedded MCP endpoint. */
@@ -35,6 +38,9 @@ object McpWorkspaceTools {
                 add(McpTool("phone.device_info", "Read Android version and battery", objectSchema()))
                 add(McpTool("phone.clipboard_read", "Read clipboard text", objectSchema()))
                 add(McpTool("phone.clipboard_copy", "Copy text to clipboard", objectSchema("text")))
+                add(McpTool("desktop.status", "Check Linux desktop status", objectSchema()))
+                add(McpTool("desktop.open_app", "Open a supported Linux app", objectSchema("app")))
+                add(McpTool("desktop.stop", "Stop the Linux desktop", objectSchema()))
             }
         }
         return McpProtocolHandler(
@@ -65,6 +71,9 @@ object McpWorkspaceTools {
                     "phone.device_info" -> phoneTools?.deviceInfo?.invoke() ?: error("Phone tools are off")
                     "phone.clipboard_read" -> phoneTools?.clipboardRead?.invoke() ?: error("Clipboard is off")
                     "phone.clipboard_copy" -> phoneTools?.clipboardCopy(args.requiredString("text")) ?: error("Clipboard is off")
+                    "desktop.status" -> phoneTools?.desktopStatus?.invoke() ?: error("Desktop control is off")
+                    "desktop.open_app" -> phoneTools?.desktopOpenApp(args.requiredString("app")) ?: error("Desktop control is off")
+                    "desktop.stop" -> phoneTools?.desktopStop?.invoke() ?: error("Desktop control is off")
                     else -> error("Unknown tool")
                 }
             },
@@ -79,6 +88,7 @@ object McpWorkspaceTools {
             if ("path" in required) put("path", stringProperty("Project-relative file path"))
             if ("message" in required) put("message", stringProperty("Alert message"))
             if ("text" in required) put("text", stringProperty("Text to copy"))
+            if ("app" in required) put("app", stringProperty("Supported app: terminal, browser, or files"))
         })
         put("required", JsonArray(required.map { JsonPrimitive(it) }))
         put("additionalProperties", false)

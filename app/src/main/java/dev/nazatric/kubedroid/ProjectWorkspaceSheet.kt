@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -133,7 +134,7 @@ fun ProjectWorkspaceSheet(
                     shape = WorkspaceShapes.composer,
                 )
                 Surface(
-                    modifier = Modifier.width(88.dp).heightIn(min = 52.dp).tactileClickable(enabled = newProjectName.isNotBlank()) {
+                    modifier = Modifier.width(88.dp).height(52.dp).tactileClickable(enabled = newProjectName.isNotBlank()) {
                         runCatching { workspace.create(newProjectName) }
                             .onSuccess { created -> projects = workspace.projects(); selected = created; files = emptyList(); onProjectSelected(created.name); newProjectName = "" }
                             .onFailure { error = it.message ?: "Could not create project" }
@@ -156,7 +157,7 @@ fun ProjectWorkspaceSheet(
                     shape = WorkspaceShapes.composer,
                 )
                 Surface(
-                    modifier = Modifier.width(88.dp).heightIn(min = 52.dp).tactileClickable(
+                    modifier = Modifier.width(88.dp).height(52.dp).tactileClickable(
                         enabled = !gitWorking && cloneUrl.isNotBlank() && newProjectName.isNotBlank(),
                     ) {
                         val created = runCatching { workspace.create(newProjectName) }.getOrElse {

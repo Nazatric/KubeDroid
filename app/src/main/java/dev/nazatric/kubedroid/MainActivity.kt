@@ -63,6 +63,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -137,6 +138,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashRecoveryRecorder.install(filesDir)
         enableEdgeToEdge()
         runtimeClient = RuntimeServiceClient(this)
         runtimeClient.connectIfRunning()
@@ -146,16 +148,26 @@ class MainActivity : ComponentActivity() {
         val providerStorage = ProviderVaultStorage(applicationContext)
         val providerVault = ProviderKeyVault(providerStorage, providerStorage)
         val projectWorkspace = ProjectWorkspace(filesDir)
+        val commandRunner = LinuxCommandRunner(linuxEnvironment, providerVault)
+        val activeDesktopDirectory = AtomicReference(File(filesDir, "workspace"))
         val phoneSettings = WorkspaceStateStore(filesDir).load().phoneTools
-        enabledPhoneTools.set(phoneToolNames(phoneSettings.enabled, phoneSettings.alerts, phoneSettings.workspaceFiles, phoneSettings.deviceInfo, phoneSettings.clipboard, phoneSettings.filter))
+        enabledPhoneTools.set(phoneToolNames(phoneSettings.enabled, phoneSettings.alerts, phoneSettings.workspaceFiles, phoneSettings.deviceInfo, phoneSettings.clipboard, phoneSettings.desktopControl, phoneSettings.filter))
         val mcpServer = LoopbackMcpHttpServer(McpWorkspaceTools.create(
             filesDirectory = filesDir,
             enabledTools = { enabledPhoneTools.get() },
-            phoneTools = phoneToolCallbacks(applicationContext),
+            phoneTools = phoneToolCallbacks(applicationContext) { action ->
+                val command = when {
+                    action == "status" -> "bash /workspace/.kubedroid/bin/kubedroid-gui status"
+                    action == "stop" -> "bash /workspace/.kubedroid/bin/kubedroid-gui stop"
+                    action in setOf("terminal", "browser", "files") -> "bash /workspace/.kubedroid/bin/kubedroid-gui app $action"
+                    else -> null
+                }
+                if (command == null) false to "Unsupported desktop action"
+                else commandRunner.run(command, activeDesktopDirectory.get(), timeoutSeconds = 10).let { it.success to it.output }
+            },
         ))
         val mcpEndpoint = mcpServer.start()
         mcpHttpServer = mcpServer
-        val commandRunner = LinuxCommandRunner(linuxEnvironment, providerVault)
         val gitExecutor = LinuxGitCommandExecutor(commandRunner)
         val workspaceGit = WorkspaceGit(commandExecutor = gitExecutor)
         terminalSessions = TerminalSessionManager(
@@ -185,7 +197,9 @@ class MainActivity : ComponentActivity() {
                     mcpEndpoint = mcpEndpoint,
                     enabledPhoneTools = enabledPhoneTools,
                     onActiveProjectChanged = { name ->
-                        linuxEnvironment.setActiveProjectDirectory(name?.let { projectWorkspace.project(it)?.directory })
+                        val directory = name?.let { projectWorkspace.project(it)?.directory }
+                        activeDesktopDirectory.set(directory ?: File(filesDir, "workspace"))
+                        linuxEnvironment.setActiveProjectDirectory(directory)
                     },
                 )
             }
@@ -227,6 +241,7 @@ private fun WorkspaceShell(
     var headerBottomPx by remember { mutableStateOf(0) }
     var screenFullscreen by remember { mutableStateOf(false) }
     var toolsSetupRunning by remember { mutableStateOf(false) }
+    var desktopInstallRunning by remember { mutableStateOf(false) }
     var resumeCount by remember { mutableStateOf(0) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -235,10 +250,10 @@ private fun WorkspaceShell(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     val preferences = remember(context) { context.getSharedPreferences(PREFERENCES_FILE, 0) }
-    var startDesktopOnLaunch by remember { mutableStateOf(preferences.getBoolean(START_DESKTOP_ON_LAUNCH, false)) }
-    LaunchedEffect(Unit) {
-        if (startDesktopOnLaunch) viewModel.switchMode(WorkspaceMode.Screen)
-    }
+    var startDesktopOnLaunch by remember { mutableStateOf(preferences.getBoolean(START_DESKTOP_ON_LAUNCH, true)) }
+    var crashReport by remember(context) { mutableStateOf(CrashRecoveryRecorder.read(context.filesDir)) }
+    var desktopAutoStartError by remember { mutableStateOf<String?>(null) }
+    val desktopContextPermissions by rememberUpdatedState(state.phoneTools.desktopControl to (linuxState.activeDistro != null && !linuxState.useBasicShell))
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val hazeState = rememberHazeState()
     val blurStyle = remember(colors.surface) {
@@ -275,19 +290,68 @@ private fun WorkspaceShell(
         })
     }
     DisposableEffect(guiController) { onDispose { guiController.close() } }
+    LaunchedEffect(guiController, startDesktopOnLaunch, linuxState.activeDistro, linuxState.useBasicShell, state.mode) {
+        if (WorkspaceInteractionPolicy.shouldAutoStartDesktop(
+                preferenceEnabled = startDesktopOnLaunch,
+                mode = state.mode,
+                linuxReady = linuxState.activeDistro != null && !linuxState.useBasicShell,
+            )) {
+            try {
+                desktopAutoStartError = guiController.startOnDesktopEntry(768, 1024)?.exceptionOrNull()?.message
+                guiController.currentClient()?.setVisible(state.mode == WorkspaceMode.Screen)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                desktopAutoStartError = failure.message ?: "Desktop could not start. Try again."
+            }
+        } else desktopAutoStartError = null
+    }
     LaunchedEffect(guiController, state.mode) { guiController.currentClient()?.setVisible(state.mode == WorkspaceMode.Screen) }
     val chatController = remember(scope, linuxEnvironment, projectWorkspace, commandRunner, providerVault, activeChatDirectory, state.activeSessionId, state.mcpServers, mcpEndpoint) {
-        ChatAcpController(scope, linuxEnvironment, commandRunner, providerVault, { activeChatDirectory }, state.messages) {
-            listOf(McpServerConfig(
-                name = "kubedroid-workspace",
-                command = "/usr/bin/python3",
-                args = listOf("/workspace/.kubedroid/bin/kubedroid-mcp-stdio"),
-                env = mapOf(
-                    "KUBEDROID_MCP_URL" to "http://127.0.0.1:${mcpEndpoint.port}/mcp",
-                    "KUBEDROID_MCP_TOKEN" to mcpEndpoint.bearerToken,
-                ),
-            )) + state.mcpServers
-        }
+        ChatAcpController(
+            scope = scope,
+            linux = linuxEnvironment,
+            commandRunner = commandRunner,
+            vault = providerVault,
+            activeDirectory = { activeChatDirectory },
+            initialMessages = state.messages,
+            mcpServers = {
+                listOf(McpServerConfig(
+                    name = "kubedroid-workspace",
+                    command = "/usr/bin/python3",
+                    args = listOf("/workspace/.kubedroid/bin/kubedroid-mcp-stdio"),
+                    env = mapOf(
+                        "KUBEDROID_MCP_URL" to "http://127.0.0.1:${mcpEndpoint.port}/mcp",
+                        "KUBEDROID_MCP_TOKEN" to mcpEndpoint.bearerToken,
+                    ),
+                )) + state.mcpServers
+            },
+            liveDesktopContext = {
+                if (!desktopContextPermissions.first) "Desktop MCP controls are off; do not claim live desktop access."
+                else if (!desktopContextPermissions.second) "Linux is not active; the desktop is unavailable."
+                else {
+                    val result = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        commandRunner.run("bash /workspace/.kubedroid/bin/kubedroid-gui status", activeChatDirectory, timeoutSeconds = 8)
+                    }
+                    when {
+                        !result.success -> "Live desktop status could not be verified. Do not claim that it is running."
+                        else -> {
+                            val installed = result.output.lineSequence().any { it.trim() == "INSTALLED" }
+                            val port = Regex("RUNNING (\\d+)").find(result.output)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                            val stopped = result.output.lineSequence().any { it.trim() == "STOPPED" }
+                            val known = when {
+                                port != null -> dev.nazatric.kubedroid.gui.GuiDesktopStatus(installed, true, port)
+                                installed && stopped -> dev.nazatric.kubedroid.gui.GuiDesktopStatus(installed = true, running = false)
+                                result.output.lineSequence().any { it.trim() == "NOT_INSTALLED" } -> dev.nazatric.kubedroid.gui.GuiDesktopStatus(installed = false)
+                                else -> null
+                            }
+                            if (known == null) "Desktop status could not be verified. Do not claim Linux apps are open."
+                            else guiController.agentContext(known)
+                        }
+                    }
+                }
+            },
+        )
     }
     val chatState by chatController.state.collectAsState()
     val parallelSessions by chatController.parallelSessions.collectAsState()
@@ -338,7 +402,7 @@ private fun WorkspaceShell(
 
     LaunchedEffect(state.phoneTools) {
         val settings = state.phoneTools
-        enabledPhoneTools.set(phoneToolNames(settings.enabled, settings.alerts, settings.workspaceFiles, settings.deviceInfo, settings.clipboard, settings.filter))
+        enabledPhoneTools.set(phoneToolNames(settings.enabled, settings.alerts, settings.workspaceFiles, settings.deviceInfo, settings.clipboard, settings.desktopControl, settings.filter))
     }
     LaunchedEffect(agentManager) { agentManager.refresh() }
     LaunchedEffect(linuxState.activeDistro, linuxState.useBasicShell) { viewModel.setHasDevTools(null) }
@@ -496,6 +560,18 @@ private fun WorkspaceShell(
                     terminalSessions.sendToSession(sessionId, "kubedroid-setup-tools")
                 },
                 toolsSetupRunning = toolsSetupRunning,
+                desktopInstallRunning = desktopInstallRunning,
+                onInstallDesktop = {
+                    desktopInstallRunning = true
+                    try {
+                        val result = guiController.install()
+                        if (result.first && (startDesktopOnLaunch || state.mode == WorkspaceMode.Screen)) {
+                            desktopAutoStartError = guiController.startOnDesktopEntry(768, 1024)?.exceptionOrNull()?.message
+                            guiController.currentClient()?.setVisible(true)
+                        }
+                        result
+                    } finally { desktopInstallRunning = false }
+                },
                 chatState = chatState,
                 agentStatuses = agentStatuses,
                 parallelSessionIds = parallelSessionIds,
@@ -709,6 +785,49 @@ private fun WorkspaceShell(
             dismissButton = { TextButton(onClick = { resetLinuxConfirmation = false }) { Text("Cancel") } },
         )
     }
+    desktopAutoStartError?.takeIf { crashReport == null }?.let { message ->
+        AlertDialog(
+            onDismissRequest = { desktopAutoStartError = null },
+            containerColor = colors.surface,
+            title = { Text("Desktop not ready") },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = {
+                    desktopAutoStartError = null
+                    scope.launch {
+                        val result = guiController.start(768, 1024)
+                        desktopAutoStartError = result.exceptionOrNull()?.message
+                        guiController.currentClient()?.setVisible(state.mode == WorkspaceMode.Screen)
+                    }
+                }) { Text("Retry") }
+            },
+            dismissButton = { TextButton(onClick = { desktopAutoStartError = null }) { Text("Dismiss") } },
+        )
+    }
+    if (crashReport != null) {
+        AlertDialog(
+            onDismissRequest = {
+                CrashRecoveryRecorder.clear(context.filesDir)
+                crashReport = null
+            },
+            containerColor = colors.surface,
+            title = { Text("App recovered") },
+            text = { Text("KubeDroid closed unexpectedly last time.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    CrashRecoveryRecorder.clear(context.filesDir)
+                    crashReport = null
+                    viewModel.switchMode(WorkspaceMode.Chat)
+                }) { Text("Open Chat") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    CrashRecoveryRecorder.clear(context.filesDir)
+                    crashReport = null
+                }) { Text("Dismiss") }
+            },
+        )
+    }
 }
 
 @Composable
@@ -761,6 +880,8 @@ private fun WorkspaceContent(
     terminalSessions: TerminalSessionManager,
     onInstallTools: () -> Unit,
     toolsSetupRunning: Boolean,
+    desktopInstallRunning: Boolean,
+    onInstallDesktop: suspend () -> Pair<Boolean, String>,
     guiController: GuiDesktopController,
     workspaceDirectory: File,
     onFullscreenChanged: (Boolean) -> Unit,
@@ -818,7 +939,7 @@ private fun WorkspaceContent(
                 onHyperlinkClick = onHyperlinkClick,
                 showInstallToolsOffer = WorkspaceInteractionPolicy.shouldShowInstallToolsOffer(
                     linuxReady = linuxState.installedDistro != null && !linuxState.useBasicShell,
-                    setupRunning = toolsSetupRunning,
+                    setupRunning = toolsSetupRunning || desktopInstallRunning,
                     hasDevTools = state.hasDevTools,
                     dismissed = state.installToolsOfferDismissed,
                 ),
@@ -851,11 +972,7 @@ private fun WorkspaceContent(
             workspaceDirectory = workspaceDirectory,
             linuxInstalled = linuxState.activeDistro != null && !linuxState.useBasicShell,
             onGoToTerminal = { viewModel.switchMode(WorkspaceMode.Terminal) },
-            onInstallDesktop = {
-                val sessionId = state.activeSessionId ?: state.sessions.firstOrNull()?.id ?: "session-1"
-                terminalSessions.sendToSession(sessionId, "bash /workspace/.kubedroid/bin/kubedroid-gui install")
-                viewModel.switchMode(WorkspaceMode.Terminal)
-            },
+            onInstallDesktop = onInstallDesktop,
             onFullscreenChanged = onFullscreenChanged,
             modifier = modifier,
         )

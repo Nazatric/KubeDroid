@@ -75,7 +75,7 @@ class RfbVncClient(
                 write(byteArrayOf(1)) // shared session
                 frameWidth = input.readUnsignedShort()
                 frameHeight = input.readUnsignedShort()
-                require(frameWidth in 1..MAX_DIMENSION && frameHeight in 1..MAX_DIMENSION) { "Desktop size is not supported" }
+                require(isSupportedGuiFrame(frameWidth, frameHeight)) { "Desktop size is not supported" }
                 input.readFully(ByteArray(16))
                 val nameLength = readBoundedLength(input, MAX_REASON_BYTES, "Desktop name")
                 input.readFully(ByteArray(nameLength))
@@ -148,7 +148,7 @@ class RfbVncClient(
                     check(RfbProtocolCodec.applyZlibRect(frame, frameWidth, frameHeight, x, y, width, height, data, inflater)) { "Desktop sent an invalid compressed frame" }
                 }
                 RfbProtocolCodec.DESKTOP_SIZE -> {
-                    require(width in 1..MAX_DIMENSION && height in 1..MAX_DIMENSION) { "Desktop size is not supported" }
+                    require(isSupportedGuiFrame(width, height)) { "Desktop size is not supported" }
                     frameWidth = width; frameHeight = height; frame = IntArray(width * height)
                 }
                 else -> error("Desktop used an unsupported image format")
@@ -183,11 +183,16 @@ class RfbVncClient(
 
     fun saveScreenshotToWorkspace(targetFile: File): Result<Unit> = runCatching {
         val snapshot = frameState.value
-        require(snapshot.width > 0 && snapshot.height > 0 && snapshot.argb.isNotEmpty()) { "No desktop image is available" }
+        require(isSupportedGuiFrame(snapshot.width, snapshot.height) && snapshot.argb.size.toLong() == snapshot.width.toLong() * snapshot.height.toLong()) {
+            "No desktop image is available"
+        }
         targetFile.parentFile?.mkdirs()
         val bitmap = Bitmap.createBitmap(snapshot.argb, snapshot.width, snapshot.height, Bitmap.Config.ARGB_8888)
-        targetFile.outputStream().use { output -> check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) }
-        bitmap.recycle()
+        try {
+            targetFile.outputStream().use { output -> check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) }
+        } finally {
+            bitmap.recycle()
+        }
     }
 
     override fun disconnect() {
@@ -217,8 +222,7 @@ class RfbVncClient(
 
     companion object {
         private const val READ_TIMEOUT_MS = 10_000
-        private const val FRAME_DELAY_MS = 33L
-        private const val MAX_DIMENSION = 4_096
+        private const val FRAME_DELAY_MS = 50L
         private const val MAX_RECT_BYTES = 64 * 1024 * 1024
         private const val MAX_REASON_BYTES = 4_096
     }

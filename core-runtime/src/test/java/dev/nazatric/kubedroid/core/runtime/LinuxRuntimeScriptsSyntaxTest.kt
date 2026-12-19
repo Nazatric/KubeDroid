@@ -54,6 +54,7 @@ class LinuxRuntimeScriptsSyntaxTest {
         assertTrue(agent.contains("export NODE_OPTIONS=--dns-result-order=ipv4first"))
         assertTrue(agent.contains("/tmp/kubedroid-agent-install.lock"))
         assertTrue(gui.contains("tigervnc-standalone-server"))
+        assertTrue(gui.contains("x11-utils xdotool wmctrl xclip procps"))
         assertTrue(gui.contains("start_daemon /tmp/kubedroid-xvnc.log"))
         assertTrue(gui.contains("start_daemon /tmp/kubedroid-xvfb.log"))
         assertTrue(gui.contains("start_daemon /tmp/kubedroid-fluxbox.log"))
@@ -74,7 +75,7 @@ class LinuxRuntimeScriptsSyntaxTest {
         assertTrue(gui.contains("tail -n 12 \"${'$'}log\""))
         assertTrue(gui.contains("Done! Desktop is ready."))
         assertTrue(alpineGui.contains("TigerVNC server unavailable; using Xvfb fallback"))
-        assertTrue(alpineGui.contains("apk add --no-cache xvfb x11vnc fluxbox xterm xdpyinfo procps"))
+        assertTrue(alpineGui.contains("apk add --no-cache xvfb x11vnc fluxbox xterm xdpyinfo xdotool wmctrl xclip procps"))
     }
 
     @Test fun setupToolsExitsQuicklyWhenRequiredToolsAlreadyWork() {

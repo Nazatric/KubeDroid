@@ -68,6 +68,32 @@ class McpProtocolTest {
         assertTrue(hidden["result"]!!.jsonObject["tools"]!!.jsonArray.isEmpty())
     }
 
+    @Test fun desktopToolsStayHiddenUntilEnabledAndValidateTheAppName() = runBlocking {
+        val enabled = mutableSetOf<String>()
+        val handler = McpWorkspaceTools.create(
+            temporaryFolder.newFolder("desktop-tools"),
+            enabledTools = { enabled },
+            phoneTools = McpPhoneToolCallbacks(
+                alert = { kotlinx.serialization.json.JsonPrimitive("sent") },
+                deviceInfo = { kotlinx.serialization.json.JsonPrimitive("device") },
+                clipboardRead = { kotlinx.serialization.json.JsonPrimitive("clipboard") },
+                clipboardCopy = { kotlinx.serialization.json.JsonPrimitive("copied") },
+                desktopStatus = { kotlinx.serialization.json.JsonPrimitive("running") },
+                desktopOpenApp = { kotlinx.serialization.json.JsonPrimitive("opened:$it") },
+                desktopStop = { kotlinx.serialization.json.JsonPrimitive("stopped") },
+            ),
+        )
+        val hidden = Json.parseToJsonElement(handler.handle("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""")).jsonObject
+        assertTrue(hidden["result"]!!.jsonObject["tools"]!!.jsonArray.isEmpty())
+        enabled += "desktop.*"
+        val visible = Json.parseToJsonElement(handler.handle("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""")).jsonObject
+        assertEquals(setOf("desktop.status", "desktop.open_app", "desktop.stop"), visible["result"]!!.jsonObject["tools"]!!.jsonArray.map { it.jsonObject["name"]!!.jsonPrimitive.content }.toSet())
+        val opened = Json.parseToJsonElement(handler.handle("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"desktop.open_app","arguments":{"app":"browser"}}}""")).jsonObject
+        assertEquals("opened:browser", opened["result"]!!.jsonObject["structuredContent"]!!.jsonPrimitive.content)
+        val invalid = Json.parseToJsonElement(handler.handle("""{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"desktop.open_app","arguments":{"app":"; id"}}}""")).jsonObject
+        assertTrue(invalid.containsKey("error"))
+    }
+
     @Test fun configRoundTripsAndInvalidStorageIsSafe() {
         val configs = listOf(McpServerConfig("local", command = "/usr/bin/mcp", args = listOf("--stdio"), toolAllowList = listOf("read.*")))
         assertEquals(configs, McpServerConfigCodec.decode(McpServerConfigCodec.encode(configs)))
