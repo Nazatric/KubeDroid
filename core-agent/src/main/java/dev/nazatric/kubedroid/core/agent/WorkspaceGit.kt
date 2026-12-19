@@ -116,7 +116,10 @@ case "${'$'}1" in *sername*) printf '%s\n' "${'$'}GIT_USERNAME" ;; *) printf '%s
         val finished = try {
             process.waitFor(timeoutSeconds.coerceAtLeast(1), TimeUnit.SECONDS)
         } catch (interrupted: InterruptedException) {
-            process.destroyForcibly()
+            runCatching { process.destroyForcibly() }
+            runCatching { process.waitFor(1, TimeUnit.SECONDS) }
+            runCatching { process.inputStream.close() }
+            runCatching { reader.join(1_000) }
             Thread.currentThread().interrupt()
             throw interrupted
         }

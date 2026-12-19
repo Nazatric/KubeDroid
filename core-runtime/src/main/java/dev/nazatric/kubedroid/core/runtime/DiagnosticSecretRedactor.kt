@@ -7,9 +7,13 @@ object DiagnosticSecretRedactor {
     )
     private val bearer = Regex("(?i)\\bBearer\\s+[A-Za-z0-9._~+/=-]+")
     private val githubToken = Regex("\\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\\b")
+    private val providerToken = Regex("\\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,}|xox[baprs]-[A-Za-z0-9-]{20,}|glpat-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16})\\b")
+    private val urlCredentials = Regex("(?i)(https?://)[^\\s/@:]+:[^\\s/@]+@")
 
     fun redact(value: String): String = value
         .replace(assignments, "${'$'}1[redacted]")
         .replace(bearer, "Bearer [redacted]")
         .replace(githubToken, "[redacted]")
+        .replace(providerToken, "[redacted]")
+        .replace(urlCredentials, "${'$'}1[redacted]@")
 }

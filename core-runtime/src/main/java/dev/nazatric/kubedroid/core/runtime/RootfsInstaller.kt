@@ -215,10 +215,19 @@ class RootfsInstaller(context: Context) {
             }
             if (required && process.exitValue() != 0) error("Linux setup could not finish")
         } catch (cancelled: CancellationException) {
-            process.destroy()
-            if (!process.waitFor(500, java.util.concurrent.TimeUnit.MILLISECONDS)) process.destroyForcibly()
+            runCatching { process.destroy() }
+            runCatching {
+                if (!process.waitFor(500, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                    process.destroyForcibly()
+                    process.waitFor(1, java.util.concurrent.TimeUnit.SECONDS)
+                }
+            }
             throw cancelled
         } finally {
+            if (process.isAlive) {
+                runCatching { process.destroyForcibly() }
+                runCatching { process.waitFor(1, java.util.concurrent.TimeUnit.SECONDS) }
+            }
             log.delete()
         }
     }

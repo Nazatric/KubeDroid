@@ -18,9 +18,13 @@ class DiagnosticSecretRedactorTest {
         assertTrue(safe.contains("[redacted]"))
     }
 
-    @Test fun redactsGitHubAndVncSecretsAcrossCaseVariants() {
-        val safe = DiagnosticSecretRedactor.redact("ghp_abcdefghijklmnopqrstuvwxyz012345 VNC_PASS=one-time-pass")
+    @Test fun redactsGitHubVncUrlAndProviderSecrets() {
+        val safe = DiagnosticSecretRedactor.redact(
+            "ghp_abcdefghijklmnopqrstuvwxyz012345 VNC_PASS=one-time-pass https://user:private-password@example.test sk-proj-abcdefghijklmnopqrstuvwxyz012345",
+        )
         assertFalse(safe.contains("ghp_"))
         assertFalse(safe.contains("one-time-pass"))
+        assertFalse(safe.contains("private-password"))
+        assertFalse(safe.contains("sk-proj-"))
     }
 }

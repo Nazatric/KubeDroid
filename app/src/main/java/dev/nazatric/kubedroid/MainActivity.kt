@@ -134,12 +134,18 @@ class MainActivity : ComponentActivity() {
     private lateinit var runtimeClient: RuntimeServiceClient
     private lateinit var terminalSessions: TerminalSessionManager
     private lateinit var linuxEnvironment: LinuxEnvironmentController
+    private lateinit var diagnosticLogManager: DiagnosticLogManager
     private var mcpHttpServer: LoopbackMcpHttpServer? = null
     private val enabledPhoneTools = AtomicReference<Set<String>>(emptySet())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CrashRecoveryRecorder.install(filesDir)
+        val diagnosticPreferences = getSharedPreferences(PREFERENCES_FILE, 0)
+        diagnosticLogManager = DiagnosticLogManager(
+            applicationContext,
+            isEnabled = { diagnosticPreferences.getBoolean(DIAGNOSTIC_LOGGING_ENABLED, false) },
+        )
         enableEdgeToEdge()
         runtimeClient = RuntimeServiceClient(this)
         runtimeClient.connectIfRunning()
@@ -166,7 +172,7 @@ class MainActivity : ComponentActivity() {
                 if (command == null) false to "Unsupported desktop action"
                 else commandRunner.run(command, activeDesktopDirectory.get(), timeoutSeconds = 10).let { it.success to it.output }
             },
-        ))
+        ), diagnostics = diagnosticLogManager)
         val mcpEndpoint = mcpServer.start()
         mcpHttpServer = mcpServer
         val gitExecutor = LinuxGitCommandExecutor(commandRunner)
@@ -196,6 +202,7 @@ class MainActivity : ComponentActivity() {
                     providerVault = providerVault,
                     linuxEnvironment = linuxEnvironment,
                     mcpEndpoint = mcpEndpoint,
+                    diagnosticLogManager = diagnosticLogManager,
                     enabledPhoneTools = enabledPhoneTools,
                     onActiveProjectChanged = { name ->
                         val directory = name?.let { projectWorkspace.project(it)?.directory }
@@ -212,6 +219,7 @@ class MainActivity : ComponentActivity() {
         mcpHttpServer?.close()
         mcpHttpServer = null
         if (::linuxEnvironment.isInitialized) linuxEnvironment.close()
+        if (::diagnosticLogManager.isInitialized) diagnosticLogManager.close()
         if (::runtimeClient.isInitialized) runtimeClient.close()
         super.onDestroy()
     }
@@ -229,6 +237,7 @@ private fun WorkspaceShell(
     providerVault: ProviderKeyVault,
     linuxEnvironment: LinuxEnvironmentController,
     mcpEndpoint: LoopbackMcpHttpServer.Endpoint,
+    diagnosticLogManager: DiagnosticLogManager,
     enabledPhoneTools: AtomicReference<Set<String>>,
     onActiveProjectChanged: (String?) -> Unit,
 ) {
@@ -253,11 +262,11 @@ private fun WorkspaceShell(
     val preferences = remember(context) { context.getSharedPreferences(PREFERENCES_FILE, 0) }
     var startDesktopOnLaunch by remember { mutableStateOf(preferences.getBoolean(START_DESKTOP_ON_LAUNCH, true)) }
     var diagnosticLogsEnabled by remember { mutableStateOf(preferences.getBoolean(DIAGNOSTIC_LOGGING_ENABLED, false)) }
-    val diagnosticLogManager = remember(context) {
-        DiagnosticLogManager(context, isEnabled = { preferences.getBoolean(DIAGNOSTIC_LOGGING_ENABLED, false) })
-    }
     LaunchedEffect(diagnosticLogManager) { diagnosticLogManager.log("app", "session_started", "version=${BuildConfig.VERSION_NAME}") }
     var crashReport by remember(context) { mutableStateOf(CrashRecoveryRecorder.read(context.filesDir)) }
+    LaunchedEffect(diagnosticLogManager, crashReport != null) {
+        if (crashReport != null) diagnosticLogManager.log("crash", "previous_crash_report", "redacted_report_available=true")
+    }
     var crashReportMessage by remember { mutableStateOf<String?>(null) }
     var desktopAutoStartError by remember { mutableStateOf<String?>(null) }
     val desktopContextPermissions by rememberUpdatedState(state.phoneTools.desktopControl to (linuxState.activeDistro != null && !linuxState.useBasicShell))
@@ -606,7 +615,8 @@ private fun WorkspaceShell(
                     diagnosticLogManager.log("gui", "desktop_install_started")
                     try {
                         val result = guiController.install(onOutput)
-                        diagnosticLogManager.log("gui", "desktop_install_finished", "success=${result.first}")
+                        if (result.first) diagnosticLogManager.log("gui", "desktop_install_finished", "success=true")
+                        else diagnosticLogManager.critical("gui", "desktop_install_failed", "retryable=true")
                         if (result.first && (startDesktopOnLaunch || state.mode == WorkspaceMode.Screen)) {
                             desktopAutoStartError = guiController.startOnDesktopEntry(768, 1024)?.exceptionOrNull()?.message
                             guiController.currentClient()?.setVisible(true)
@@ -731,9 +741,10 @@ private fun WorkspaceShell(
         onEnabledChange = { enabled ->
             diagnosticLogsEnabled = enabled
             preferences.edit().putBoolean(DIAGNOSTIC_LOGGING_ENABLED, enabled).apply()
-            diagnosticLogManager.log("settings", "diagnostic_logging_changed", "enabled=$enabled")
+            diagnosticLogManager.setEnabled(enabled)
+            if (enabled) diagnosticLogManager.log("settings", "diagnostic_logging_enabled")
         },
-        onExport = { diagnosticLogManager.exportCurrent() },
+        onExport = { diagnosticLogManager.flushNow() },
         onDismiss = viewModel::dismissDestination,
     )
     exportMessage?.let { message ->

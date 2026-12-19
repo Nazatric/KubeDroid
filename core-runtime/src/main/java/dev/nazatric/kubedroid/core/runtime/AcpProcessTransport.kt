@@ -76,7 +76,12 @@ class AcpProcessTransport private constructor(
         runCatching { writer.close() }
         if (process.isAlive) {
             process.destroy()
-            runCatching { if (!process.waitFor(300, TimeUnit.MILLISECONDS)) process.destroyForcibly() }
+            runCatching {
+                if (!process.waitFor(300, TimeUnit.MILLISECONDS)) {
+                    process.destroyForcibly()
+                    process.waitFor(1, TimeUnit.SECONDS)
+                }
+            }
         }
         incoming.close()
         scope.cancel()
