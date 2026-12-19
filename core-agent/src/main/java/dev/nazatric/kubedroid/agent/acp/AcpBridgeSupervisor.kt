@@ -75,6 +75,8 @@ class AcpBridgeSupervisor(
     suspend fun respondToPermission(requestId: String, optionId: String?) = current?.respondToPermission(requestId, optionId) ?: Unit
     suspend fun cancelCurrentTurn() = current?.cancelCurrentTurn() ?: Unit
 
+    suspend fun forceRestart() = reconnect()
+
     fun disconnect() {
         generation++
         manuallyDisconnected = true

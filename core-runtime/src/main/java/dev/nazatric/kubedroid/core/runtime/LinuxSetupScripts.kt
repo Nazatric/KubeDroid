@@ -140,11 +140,8 @@ stop_session() {
   rm -f "${'$'}PIDS" "${'$'}PASSFILE" /tmp/.X1-lock /tmp/.X11-unix/X1
 }
 print_failure_logs() {
-  for log in /tmp/kubedroid-xvnc.log /tmp/kubedroid-xvfb.log /tmp/kubedroid-fluxbox.log /tmp/kubedroid-xterm.log /tmp/kubedroid-x11vnc.log; do
-    [ -f "${'$'}log" ] || continue
-    echo "--- Last 12 lines: ${'$'}log ---" >&2
-    tail -n 12 "${'$'}log" >&2 || true
-  done
+  echo XVNC_FAILED >&2
+  if [ -f /tmp/kubedroid-xvnc.log ]; then tail -n 30 /tmp/kubedroid-xvnc.log >&2 || true; fi
 }
 start_daemon() {
   log="${'$'}1"; shift
@@ -159,7 +156,7 @@ case "${'$'}ACTION" in
     echo 'Preparing desktop packages...'
     dpkg --configure -a || true
     apt-get update
-    apt-get install -y --no-install-recommends tigervnc-standalone-server xvfb x11vnc fluxbox xterm x11-utils xdotool wmctrl xclip procps
+    apt-get install -y --no-install-recommends tigervnc-standalone-server tigervnc-tools xvfb x11vnc fluxbox xterm x11-utils xdotool wmctrl xclip procps
     echo 'Done! Desktop is ready.' ;;
   status)
     if command -v fluxbox >/dev/null 2>&1 && command -v xterm >/dev/null 2>&1 && { command -v Xvnc >/dev/null 2>&1 || command -v Xtigervnc >/dev/null 2>&1 || { command -v Xvfb >/dev/null 2>&1 && command -v x11vnc >/dev/null 2>&1; }; }; then echo INSTALLED; else echo NOT_INSTALLED; fi
@@ -173,12 +170,18 @@ case "${'$'}ACTION" in
     case "${'$'}H" in ''|*[!0-9]*) echo 'Invalid height' >&2; exit 2 ;; esac
     case "${'$'}PORT" in ''|*[!0-9]*) echo 'Invalid port' >&2; exit 2 ;; esac
     [ "${'$'}W" -ge 480 ] && [ "${'$'}W" -le 1920 ] && [ "${'$'}H" -ge 480 ] && [ "${'$'}H" -le 1920 ] && [ "${'$'}PORT" -ge 5901 ] && [ "${'$'}PORT" -le 5999 ] || { echo 'Size or port is outside the allowed range' >&2; exit 2; }
-    [ -n "${'$'}{KUBEDROID_VNC_PASS:-}" ] || { echo 'VNC password is required' >&2; exit 2; }
     stop_session
     command -v fluxbox >/dev/null && command -v xterm >/dev/null || { echo 'Install desktop packages first' >&2; exit 1; }
     if ! command -v Xvnc >/dev/null 2>&1 && ! command -v Xtigervnc >/dev/null 2>&1 && { ! command -v Xvfb >/dev/null 2>&1 || ! command -v x11vnc >/dev/null 2>&1; }; then echo 'Install a VNC X server or Xvfb and x11vnc first' >&2; exit 1; fi
-    if ! x11vnc -storepasswd "${'$'}KUBEDROID_VNC_PASS" "${'$'}PASSFILE" >/dev/null 2>&1; then echo 'Could not create the VNC password file.' >&2; unset KUBEDROID_VNC_PASS; exit 1; fi
-    [ -s "${'$'}PASSFILE" ] || { echo 'The VNC password file is empty.' >&2; unset KUBEDROID_VNC_PASS; exit 1; }
+    HOST_PASSFILE=/workspace/.kubedroid/gui.passwd
+    if [ -f "${'$'}HOST_PASSFILE" ]; then
+      [ "${'$'}(wc -c < "${'$'}HOST_PASSFILE" | tr -d ' ')" = 8 ] || { echo 'The workspace VNC password file must contain exactly 8 bytes.' >&2; exit 1; }
+      cp "${'$'}HOST_PASSFILE" "${'$'}PASSFILE"
+    else
+      [ -n "${'$'}{KUBEDROID_VNC_PASS:-}" ] || { echo 'VNC password is required' >&2; exit 2; }
+      if ! x11vnc -storepasswd "${'$'}KUBEDROID_VNC_PASS" "${'$'}PASSFILE" >/dev/null 2>&1; then echo 'Could not create the VNC password file.' >&2; unset KUBEDROID_VNC_PASS; exit 1; fi
+    fi
+    [ -s "${'$'}PASSFILE" ] && [ "${'$'}(wc -c < "${'$'}PASSFILE" | tr -d ' ')" = 8 ] || { echo 'The VNC password file must contain exactly 8 bytes.' >&2; unset KUBEDROID_VNC_PASS; exit 1; }
     chmod 0600 "${'$'}PASSFILE"
     unset KUBEDROID_VNC_PASS
     mkdir -p /tmp/.X11-unix
@@ -186,25 +189,36 @@ case "${'$'}ACTION" in
     XPID=-; FPID=-; TPID=-; VPID=-
     XVNC=$(command -v Xvnc || command -v Xtigervnc || true)
     if [ -n "${'$'}XVNC" ]; then
-      XPID="${'$'}(start_daemon /tmp/kubedroid-xvnc.log "${'$'}XVNC" :1 -geometry "${'$'}{W}x${'$'}{H}" -depth 24 -localhost -nolisten tcp -rfbport "${'$'}PORT" -rfbauth "${'$'}PASSFILE" -SecurityTypes VncAuth -AlwaysShared)"
+      XPID="${'$'}(start_daemon /tmp/kubedroid-xvnc.log "${'$'}XVNC" :1 -geometry "${'$'}{W}x${'$'}{H}" -depth 24 -interface 127.0.0.1 -localhost yes -nolisten tcp -rfbport "${'$'}PORT" -rfbauth "${'$'}PASSFILE" -SecurityTypes VncAuth -AlwaysShared)"
     else
       XPID="${'$'}(start_daemon /tmp/kubedroid-xvfb.log Xvfb :1 -screen 0 "${'$'}{W}x${'$'}{H}x24" -nolisten tcp -noreset -ac)"
     fi
     printf '%s %s %s %s %s\n' "${'$'}XPID" "${'$'}FPID" "${'$'}TPID" "${'$'}VPID" "${'$'}PORT" > "${'$'}PIDS"
-    i=0; while [ ! -S /tmp/.X11-unix/X1 ] && [ "${'$'}i" -lt 60 ]; do if ! kill -0 "${'$'}XPID" 2>/dev/null; then break; fi; sleep 0.1; i=${'$'}((i + 1)); done
-    if [ ! -S /tmp/.X11-unix/X1 ] || ! kill -0 "${'$'}XPID" 2>/dev/null; then print_failure_logs; stop_session; exit 1; fi
+    i=0
+    if [ -n "${'$'}XVNC" ]; then
+      while [ "${'$'}i" -lt 100 ]; do
+        if ! kill -0 "${'$'}XPID" 2>/dev/null; then break; fi
+        if python3 -c 'import socket,sys; s=socket.socket(); s.settimeout(.2); r=s.connect_ex(("127.0.0.1", int(sys.argv[1]))); s.close(); raise SystemExit(0 if r == 0 else 1)' "${'$'}PORT" >/dev/null 2>&1; then break; fi
+        sleep 0.1; i=${'$'}((i + 1))
+      done
+      if ! python3 -c 'import socket,sys; s=socket.socket(); s.settimeout(.2); r=s.connect_ex(("127.0.0.1", int(sys.argv[1]))); s.close(); raise SystemExit(0 if r == 0 else 1)' "${'$'}PORT" >/dev/null 2>&1; then print_failure_logs; stop_session; exit 1; fi
+    else
+      i=0; while [ ! -S /tmp/.X11-unix/X1 ] && [ "${'$'}i" -lt 60 ]; do if ! kill -0 "${'$'}XPID" 2>/dev/null; then break; fi; sleep 0.1; i=${'$'}((i + 1)); done
+      if [ ! -S /tmp/.X11-unix/X1 ] || ! kill -0 "${'$'}XPID" 2>/dev/null; then print_failure_logs; stop_session; exit 1; fi
+      VPID="${'$'}(start_daemon /tmp/kubedroid-x11vnc.log x11vnc -display :1 -noshm -noxrecord -noxfixes -noxdamage -xkb -forever -shared -localhost -rfbport "${'$'}PORT" -rfbauth "${'$'}PASSFILE" -wait 10 -defer 10)"
+      printf '%s %s %s %s %s\n' "${'$'}XPID" "${'$'}FPID" "${'$'}TPID" "${'$'}VPID" "${'$'}PORT" > "${'$'}PIDS"
+      i=0; while [ "${'$'}i" -lt 100 ]; do
+        if ! kill -0 "${'$'}VPID" 2>/dev/null; then break; fi
+        if python3 -c 'import socket,sys; s=socket.socket(); s.settimeout(.2); r=s.connect_ex(("127.0.0.1", int(sys.argv[1]))); s.close(); raise SystemExit(0 if r == 0 else 1)' "${'$'}PORT" >/dev/null 2>&1; then break; fi
+        sleep 0.1; i=${'$'}((i + 1))
+      done
+      if ! python3 -c 'import socket,sys; s=socket.socket(); s.settimeout(.2); r=s.connect_ex(("127.0.0.1", int(sys.argv[1]))); s.close(); raise SystemExit(0 if r == 0 else 1)' "${'$'}PORT" >/dev/null 2>&1; then print_failure_logs; stop_session; exit 1; fi
+    fi
     FPID="${'$'}(start_daemon /tmp/kubedroid-fluxbox.log env DISPLAY=:1 fluxbox)"
     TPID="${'$'}(start_daemon /tmp/kubedroid-xterm.log env DISPLAY=:1 xterm -geometry 110x32+16+16 -title KubeDroid -e /bin/sh -lc 'cd /workspace 2>/dev/null || cd /root; exec /bin/sh')"
-    if [ -z "${'$'}XVNC" ]; then VPID="${'$'}(start_daemon /tmp/kubedroid-x11vnc.log x11vnc -display :1 -noshm -noxrecord -noxfixes -noxdamage -xkb -forever -shared -localhost -rfbport "${'$'}PORT" -rfbauth "${'$'}PASSFILE" -wait 10 -defer 10)"; fi
     printf '%s %s %s %s %s\n' "${'$'}XPID" "${'$'}FPID" "${'$'}TPID" "${'$'}VPID" "${'$'}PORT" > "${'$'}PIDS"
-    i=0; while [ "${'$'}i" -lt 100 ]; do
-      if ! kill -0 "${'$'}XPID" 2>/dev/null || ! kill -0 "${'$'}FPID" 2>/dev/null || ! kill -0 "${'$'}TPID" 2>/dev/null || { valid_pid "${'$'}VPID" && ! kill -0 "${'$'}VPID" 2>/dev/null; }; then break; fi
-      if bash -c "</dev/tcp/127.0.0.1/${'$'}PORT" >/dev/null 2>&1; then echo "READY ${'$'}PORT"; exit 0; fi
-      sleep 0.1; i=${'$'}((i + 1))
-    done
-    print_failure_logs
-    stop_session
-    exit 1 ;;
+    echo "READY ${'$'}PORT"
+    exit 0 ;;
   app)
     APP="${'$'}{2:-}"
     [ -f "${'$'}PIDS" ] || { echo 'Start the desktop first' >&2; exit 1; }
@@ -234,7 +248,7 @@ esac
     private val ALPINE_GUI_SCRIPT = UBUNTU_GUI_SCRIPT
         .replace("apt-get update", "apk update")
         .replace(
-            "apt-get install -y --no-install-recommends tigervnc-standalone-server xvfb x11vnc fluxbox xterm x11-utils xdotool wmctrl xclip procps",
+            "apt-get install -y --no-install-recommends tigervnc-standalone-server tigervnc-tools xvfb x11vnc fluxbox xterm x11-utils xdotool wmctrl xclip procps",
             "apk add --no-cache xvfb x11vnc fluxbox xterm xdpyinfo xdotool wmctrl xclip procps\napk add --no-cache tigervnc || echo 'TigerVNC server unavailable; using Xvfb fallback'",
         )
         .replace("dpkg --configure -a || true", ":")

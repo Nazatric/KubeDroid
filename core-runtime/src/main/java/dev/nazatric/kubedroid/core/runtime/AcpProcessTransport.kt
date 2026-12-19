@@ -1,6 +1,7 @@
 package dev.nazatric.kubedroid.core.runtime
 
 import dev.nazatric.kubedroid.agent.acp.AcpAgentCapability
+import dev.nazatric.kubedroid.agent.acp.AcpJsonRpcCodec
 import dev.nazatric.kubedroid.agent.acp.AcpTransport
 import java.io.BufferedWriter
 import java.io.File
@@ -21,11 +22,13 @@ import kotlinx.coroutines.launch
 class AcpProcessTransport private constructor(
     private val process: Process,
     private val redactText: (String) -> String,
+    private val diagnostic: (String, String) -> Unit,
 ) : AcpTransport {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val incoming = Channel<String>(Channel.BUFFERED)
     private val outgoing = Channel<String>(Channel.UNLIMITED)
     private val diagnostics = ArrayDeque<String>(STDERR_LINES)
+    private var stderrLogCount = 0
     private val writer = BufferedWriter(OutputStreamWriter(process.outputStream, Charsets.UTF_8))
     override val incomingLines: Flow<String> = incoming.receiveAsFlow()
 
@@ -44,7 +47,10 @@ class AcpProcessTransport private constructor(
         scope.launch {
             runCatching {
                 process.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
-                    lines.forEach { line -> incoming.send(line) }
+                    lines.forEach { line ->
+                        diagnostic("rx", AcpJsonRpcCodec().redactedFrameSummary(line, MAX_DIAGNOSTIC_CHARS))
+                        incoming.send(line)
+                    }
                 }
             }.onFailure { incoming.close(it) }
                 .onSuccess { incoming.close() }
@@ -52,16 +58,21 @@ class AcpProcessTransport private constructor(
         scope.launch {
             runCatching {
                 process.errorStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
-                    lines.forEach { line -> synchronized(diagnostics) {
-                        if (diagnostics.size == STDERR_LINES) diagnostics.removeFirst()
-                        diagnostics.addLast(redactText(line).take(MAX_DIAGNOSTIC_CHARS))
-                    } }
+                    lines.forEach { line ->
+                        val safeLine = redactText(line).take(MAX_DIAGNOSTIC_CHARS)
+                        synchronized(diagnostics) {
+                            if (diagnostics.size == STDERR_LINES) diagnostics.removeFirst()
+                            diagnostics.addLast(safeLine)
+                        }
+                        if (stderrLogCount++ < MAX_LOGGED_STDERR_LINES) diagnostic("stderr", safeLine)
+                    }
                 }
             }
         }
     }
 
     override suspend fun sendLine(line: String) {
+        diagnostic("tx", AcpJsonRpcCodec().redactedFrameSummary(line, MAX_DIAGNOSTIC_CHARS))
         try { outgoing.send(line) } catch (_: ClosedSendChannelException) { error("Agent process is no longer available") }
     }
 
@@ -90,6 +101,7 @@ class AcpProcessTransport private constructor(
     companion object {
         private const val STDERR_LINES = 50
         private const val MAX_DIAGNOSTIC_CHARS = 1_024
+        private const val MAX_LOGGED_STDERR_LINES = 200
 
         fun launch(
             linux: LinuxEnvironmentController,
@@ -97,6 +109,7 @@ class AcpProcessTransport private constructor(
             workspaceDirectory: File,
             environment: Map<String, String>,
             redact: (String) -> String,
+            diagnostic: (String, String) -> Unit = { _, _ -> },
         ): AcpProcessTransport {
             require(agent.supportsAcp && agent.command.isNotEmpty()) { "This agent uses Terminal mode" }
             require(workspaceDirectory.isDirectory) { "Project folder is missing" }
@@ -107,7 +120,8 @@ class AcpProcessTransport private constructor(
                 environment().apply { clear(); putAll(spec.environment) }
                 redirectErrorStream(false)
             }.start()
-            return AcpProcessTransport(process, redact)
+            diagnostic("spawn", "agent=${agent.agentId} command=stdio")
+            return AcpProcessTransport(process, redact, diagnostic)
         }
 
         private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"

@@ -162,6 +162,7 @@ class MainActivity : ComponentActivity() {
         val mcpServer = LoopbackMcpHttpServer(McpWorkspaceTools.create(
             filesDirectory = filesDir,
             enabledTools = { enabledPhoneTools.get() },
+            diagnostic = { event, details -> diagnosticLogManager.log("mcp", event, details) },
             phoneTools = phoneToolCallbacks(applicationContext) { action ->
                 val command = when {
                     action == "status" -> "bash /workspace/.kubedroid/bin/kubedroid-gui status"
@@ -309,6 +310,8 @@ private fun WorkspaceShell(
                 val result = commandRunner.runStreaming(command, activeChatDirectory, environment, onOutput = onOutput)
                 result.success to result.output
             },
+            workspaceDirectory = activeChatDirectory,
+            diagnostic = { event, details -> diagnosticLogManager.log("gui", event, details) },
         )
     }
     DisposableEffect(guiController) { onDispose { guiController.close() } }
@@ -324,7 +327,7 @@ private fun WorkspaceShell(
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                desktopAutoStartError = failure.message ?: "Desktop could not start. Try again."
+                desktopAutoStartError = failure.message ?: "Desktop could not start. Check details or retry."
             }
         } else desktopAutoStartError = null
     }
@@ -373,6 +376,7 @@ private fun WorkspaceShell(
                     }
                 }
             },
+            diagnostic = { event, details -> diagnosticLogManager.log("acp", event, details) },
         )
     }
     val chatState by chatController.state.collectAsState()
@@ -617,10 +621,6 @@ private fun WorkspaceShell(
                         val result = guiController.install(onOutput)
                         if (result.first) diagnosticLogManager.log("gui", "desktop_install_finished", "success=true")
                         else diagnosticLogManager.critical("gui", "desktop_install_failed", "retryable=true")
-                        if (result.first && (startDesktopOnLaunch || state.mode == WorkspaceMode.Screen)) {
-                            desktopAutoStartError = guiController.startOnDesktopEntry(768, 1024)?.exceptionOrNull()?.message
-                            guiController.currentClient()?.setVisible(true)
-                        }
                         result
                     } finally {
                         desktopInstallRunning = false
@@ -1038,6 +1038,7 @@ private fun WorkspaceContent(
             onConnect = onChatConnect,
             onModelSelect = onChatModelSelect,
             onPermission = onChatPermission,
+            onCancel = chatController::cancel,
             onOpenAiTools = onOpenAiTools,
             onOpenTerminal = onOpenTerminal,
             parallelSessionIds = parallelSessionIds,

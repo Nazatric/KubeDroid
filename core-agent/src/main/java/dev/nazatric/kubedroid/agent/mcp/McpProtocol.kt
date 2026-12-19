@@ -32,6 +32,7 @@ class McpProtocolHandler(
     private val json: Json = Json { ignoreUnknownKeys = true },
     private val toolAllowList: List<String> = emptyList(),
     private val toolAllowListProvider: (() -> List<String>)? = null,
+    private val diagnostic: (String, String) -> Unit = { _, _ -> },
 ) {
     private val tools = tools.associateBy { it.name }
 
@@ -42,12 +43,13 @@ class McpProtocolHandler(
         val method = request["method"]?.let { runCatching { it.jsonPrimitive.content }.getOrNull() }
             ?: return error(id, -32600, "Invalid request")
         val params = request["params"] as? JsonObject ?: JsonObject(emptyMap())
+        diagnostic("request", "method=${method.take(100)}")
         return runCatching {
             when (method) {
                 "initialize" -> response(id, buildJsonObject {
                     put("protocolVersion", "2024-11-05")
                     put("capabilities", buildJsonObject { put("tools", buildJsonObject { }) })
-                    put("serverInfo", buildJsonObject { put("name", "KubeDroid"); put("version", "0.11.5-alpha") })
+                    put("serverInfo", buildJsonObject { put("name", "KubeDroid"); put("version", "0.11.7-alpha") })
                 })
                 "notifications/initialized" -> ""
                 "ping" -> response(id, buildJsonObject { })
@@ -59,7 +61,9 @@ class McpProtocolHandler(
                         ?: return error(id, -32602, "Tool name is required")
                     if (name !in tools || !isAllowed(name)) return error(id, -32602, "Unknown tool")
                     val args = params["arguments"] as? JsonObject ?: JsonObject(emptyMap())
+                    diagnostic("tool_call", "name=${name.take(100)}")
                     val result = invoker.invoke(name, args)
+                    diagnostic("tool_result", "name=${name.take(100)} success=true")
                     response(id, buildJsonObject {
                         put("content", buildJsonArray {
                             add(buildJsonObject { put("type", "text"); put("text", result.toString()) })
@@ -70,7 +74,10 @@ class McpProtocolHandler(
                 }
                 else -> error(id, -32601, "Method not found")
             }
-        }.getOrElse { error(id, -32603, "Tool execution failed") }
+        }.getOrElse { failure ->
+            diagnostic("tool_result", "success=false type=${failure.javaClass.simpleName.take(64)}")
+            error(id, -32603, "Tool execution failed")
+        }
     }
 
     private fun isAllowed(name: String): Boolean = if (toolAllowListProvider != null) {

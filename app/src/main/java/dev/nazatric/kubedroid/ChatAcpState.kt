@@ -28,6 +28,9 @@ internal object ChatAcpStateReducer {
                 errorMessage = if (event.state == AcpConnectionState.CONNECTING || event.state == AcpConnectionState.READY) null else current.errorMessage,
                 technicalDetail = if (event.state == AcpConnectionState.CONNECTING || event.state == AcpConnectionState.READY) null else current.technicalDetail,
                 permission = if (event.state is AcpConnectionState.ERROR || event.state == AcpConnectionState.DISCONNECTED) null else current.permission,
+                watchdogAgentName = if (event.state != AcpConnectionState.BUSY) null else current.watchdogAgentName,
+                watchdogHint = if (event.state != AcpConnectionState.BUSY) null else current.watchdogHint,
+                watchdogDetails = if (event.state != AcpConnectionState.BUSY) null else current.watchdogDetails,
             ),
             nextMessageId,
         )
@@ -40,6 +43,10 @@ internal object ChatAcpStateReducer {
             ), nextMessageId,
         )
         is AcpEvent.ModelChanged -> ChatStateUpdate(current.copy(currentModelId = event.modelId), nextMessageId)
+        is AcpEvent.Watchdog -> ChatStateUpdate(
+            current.copy(watchdogAgentName = event.agentName, watchdogHint = event.hint, watchdogDetails = event.details),
+            nextMessageId,
+        )
         is AcpEvent.CurrentModeUpdated -> ChatStateUpdate(current.copy(currentModeId = event.modeId), nextMessageId)
         is AcpEvent.ConfigOptionsUpdated -> ChatStateUpdate(current.copy(configOptions = event.options), nextMessageId)
         is AcpEvent.CommandsUpdated -> ChatStateUpdate(current.copy(commands = event.commands), nextMessageId)
@@ -58,7 +65,7 @@ internal object ChatAcpStateReducer {
             val updated = ChatTimelineReducer.apply(turn, turnEvent)
             val line = updated.toChatLine(existing?.id ?: nextMessageId)
             if (index >= 0) messages[index] = line else messages += line
-            ChatStateUpdate(current.copy(messages = messages, errorMessage = null, permission = if (event is AcpEvent.TurnCompleted) null else current.permission), if (existing == null) nextMessageId + 1 else nextMessageId)
+            ChatStateUpdate(current.copy(messages = messages, errorMessage = null, permission = if (event is AcpEvent.TurnCompleted) null else current.permission, watchdogAgentName = null, watchdogHint = null, watchdogDetails = null), if (existing == null) nextMessageId + 1 else nextMessageId)
         }
         is AcpEvent.PermissionRequested -> ChatStateUpdate(
             current.copy(permission = ChatPermission(event.requestId, event.title, event.detail, event.options.map { it.optionId to it.name })),
