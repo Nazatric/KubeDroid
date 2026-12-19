@@ -16,7 +16,7 @@ class GuiDesktopControllerTest {
                 when {
                     command.endsWith(" stop") -> true to "STOPPED"
                     command.endsWith(" status") -> true to "INSTALLED\nSTOPPED"
-                    command.startsWith("for log in") -> true to "xvnc tail\nxvfb tail\nx11vnc tail"
+                    command.startsWith("[ ! -f /tmp/kubedroid-xvnc.log") -> true to "xvnc tail"
                     else -> { delay(500); true to "READY 5901" }
                 }
             },
@@ -24,11 +24,11 @@ class GuiDesktopControllerTest {
         )
         val result = controller.start(768, 1024)
         assertFalse(result.isSuccess)
-        assertEquals("Desktop took too long to start", result.exceptionOrNull()?.message)
+        assertEquals("Desktop could not start. Check details or retry.", result.exceptionOrNull()?.message)
         assertTrue(controller.lastStartLog().contains("Desktop took too long to start"))
         assertTrue(controller.lastStartLog().contains("xvnc tail"))
-        assertTrue(controller.lastStartLog().contains("xvfb tail"))
-        assertTrue(controller.lastStartLog().contains("x11vnc tail"))
+        assertFalse(controller.lastStartLog().contains("xvfb tail"))
+        assertFalse(controller.lastStartLog().contains("x11vnc tail"))
         controller.close()
         assertEquals(20_000L, GuiDesktopController.START_TIMEOUT_MILLIS)
     }
@@ -136,7 +136,7 @@ class GuiDesktopControllerTest {
         })
         val result = controller.start(768, 1024)
         assertFalse(result.isSuccess)
-        assertTrue(result.exceptionOrNull()?.message?.contains("Try again") == true)
+        assertEquals("Desktop could not start. Check details or retry.", result.exceptionOrNull()?.message)
         assertFalse(controller.lastStartLog().contains("private-value"))
         assertTrue(controller.lastStartLog().contains("[redacted]"))
         controller.close()

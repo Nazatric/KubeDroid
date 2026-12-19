@@ -27,6 +27,7 @@ object McpWorkspaceTools {
         filesDirectory: File,
         enabledTools: () -> Set<String> = { DEFAULT_WORKSPACE_TOOLS },
         phoneTools: McpPhoneToolCallbacks? = null,
+        diagnostic: (String, String) -> Unit = { _, _ -> },
     ): McpProtocolHandler {
         val workspace = ProjectWorkspace(filesDirectory)
         val tools = buildList {
@@ -82,6 +83,7 @@ object McpWorkspaceTools {
                 }
             },
             toolAllowListProvider = { enabledTools().toList() },
+            diagnostic = diagnostic,
         )
     }
 

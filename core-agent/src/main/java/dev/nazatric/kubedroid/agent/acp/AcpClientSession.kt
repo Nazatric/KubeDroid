@@ -29,6 +29,7 @@ class AcpClientSession(
     private val requestHandler: AcpClientRequestHandler = AcpClientRequestHandler { null },
     private val codec: AcpJsonRpcCodec = AcpJsonRpcCodec(),
     private val responseTimeoutMillis: Long = 120_000,
+    private val clockMillis: () -> Long = { System.nanoTime() / 1_000_000 },
 ) : AutoCloseable {
     private val mutableState = MutableStateFlow<AcpConnectionState>(AcpConnectionState.DISCONNECTED)
     val state = mutableState.asStateFlow()
@@ -40,6 +41,8 @@ class AcpClientSession(
     private val handshakeDiagnostics = mutableListOf<String>()
     private val frameTrace = ArrayDeque<String>(MAX_TRACE_FRAMES)
     @Volatile private var promptHadText = false
+    @Volatile private var lastTurnActivityAt = 0L
+    @Volatile private var activeAgentName = "Agent"
     private var readerJob: Job? = null
     @Volatile private var sessionId: String? = null
     @Volatile private var availableModelIds: Set<String> = emptySet()
@@ -54,6 +57,7 @@ class AcpClientSession(
         try {
             val initialized = requestResult("initialize", codec.encodeInitialize(nextId())).jsonObjectOrNull()
             val info = initialized?.get("serverInfo") ?: initialized?.get("agentInfo")
+            activeAgentName = info?.jsonObjectOrNull()?.string("name")?.take(80)?.ifBlank { "Agent" } ?: "Agent"
             mutableEvents.emit(AcpEvent.Initialized(
                 agentName = info?.jsonObjectOrNull()?.string("name"),
                 agentVersion = info?.jsonObjectOrNull()?.string("version"),
@@ -98,7 +102,25 @@ class AcpClientSession(
         val currentSession = sessionId ?: error("Agent session is not ready")
         require(text.isNotBlank())
         promptHadText = false
+        lastTurnActivityAt = clockMillis()
         updateState(AcpConnectionState.BUSY)
+        val watchdogJob = scope.launch {
+            while (mutableState.value == AcpConnectionState.BUSY) {
+                kotlinx.coroutines.delay(WATCHDOG_CHECK_MILLIS)
+                val idleMillis = clockMillis() - lastTurnActivityAt
+                if (idleMillis >= WATCHDOG_IDLE_MILLIS && mutableState.value == AcpConnectionState.BUSY) {
+                    val stderr = transport.stderrTail(8).joinToString(" ").lowercase()
+                    val hint = when {
+                        "rate limit" in stderr || "429" in stderr -> "The service may be rate limiting requests."
+                        "auth" in stderr || "unauthorized" in stderr || "401" in stderr -> "The agent may need you to sign in again."
+                        "error" in stderr || "failed" in stderr -> stderr.take(180).ifBlank { "The agent reported an error." }
+                        else -> "The agent has not sent a response yet. Check its connection or account."
+                    }
+                    mutableEvents.emit(AcpEvent.Watchdog(activeAgentName, hint, diagnosticDetails("No ACP activity for ${idleMillis / 1000} seconds", maxFrames = 15)))
+                    break
+                }
+            }
+        }
         try {
             val promptResponse = request("session/prompt", codec.encodeSessionPrompt(nextId(), currentSession, text))
             promptResponse.error?.let { rpcError ->
@@ -146,6 +168,8 @@ class AcpClientSession(
             fail("The agent could not finish that message", details)
             mutableEvents.emit(AcpEvent.TurnFailed(currentSession, "The agent could not finish that message", details))
             throw failure
+        } finally {
+            watchdogJob.cancel()
         }
     }
 
@@ -204,10 +228,17 @@ class AcpClientSession(
                     is AcpInboundFrame.IgnoredNonJsonLine -> Unit
                     is AcpInboundFrame.Response -> pending.remove(codec.idKey(frame.id))?.complete(frame)
                     is AcpInboundFrame.Notification -> codec.parseNotificationEvents(frame, sessionId).forEach { event ->
-                        if (event is AcpEvent.TextChunk) promptHadText = true
+                        when (event) {
+                            is AcpEvent.TextChunk -> { promptHadText = true; lastTurnActivityAt = clockMillis() }
+                            is AcpEvent.ThoughtChunk, is AcpEvent.ToolCallUpdated -> lastTurnActivityAt = clockMillis()
+                            else -> Unit
+                        }
                         mutableEvents.emit(event)
                     }
-                    is AcpInboundFrame.Request -> handleAgentRequest(frame)
+                    is AcpInboundFrame.Request -> {
+                        if (codec.parsePermissionRequest(frame) != null) lastTurnActivityAt = clockMillis()
+                        handleAgentRequest(frame)
+                    }
                 }
             }
             if (!manuallyClosed) fail("Connection lost", "Agent process closed its output")
@@ -268,11 +299,11 @@ class AcpClientSession(
         return response.result ?: JsonNull
     }
 
-    fun diagnosticDetails(summary: String = "ACP diagnostic trace"): String = synchronized(frameTrace) {
+    fun diagnosticDetails(summary: String = "ACP diagnostic trace", maxFrames: Int = MAX_TRACE_FRAMES): String = synchronized(frameTrace) {
         buildString {
             append(transport.redact(codec.redactText(summary)))
             append("\nRecent ACP frames:")
-            if (frameTrace.isEmpty()) append(" (none)") else frameTrace.forEach { append("\n").append(it) }
+            if (frameTrace.isEmpty()) append(" (none)") else frameTrace.toList().takeLast(maxFrames.coerceIn(0, MAX_TRACE_FRAMES)).forEach { append("\n").append(it) }
             append("\nstderr:")
             val stderr = transport.stderrTail(TRACE_STDERR_LINES).map { transport.redact(codec.redactText(it)) }
             if (stderr.isEmpty()) append(" (empty)") else stderr.forEach { append("\n").append(it.take(MAX_TRACE_CHARS)) }
@@ -328,6 +359,8 @@ class AcpClientSession(
 }
 
 private const val MAX_DIAGNOSTIC_LENGTH = 3_500
+private const val WATCHDOG_IDLE_MILLIS = 20_000L
+private const val WATCHDOG_CHECK_MILLIS = 1_000L
 private const val MAX_TRACE_FRAMES = 20
 private const val TRACE_STDERR_LINES = 12
 private const val MAX_TRACE_CHARS = 320

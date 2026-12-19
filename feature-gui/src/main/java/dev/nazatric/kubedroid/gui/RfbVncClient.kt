@@ -37,12 +37,18 @@ class RfbVncClient(
     private var frameWidth = 0
     private var frameHeight = 0
     private var generation = 0L
+    @Volatile private var diagnostic: (String, String) -> Unit = { _, _ -> }
+    @Volatile private var firstFrameReported = false
+
+    fun setDiagnosticSink(sink: (String, String) -> Unit) { diagnostic = sink }
 
     override suspend fun connect(host: String, port: Int, password: String) {
         require(isLoopback(host)) { "Only localhost desktop previews are allowed" }
         require(port in 1..65_535)
         disconnect()
         mutableState.value = GuiConnectionState.CONNECTING
+        diagnostic("rfb_connect", "loopback=true port=$port")
+        firstFrameReported = false
         withContext(Dispatchers.IO) {
             try {
                 inflater.reset()
@@ -80,6 +86,7 @@ class RfbVncClient(
                 val nameLength = readBoundedLength(input, MAX_REASON_BYTES, "Desktop name")
                 input.readFully(ByteArray(nameLength))
                 frame = IntArray(frameWidth * frameHeight)
+                diagnostic("rfb_handshake", "authenticated=true framebuffer=${frameWidth}x$frameHeight")
                 write(RfbProtocolCodec.encodeSetPixelFormat32BppRgbx())
                 write(RfbProtocolCodec.encodeSetEncodings(intArrayOf(RfbProtocolCodec.RAW, RfbProtocolCodec.COPY_RECT, RfbProtocolCodec.ZLIB, RfbProtocolCodec.DESKTOP_SIZE)))
                 mutableState.value = GuiConnectionState.CONNECTED
@@ -88,6 +95,7 @@ class RfbVncClient(
             } catch (failure: Exception) {
                 closeSocket()
                 mutableState.value = GuiConnectionState.ERROR(failure.message?.take(120) ?: "Could not connect to desktop")
+                diagnostic("error", "RFB connection failed: ${failure.javaClass.simpleName}")
                 throw failure
             }
         }
@@ -119,7 +127,10 @@ class RfbVncClient(
                 delay(FRAME_DELAY_MS)
             }
         } catch (failure: Exception) {
-            if (socket?.isClosed == false) mutableState.value = GuiConnectionState.ERROR(failure.message?.take(120) ?: "Desktop connection ended")
+            if (socket?.isClosed == false) {
+                mutableState.value = GuiConnectionState.ERROR(failure.message?.take(120) ?: "Desktop connection ended")
+                diagnostic("disconnect", "RFB stream ended: ${failure.javaClass.simpleName}")
+            }
             closeSocket()
         }
     }
@@ -153,6 +164,11 @@ class RfbVncClient(
                 }
                 else -> error("Desktop used an unsupported image format")
             }
+        }
+        diagnostic("framebuffer", "rectangles=$rectCount size=${frameWidth}x$frameHeight")
+        if (!firstFrameReported && rectCount > 0) {
+            firstFrameReported = true
+            diagnostic("first_frame", "size=${frameWidth}x$frameHeight")
         }
         publish()
     }
@@ -196,9 +212,11 @@ class RfbVncClient(
     }
 
     override fun disconnect() {
+        val wasConnected = mutableState.value == GuiConnectionState.CONNECTED || mutableState.value == GuiConnectionState.CONNECTING
         readerJob?.cancel(); readerJob = null
         closeSocket()
         if (mutableState.value !is GuiConnectionState.ERROR) mutableState.value = GuiConnectionState.DISCONNECTED
+        if (wasConnected) diagnostic("rfb_disconnect", "client closed")
     }
 
     private fun readBoundedLength(input: DataInputStream, maximum: Int, label: String): Int {

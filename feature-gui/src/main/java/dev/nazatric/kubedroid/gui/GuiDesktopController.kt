@@ -20,6 +20,8 @@ class GuiDesktopController(
     private val clientFactory: () -> RfbVncClient = ::RfbVncClient,
     private val startTimeoutMillis: Long = START_TIMEOUT_MILLIS,
     private val runCommandStreaming: (suspend (String, Map<String, String>, (String) -> Unit) -> Pair<Boolean, String>)? = null,
+    private val workspaceDirectory: java.io.File? = null,
+    private val diagnostic: (String, String) -> Unit = { _, _ -> },
 ) : AutoCloseable {
     @Volatile private var client: RfbVncClient? = null
     private var screenEntryChecked = false
@@ -72,13 +74,16 @@ class GuiDesktopController(
                 withContext(Dispatchers.IO) {
                     stop()
                     val password = randomPassword()
+                    writePasswordFile(password)
+                    diagnostic("start", "port=$port size=${width}x$height")
                     val (success, output) = runCommand(
                         "bash /workspace/.kubedroid/bin/kubedroid-gui start $width $height $port",
-                        mapOf("KUBEDROID_VNC_PASS" to password),
+                        emptyMap(),
                     )
                     startLog = redactLog(output)
                     check(success && output.contains("READY $port")) { "Desktop startup failed" }
                     val next = clientFactory()
+                    next.setDiagnosticSink { event, details -> diagnostic(event, details) }
                     client = next
                     try {
                         next.connect("127.0.0.1", port, password)
@@ -98,14 +103,12 @@ class GuiDesktopController(
             val diagnostics = withContext(Dispatchers.IO) {
                 runCatching { runCommand("bash /workspace/.kubedroid/bin/kubedroid-gui stop", emptyMap()) }
                 runCatching {
-                    runCommand(
-                        "for log in /tmp/kubedroid-xvnc.log /tmp/kubedroid-xvfb.log /tmp/kubedroid-fluxbox.log /tmp/kubedroid-xterm.log /tmp/kubedroid-x11vnc.log; do echo \"--- ${'$'}log ---\"; [ ! -f \"${'$'}log\" ] || tail -n 12 \"${'$'}log\"; done",
-                        emptyMap(),
-                    ).second
+                    runCommand("[ ! -f /tmp/kubedroid-xvnc.log ] || tail -n 30 /tmp/kubedroid-xvnc.log", emptyMap()).second
                 }.getOrDefault("")
             }
             startLog = redactLog("Desktop took too long to start.\n$diagnostics")
-            Result.failure(IllegalStateException("Desktop took too long to start"))
+            diagnostic("error", "desktop startup timed out")
+            Result.failure(IllegalStateException("Desktop could not start. Check details or retry."))
         } catch (cancelled: CancellationException) {
             client?.close(); client = null
             withContext(NonCancellable + Dispatchers.IO) {
@@ -115,7 +118,8 @@ class GuiDesktopController(
             throw cancelled
         } catch (failure: Exception) {
             startLog = redactLog(listOf(startLog, failure.message.orEmpty()).filter(String::isNotBlank).joinToString("\n"))
-            Result.failure(IllegalStateException("Desktop could not start. Try again."))
+            diagnostic("error", redactLog(failure.message ?: "desktop startup failed"))
+            Result.failure(IllegalStateException("Desktop could not start. Check details or retry."))
         }
     }
 
@@ -193,6 +197,20 @@ class GuiDesktopController(
     override fun close() {
         client?.close(); client = null
         cleanupScope.launch { runCatching { runCommand("bash /workspace/.kubedroid/bin/kubedroid-gui stop", emptyMap()) } }
+    }
+
+    private fun writePasswordFile(password: String) {
+        val directory = workspaceDirectory ?: return
+        val safeDirectory = directory.canonicalFile
+        val kubedroidDirectory = java.io.File(safeDirectory, ".kubedroid")
+        check(kubedroidDirectory.exists() || kubedroidDirectory.mkdirs()) { "Could not prepare desktop credentials" }
+        check(kubedroidDirectory.canonicalFile.parentFile == safeDirectory) { "Could not secure desktop credentials" }
+        val file = java.io.File(kubedroidDirectory, "gui.passwd")
+        if (file.exists()) check(file.delete()) { "Could not replace desktop credentials" }
+        check(file.createNewFile()) { "Could not create desktop credentials" }
+        check(file.setReadable(false, false) && file.setWritable(false, false) && file.setExecutable(false, false) &&
+            file.setReadable(true, true) && file.setWritable(true, true)) { "Could not secure desktop credentials" }
+        file.writeBytes(RfbVncPasswdFileEncoder.encode(password))
     }
 
     private fun randomPassword(): String {

@@ -113,7 +113,7 @@ class DiagnosticLogManager(
     fun log(category: String, eventName: String, details: String = "") = event(category, eventName, details)
 
     private fun enqueueEvent(level: String, category: String, eventName: String, details: String) {
-        val tag = diagnosticTagForCategory(category)
+        val tag = diagnosticTagForCategory(category).trim().trim('[', ']')
         val message = if (details.isBlank()) eventName else "$eventName $details"
         val safeMessage = DiagnosticSecretRedactor.redact(message)
         commands.trySend(Command.Append(level, tag, safeMessage, shouldFlushImmediately(level, tag, safeMessage)))
@@ -175,7 +175,7 @@ class DiagnosticLogManager(
                             startSessionIfNeeded()
                             val session = activeSession ?: return
                             val timestamp = timestamp(clock())
-                            session.appendLine("$timestamp [${command.level}] [${command.tag}] ${command.message}")
+                            session.appendLine(formatDiagnosticLine(timestamp, command.level, command.tag, command.message))
                             if (command.flushImmediately) {
                                 flushJob?.cancel()
                                 flushJob = null
@@ -214,8 +214,8 @@ class DiagnosticLogManager(
         SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSZ", Locale.US).format(Date(time))
 
     private fun shouldFlushImmediately(level: String, tag: String, message: String): Boolean =
-        level.equals("ERROR", ignoreCase = true) || tag.equals("[CRASH]", ignoreCase = true) ||
-            (tag.equals("[ACP]", ignoreCase = true) && message.contains("session/prompt complete", ignoreCase = true))
+        level.equals("ERROR", ignoreCase = true) || tag.equals("CRASH", ignoreCase = true) ||
+            (tag.equals("ACP", ignoreCase = true) && message.contains("session/prompt complete", ignoreCase = true))
 
     private sealed interface Command {
         data object Enable : Command
@@ -261,6 +261,11 @@ class DiagnosticLogManager(
         const val PUBLIC_SYNC_INTERVAL_MILLIS = 3_000L
         private const val MAX_CRASH_EXPORT_CHARS = 256 * 1024
         private val SESSION_COUNTER = AtomicLong()
+
+        internal fun formatDiagnosticLine(timestamp: String, level: String, rawTag: String, message: String): String {
+            val tag = rawTag.trim().trim('[', ']')
+            return "$timestamp [${level.trim('[', ']')}] [$tag] ${DiagnosticSecretRedactor.redact(message)}"
+        }
 
         internal fun diagnosticTagForCategory(category: String): String = when (category.lowercase(Locale.US)) {
             "gui", "desktop" -> "[DESKTOP]"

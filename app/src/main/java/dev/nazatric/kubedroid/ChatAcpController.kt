@@ -74,6 +74,9 @@ internal data class ChatAgentState(
     val availableModes: List<dev.nazatric.kubedroid.agent.acp.AcpModeInfo> = emptyList(),
     val currentModeId: String? = null,
     val configOptions: List<dev.nazatric.kubedroid.agent.acp.AcpConfigOption> = emptyList(),
+    val watchdogAgentName: String? = null,
+    val watchdogHint: String? = null,
+    val watchdogDetails: String? = null,
 )
 
 /** Bridges the compact chat surface to the real stdio ACP process. */
@@ -86,6 +89,7 @@ internal class ChatAcpController(
     initialMessages: List<WorkspaceMessage> = emptyList(),
     private val mcpServers: () -> List<dev.nazatric.kubedroid.agent.mcp.McpServerConfig> = { emptyList() },
     private val liveDesktopContext: suspend () -> String = { "" },
+    private val diagnostic: (String, String) -> Unit = { _, _ -> },
 ) {
     private val mutableState = MutableStateFlow(ChatAgentState(messages = initialMessages.map { it.toChatLine() }))
     val state: StateFlow<ChatAgentState> = mutableState.asStateFlow()
@@ -113,7 +117,9 @@ internal class ChatAcpController(
             check(commandRunner.run("command -v ${catalogAgent.binaryName} >/dev/null 2>&1", File(cwd)).success) {
                 "${catalogAgent.name} is not installed"
             }
-            AcpProcessTransport.launch(linux, agent, File(cwd), vault.environment(), vault::redact)
+            AcpProcessTransport.launch(linux, agent, File(cwd), vault.environment(), vault::redact) { event, detail ->
+                diagnostic(event, vault.redact(detail).take(1_024))
+            }
         },
         requestHandler = AcpWorkspaceFsHandler(workspaceDirectory),
         mcpServers = mcpServers,
@@ -197,7 +203,16 @@ internal class ChatAcpController(
 
     fun clear() { mutableState.value = mutableState.value.copy(messages = emptyList(), errorMessage = null, technicalDetail = null) }
 
-    fun cancel() { scope.launch { supervisor.cancelCurrentTurn() } }
+    fun cancel() {
+        scope.launch {
+            runCatching { supervisor.cancelCurrentTurn() }
+            kotlinx.coroutines.delay(3_000)
+            if (supervisor.state.value == AcpConnectionState.BUSY) {
+                diagnostic("force_restart", "cancel was not acknowledged within 3 seconds")
+                runCatching { supervisor.forceRestart() }
+            }
+        }
+    }
 
     /** Opens another independent ACP connection on an already isolated Git worktree. */
     fun openParallelSession(sessionId: String, agentId: AgentId, worktreeDirectory: File): Boolean {
@@ -292,10 +307,12 @@ internal class ChatAcpController(
     }
 
     private fun handleEvent(event: AcpEvent) {
+        if (event is AcpEvent.Watchdog) diagnostic("watchdog", "agent=${event.agentName} hint=${event.hint}")
         val safeEvent = when (event) {
             is AcpEvent.ErrorOccurred -> event.copy(technicalDetail = event.technicalDetail?.let(vault::redact)?.take(3_500))
             is AcpEvent.EmptyTurn -> event.copy(details = vault.redact(event.details).take(3_500))
             is AcpEvent.TurnFailed -> event.copy(details = vault.redact(event.details).take(3_500))
+            is AcpEvent.Watchdog -> event.copy(hint = vault.redact(event.hint).take(240), details = vault.redact(event.details).take(3_500))
             else -> event
         }
         val update = ChatAcpStateReducer.apply(mutableState.value, safeEvent, nextId)

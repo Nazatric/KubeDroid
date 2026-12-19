@@ -64,6 +64,7 @@ internal fun ChatPanel(
     onConnect: () -> Unit,
     onModelSelect: (String) -> Unit,
     onPermission: (String?) -> Unit,
+    onCancel: () -> Unit,
     onOpenAiTools: () -> Unit,
     onOpenTerminal: () -> Unit,
     parallelSessionIds: List<String>,
@@ -176,6 +177,21 @@ internal fun ChatPanel(
                     }
                     if (chatState.connection == AcpConnectionState.BUSY && chatState.messages.lastOrNull()?.isStreaming != true) {
                         item { Text("Working...", color = colors.textMuted, style = MaterialTheme.typography.bodySmall) }
+                    }
+                    if (chatState.connection == AcpConnectionState.BUSY && chatState.watchdogHint != null) {
+                        item {
+                            Surface(Modifier.fillMaxWidth(), color = colors.surfaceLow, shape = WorkspaceShapes.panel) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("Still waiting on ${chatState.watchdogAgentName ?: selectedAgent.name}...", color = colors.danger, style = MaterialTheme.typography.titleSmall)
+                                    Text(chatState.watchdogHint, color = colors.textSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                                        TextButton(onClick = { detailsExpanded = !detailsExpanded }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Details") }
+                                        TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+                                    }
+                                    if (detailsExpanded) Text(chatState.watchdogDetails.orEmpty(), color = colors.danger, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
                     }
                 }
                 if (!atBottom) Surface(

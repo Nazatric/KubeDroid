@@ -191,8 +191,20 @@ fun ScreenPreview(
                             val result = onInstallDesktop { line -> installOutput = line.take(240) }
                             if (!result.first) error = result.second.ifBlank { "Could not install desktop packages." }
                             refreshKey++
+                            if (result.first) {
+                                installOutput = ""
+                                status = status.copy(installed = true, running = false, port = null)
+                                kotlinx.coroutines.yield()
+                                startDetails = ""
+                                val started = controller.startOnDesktopEntry(if (portrait) 768 else 1280, if (portrait) 1024 else 720)
+                                started?.onFailure { failure ->
+                                    error = "Desktop could not start. Check details or retry."
+                                    startDetails = controller.lastStartLog().ifBlank { failure.message.orEmpty() }
+                                }
+                                status = controller.status()
+                            }
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                            error = "Desktop package installation was cancelled."
+                            error = if (status.installed) "Desktop startup was cancelled." else "Desktop package installation was cancelled."
                             throw cancelled
                         } catch (failure: Exception) {
                             error = failure.message ?: "Could not install desktop packages."
@@ -263,6 +275,7 @@ fun ScreenPreview(
                     CalmLoading("Starting desktop...", Modifier.fillMaxWidth().weight(1f))
                     OutlinedButton(onClick = {
                         startJob?.cancel()
+                        installJob?.cancel()
                         startJob = null
                         error = null
                         detailsExpanded = false
@@ -275,14 +288,14 @@ fun ScreenPreview(
                             WorkspaceIconView(WorkspaceIcons.WarningCircle, "Desktop error", tint = colors.danger)
                             Text("Desktop not ready", color = colors.textPrimary, style = MaterialTheme.typography.titleLarge)
                         }
-                        Text(error ?: "Desktop could not start. Try again.", Modifier.padding(top = 8.dp), color = colors.textSecondary, maxLines = 1)
+                        Text(error ?: "Desktop could not start. Check details or retry.", Modifier.padding(top = 8.dp), color = colors.textSecondary, maxLines = 2)
                         Button(onClick = {
                             busy = true
                             error = null
                             startJob = scope.launch {
                                 try {
                                     val result = controller.start(if (portrait) 768 else 1280, if (portrait) 1024 else 720)
-                                    result.onFailure { error = it.message ?: "Desktop could not start. Try again."; startDetails = controller.lastStartLog() }
+                                    result.onFailure { error = it.message ?: "Desktop could not start. Check details or retry."; startDetails = controller.lastStartLog() }
                                     status = controller.status()
                                 } finally { busy = false }
                             }
@@ -299,10 +312,22 @@ fun ScreenPreview(
                     Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                         Text("Desktop ready", color = colors.textPrimary, style = MaterialTheme.typography.titleLarge)
                         Text("Choose a screen size.", Modifier.padding(top = 8.dp), color = colors.textSecondary)
-                        Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(true to "Portrait", false to "Landscape").forEach { (isPortrait, label) ->
-                                Surface(Modifier.height(48.dp).tactileClickable { portrait = isPortrait }, color = if (portrait == isPortrait) colors.accent else colors.surfaceLow, shape = WorkspaceShapes.pill) {
-                                    Box(Modifier.fillMaxSize().padding(horizontal = 12.dp), contentAlignment = Alignment.Center) { Text(label, color = if (portrait == isPortrait) colors.onAccent else colors.textPrimary, maxLines = 1, softWrap = false) }
+                        Surface(
+                            Modifier.padding(top = 16.dp).height(44.dp),
+                            color = colors.surfaceLow,
+                            shape = WorkspaceShapes.pill,
+                        ) {
+                            Row(Modifier.padding(horizontal = 3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                listOf(true to "Portrait", false to "Landscape").forEach { (isPortrait, label) ->
+                                    Box(
+                                        Modifier.height(44.dp).clip(WorkspaceShapes.pill)
+                                            .background(if (portrait == isPortrait) colors.accent else colors.surfaceLow)
+                                            .tactileClickable { portrait = isPortrait }
+                                            .padding(horizontal = 14.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(label, color = if (portrait == isPortrait) colors.onAccent else colors.textPrimary, maxLines = 1, softWrap = false)
+                                    }
                                 }
                             }
                         }
@@ -311,7 +336,7 @@ fun ScreenPreview(
                             startJob = scope.launch {
                                 try {
                                     val result = controller.start(if (portrait) 768 else 1280, if (portrait) 1024 else 720)
-                                    result.onFailure { error = it.message ?: "Desktop could not start. Try again."; startDetails = controller.lastStartLog() }
+                                    result.onFailure { error = it.message ?: "Desktop could not start. Check details or retry."; startDetails = controller.lastStartLog() }
                                     status = controller.status()
                                 } finally { busy = false }
                             }
