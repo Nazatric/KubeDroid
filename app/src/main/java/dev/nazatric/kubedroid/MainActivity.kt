@@ -111,6 +111,7 @@ import dev.nazatric.kubedroid.core.runtime.LinuxEnvironmentState
 import dev.nazatric.kubedroid.core.runtime.RuntimeLifecycleState
 import dev.nazatric.kubedroid.core.runtime.RuntimeServiceClient
 import dev.nazatric.kubedroid.core.runtime.RuntimeSnapshot
+import dev.nazatric.kubedroid.core.runtime.DiagnosticLogManager
 import dev.nazatric.kubedroid.core.terminal.TerminalSessionManager
 import dev.nazatric.kubedroid.core.terminal.TerminalColorSchemes
 import dev.nazatric.kubedroid.core.terminal.WorkspaceTerminal
@@ -251,7 +252,13 @@ private fun WorkspaceShell(
     }
     val preferences = remember(context) { context.getSharedPreferences(PREFERENCES_FILE, 0) }
     var startDesktopOnLaunch by remember { mutableStateOf(preferences.getBoolean(START_DESKTOP_ON_LAUNCH, true)) }
+    var diagnosticLogsEnabled by remember { mutableStateOf(preferences.getBoolean(DIAGNOSTIC_LOGGING_ENABLED, false)) }
+    val diagnosticLogManager = remember(context) {
+        DiagnosticLogManager(context) { preferences.getBoolean(DIAGNOSTIC_LOGGING_ENABLED, false) }
+    }
+    LaunchedEffect(diagnosticLogManager) { diagnosticLogManager.log("app", "session_started", "version=${BuildConfig.VERSION_NAME}") }
     var crashReport by remember(context) { mutableStateOf(CrashRecoveryRecorder.read(context.filesDir)) }
+    var crashReportMessage by remember { mutableStateOf<String?>(null) }
     var desktopAutoStartError by remember { mutableStateOf<String?>(null) }
     val desktopContextPermissions by rememberUpdatedState(state.phoneTools.desktopControl to (linuxState.activeDistro != null && !linuxState.useBasicShell))
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -282,12 +289,18 @@ private fun WorkspaceShell(
         state.activeProjectName?.let(projectWorkspace::project)?.directory ?: java.io.File(context.filesDir, "workspace")
     }
     val guiController = remember(commandRunner, activeChatDirectory) {
-        GuiDesktopController(runCommand = { command, environment ->
-            val result = runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
-                commandRunner.run(command, activeChatDirectory, environment)
-            }
-            result.success to result.output
-        })
+        GuiDesktopController(
+            runCommand = { command, environment ->
+                val result = runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
+                    commandRunner.run(command, activeChatDirectory, environment)
+                }
+                result.success to result.output
+            },
+            runCommandStreaming = { command, environment, onOutput ->
+                val result = commandRunner.runStreaming(command, activeChatDirectory, environment, onOutput = onOutput)
+                result.success to result.output
+            },
+        )
     }
     DisposableEffect(guiController) { onDispose { guiController.close() } }
     LaunchedEffect(guiController, startDesktopOnLaunch, linuxState.activeDistro, linuxState.useBasicShell, state.mode) {
@@ -354,6 +367,17 @@ private fun WorkspaceShell(
         )
     }
     val chatState by chatController.state.collectAsState()
+    LaunchedEffect(chatState.connection) {
+        val label = when (chatState.connection) {
+            AcpConnectionState.DISCONNECTED -> "disconnected"
+            AcpConnectionState.CONNECTING -> "connecting"
+            AcpConnectionState.READY -> "ready"
+            AcpConnectionState.BUSY -> "busy"
+            AcpConnectionState.RECONNECTING -> "reconnecting"
+            is AcpConnectionState.ERROR -> "error"
+        }
+        diagnosticLogManager.log("agent", "connection_state", "state=$label")
+    }
     val parallelSessions by chatController.parallelSessions.collectAsState()
     val parallelSessionIds = parallelSessions.map { it.id }
     var parallelMessage by remember { mutableStateOf<String?>(null) }
@@ -406,13 +430,16 @@ private fun WorkspaceShell(
     }
     LaunchedEffect(agentManager) { agentManager.refresh() }
     LaunchedEffect(linuxState.activeDistro, linuxState.useBasicShell) { viewModel.setHasDevTools(null) }
-    LaunchedEffect(linuxState.activeDistro, linuxState.useBasicShell, state.mode, activeChatDirectory, toolsSetupRunning, resumeCount) {
+    LaunchedEffect(linuxState.activeDistro, linuxState.useBasicShell, activeChatDirectory, toolsSetupRunning, resumeCount) {
+        if (state.hasDevTools == true && !toolsSetupRunning) return@LaunchedEffect
         if (linuxState.activeDistro == null || linuxState.useBasicShell) {
             viewModel.setHasDevTools(null)
             toolsSetupRunning = false
             return@LaunchedEffect
         }
-        val attempts = if (toolsSetupRunning) 90 else 1
+        viewModel.setHasDevTools(null)
+        val attempts = if (toolsSetupRunning) 90 else 5
+        val observations = mutableListOf<Boolean>()
         repeat(attempts) {
             val available = withContext(kotlinx.coroutines.Dispatchers.IO) {
                 commandRunner.run(
@@ -421,14 +448,19 @@ private fun WorkspaceShell(
                     timeoutSeconds = 5,
                 ).success
             }
-            viewModel.setHasDevTools(available)
-            if (available) {
+            observations += available
+            val result = DeveloperToolsProbePolicy.result(observations, attempts)
+            if (result == true) {
+                diagnosticLogManager.log("terminal", "developer_tools_probe", "available=true")
+                viewModel.setHasDevTools(true)
                 toolsSetupRunning = false
                 return@LaunchedEffect
             }
-            if (toolsSetupRunning) kotlinx.coroutines.delay(1_000)
+            if (it < attempts - 1) kotlinx.coroutines.delay(1_000)
         }
-        if (toolsSetupRunning) viewModel.setHasDevTools(false)
+        val result = DeveloperToolsProbePolicy.result(observations, attempts)
+        diagnosticLogManager.log("terminal", "developer_tools_probe", "available=${result == true}")
+        viewModel.setHasDevTools(result)
         toolsSetupRunning = false
     }
     var previousMode by remember { mutableStateOf(state.mode) }
@@ -438,6 +470,7 @@ private fun WorkspaceShell(
         }
     }
     LaunchedEffect(state.mode) {
+        diagnosticLogManager.log("terminal", "workspace_mode_changed", "mode=${state.mode}")
         if (state.mode != WorkspaceMode.Screen) screenFullscreen = false
         if (previousMode == WorkspaceMode.Terminal && state.mode != WorkspaceMode.Terminal) agentManager.refresh()
         previousMode = state.mode
@@ -525,10 +558,17 @@ private fun WorkspaceShell(
                     onProjects = { viewModel.openProjects(); scope.launch { drawerState.close() } },
                     onAiTools = { viewModel.openAiTools(); scope.launch { drawerState.close() } },
                     onGitHub = { viewModel.openGitHub(); scope.launch { drawerState.close() } },
+                    onSettings = { viewModel.openSettings(); scope.launch { drawerState.close() } },
                     onThemeToggle = viewModel::toggleTheme,
                     onKeepAwakeChange = viewModel::setKeepAwake,
-                    onStart = ::startRuntimeWithPermission,
-                    onStop = viewModel::stopRuntime,
+                    onStart = {
+                        diagnosticLogManager.log("runtime", "start_requested")
+                        startRuntimeWithPermission()
+                    },
+                    onStop = {
+                        diagnosticLogManager.log("runtime", "stop_requested")
+                        viewModel.stopRuntime()
+                    },
                     onNewSession = {
                         viewModel.createSession()
                         scope.launch { drawerState.close() }
@@ -561,16 +601,20 @@ private fun WorkspaceShell(
                 },
                 toolsSetupRunning = toolsSetupRunning,
                 desktopInstallRunning = desktopInstallRunning,
-                onInstallDesktop = {
+                onInstallDesktop = { onOutput ->
                     desktopInstallRunning = true
+                    diagnosticLogManager.log("gui", "desktop_install_started")
                     try {
-                        val result = guiController.install()
+                        val result = guiController.install(onOutput)
+                        diagnosticLogManager.log("gui", "desktop_install_finished", "success=${result.first}")
                         if (result.first && (startDesktopOnLaunch || state.mode == WorkspaceMode.Screen)) {
                             desktopAutoStartError = guiController.startOnDesktopEntry(768, 1024)?.exceptionOrNull()?.message
                             guiController.currentClient()?.setVisible(true)
                         }
                         result
-                    } finally { desktopInstallRunning = false }
+                    } finally {
+                        desktopInstallRunning = false
+                    }
                 },
                 chatState = chatState,
                 agentStatuses = agentStatuses,
@@ -682,6 +726,16 @@ private fun WorkspaceShell(
         )
     }
     if (state.destination == WorkspaceDestination.GITHUB) GitHubSignInDialog(onDismiss = viewModel::dismissDestination)
+    if (state.destination == WorkspaceDestination.SETTINGS) DiagnosticSettingsSheet(
+        enabled = diagnosticLogsEnabled,
+        onEnabledChange = { enabled ->
+            diagnosticLogsEnabled = enabled
+            preferences.edit().putBoolean(DIAGNOSTIC_LOGGING_ENABLED, enabled).apply()
+            diagnosticLogManager.log("settings", "diagnostic_logging_changed", "enabled=$enabled")
+        },
+        onExport = { diagnosticLogManager.exportCurrent() },
+        onDismiss = viewModel::dismissDestination,
+    )
     exportMessage?.let { message ->
         AlertDialog(
             onDismissRequest = { exportMessage = null },
@@ -809,21 +863,37 @@ private fun WorkspaceShell(
             onDismissRequest = {
                 CrashRecoveryRecorder.clear(context.filesDir)
                 crashReport = null
+                crashReportMessage = null
             },
             containerColor = colors.surface,
             title = { Text("App recovered") },
-            text = { Text("KubeDroid closed unexpectedly last time.") },
+            text = { Text(crashReportMessage ?: "KubeDroid closed unexpectedly last time. The report is stored only on this device.") },
             confirmButton = {
-                TextButton(onClick = {
-                    CrashRecoveryRecorder.clear(context.filesDir)
-                    crashReport = null
-                    viewModel.switchMode(WorkspaceMode.Chat)
-                }) { Text("Open Chat") }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = {
+                        val report = crashReport.orEmpty()
+                        val manager = context.getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                        manager.setPrimaryClip(ClipData.newPlainText("KubeDroid crash report", report))
+                        crashReportMessage = "Crash report copied."
+                    }) { Text("Copy") }
+                    TextButton(onClick = {
+                        crashReportMessage = if (diagnosticLogManager.exportText("kubedroid-crash-report.txt", crashReport.orEmpty()) != null) {
+                            "Crash report exported to Download/Logs."
+                        } else "Could not export the crash report."
+                    }) { Text("Export") }
+                    TextButton(onClick = {
+                        CrashRecoveryRecorder.clear(context.filesDir)
+                        crashReport = null
+                        crashReportMessage = null
+                        viewModel.switchMode(WorkspaceMode.Chat)
+                    }) { Text("Open Chat") }
+                }
             },
             dismissButton = {
                 TextButton(onClick = {
                     CrashRecoveryRecorder.clear(context.filesDir)
                     crashReport = null
+                    crashReportMessage = null
                 }) { Text("Dismiss") }
             },
         )
@@ -881,7 +951,7 @@ private fun WorkspaceContent(
     onInstallTools: () -> Unit,
     toolsSetupRunning: Boolean,
     desktopInstallRunning: Boolean,
-    onInstallDesktop: suspend () -> Pair<Boolean, String>,
+    onInstallDesktop: suspend ((String) -> Unit) -> Pair<Boolean, String>,
     guiController: GuiDesktopController,
     workspaceDirectory: File,
     onFullscreenChanged: (Boolean) -> Unit,
@@ -1117,6 +1187,7 @@ private fun WorkspaceDrawer(
     onProjects: () -> Unit,
     onAiTools: () -> Unit,
     onGitHub: () -> Unit,
+    onSettings: () -> Unit,
     onThemeToggle: () -> Unit,
     onKeepAwakeChange: (Boolean) -> Unit,
     onStart: () -> Unit,
@@ -1193,14 +1264,14 @@ private fun WorkspaceDrawer(
                 }
                 androidx.compose.animation.AnimatedVisibility(toolsExpanded) {
                     Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 4.dp, bottom = 8.dp)) {
-                        androidx.compose.foundation.Canvas(Modifier.width(30.dp).height(204.dp)) {
+                        androidx.compose.foundation.Canvas(Modifier.width(30.dp).height(252.dp)) {
                             val stroke = 1.5.dp.toPx()
                             val spine = androidx.compose.ui.graphics.Path().apply {
                                 moveTo(2.dp.toPx(), 4.dp.toPx())
-                                cubicTo(2.dp.toPx(), 55.dp.toPx(), 25.dp.toPx(), 145.dp.toPx(), 25.dp.toPx(), 200.dp.toPx())
+                                cubicTo(2.dp.toPx(), 68.dp.toPx(), 25.dp.toPx(), 180.dp.toPx(), 25.dp.toPx(), 248.dp.toPx())
                             }
                             drawPath(spine, colors.borderSubtle, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
-                            listOf(24, 72, 120, 168).forEach { y ->
+                            listOf(24, 72, 120, 168, 216).forEach { y ->
                                 val branch = androidx.compose.ui.graphics.Path().apply {
                                     moveTo(2.dp.toPx(), y.dp.toPx())
                                     cubicTo(10.dp.toPx(), y.dp.toPx(), 16.dp.toPx(), (y + 1).dp.toPx(), 28.dp.toPx(), (y + 1).dp.toPx())
@@ -1214,6 +1285,7 @@ private fun WorkspaceDrawer(
                                 Triple("AI Tools", WorkspaceIcons.Cpu, onAiTools),
                                 Triple("GitHub", WorkspaceIcons.GitBranch, onGitHub),
                                 Triple("Linux", WorkspaceIcons.TerminalWindow, onLinuxSettings),
+                                Triple("Settings", WorkspaceIcons.GearSix, onSettings),
                             )
                             tools.forEachIndexed { index, (label, icon, action) ->
                                 androidx.compose.animation.AnimatedVisibility(
@@ -1352,3 +1424,4 @@ private fun WorkspaceRuntimeFooter(
 private const val PREFERENCES_FILE = "workspace_preferences"
 private const val NOTIFICATIONS_ASKED = "notifications_permission_requested"
 private const val START_DESKTOP_ON_LAUNCH = "start_desktop_on_launch"
+private const val DIAGNOSTIC_LOGGING_ENABLED = "diagnostic_logging_enabled"

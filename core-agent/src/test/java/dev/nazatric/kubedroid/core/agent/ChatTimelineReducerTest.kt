@@ -36,6 +36,20 @@ class ChatTimelineReducerTest {
     }
 
     @Test
+    fun turnCompletionClosesToolCallsThatNeverReportedAnEndState() {
+        val turn = AssistantTurn(id = "turn-2", toolCalls = listOf(
+            TimelineToolCall("pending", "Queued", status = AcpToolCallStatus.PENDING),
+            TimelineToolCall("running", "Working", status = AcpToolCallStatus.IN_PROGRESS),
+            TimelineToolCall("done", "Finished", status = AcpToolCallStatus.COMPLETED),
+        ))
+        val completed = ChatTimelineReducer.apply(turn, AcpEvent.TurnCompleted("s1", "end_turn"))
+        assertEquals(AcpToolCallStatus.FAILED, completed.toolCalls[0].status)
+        assertEquals(AcpToolCallStatus.FAILED, completed.toolCalls[1].status)
+        assertEquals("Turn ended before this action finished", completed.toolCalls[0].summary)
+        assertEquals(AcpToolCallStatus.COMPLETED, completed.toolCalls[2].status)
+    }
+
+    @Test
     fun olderPhaseMessagesDeserializeWithTimelineDefaults() {
         val directory = temporaryFolder.newFolder("legacy-state")
         File(directory, WorkspaceStateStore.STATE_FILE_NAME).writeText(

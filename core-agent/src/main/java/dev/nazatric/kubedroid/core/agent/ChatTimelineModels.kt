@@ -66,10 +66,18 @@ object ChatTimelineReducer {
             isStreaming = true,
         )
         is AcpEvent.TextChunk -> turn.copy(text = turn.text + event.text, isStreaming = true)
-        is AcpEvent.TurnCompleted -> turn.copy(isStreaming = false, stopReason = event.stopReason)
+        is AcpEvent.TurnCompleted -> finishOutstandingTools(turn.copy(isStreaming = false, stopReason = event.stopReason))
         is AcpEvent.SessionReady -> turn.copy(modelName = event.currentModelId ?: turn.modelName)
         else -> turn
     }
+
+    fun finishOutstandingTools(turn: AssistantTurn): AssistantTurn = turn.copy(
+        toolCalls = turn.toolCalls.map { call ->
+            if (call.status == AcpToolCallStatus.PENDING || call.status == AcpToolCallStatus.IN_PROGRESS) {
+                call.copy(status = AcpToolCallStatus.FAILED, summary = call.summary ?: "Turn ended before this action finished")
+            } else call
+        },
+    )
 
     private fun AcpToolStatus.toTimelineStatus(): AcpToolCallStatus = when (this) {
         AcpToolStatus.PENDING -> AcpToolCallStatus.PENDING

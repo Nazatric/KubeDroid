@@ -48,6 +48,40 @@ class GuiDesktopControllerTest {
         controller.close()
     }
 
+    @Test fun packageInstallStreamsProgressAndConvertsUnexpectedFailuresToVisibleResults() = runBlocking {
+        val lines = mutableListOf<String>()
+        val controller = GuiDesktopController(
+            runCommand = { _, _ -> error("fallback should not run") },
+            runCommandStreaming = { _, _, onOutput ->
+                onOutput("Downloading packages")
+                onOutput("Configuring desktop")
+                true to "installed"
+            },
+        )
+        val result = controller.install(lines::add)
+        assertTrue(result.first)
+        assertEquals(listOf("Downloading packages", "Configuring desktop"), lines)
+        controller.close()
+
+        val failed = GuiDesktopController(runCommand = { _, _ -> throw IllegalStateException("install unavailable") })
+        val failure = failed.install()
+        assertFalse(failure.first)
+        assertTrue(failure.second.contains("install unavailable"))
+        failed.close()
+    }
+
+    @Test fun packageInstallCanBeCancelledWithoutReportingSuccess() = runBlocking {
+        val controller = GuiDesktopController(
+            runCommand = { _, _ -> true to "unused" },
+            runCommandStreaming = { _, _, _ -> delay(5_000); true to "done" },
+        )
+        val install = launch { controller.install() }
+        delay(40)
+        install.cancelAndJoin()
+        assertTrue(install.isCancelled)
+        controller.close()
+    }
+
     @Test fun desktopQuickAppsUseOnlyTheSupportedAllowlist() = runBlocking {
         val commands = mutableListOf<String>()
         val controller = GuiDesktopController(runCommand = { command, _ -> commands += command; true to "OPENED terminal" })

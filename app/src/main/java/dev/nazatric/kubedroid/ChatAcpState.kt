@@ -58,7 +58,7 @@ internal object ChatAcpStateReducer {
             val updated = ChatTimelineReducer.apply(turn, turnEvent)
             val line = updated.toChatLine(existing?.id ?: nextMessageId)
             if (index >= 0) messages[index] = line else messages += line
-            ChatStateUpdate(current.copy(messages = messages, errorMessage = null), if (existing == null) nextMessageId + 1 else nextMessageId)
+            ChatStateUpdate(current.copy(messages = messages, errorMessage = null, permission = if (event is AcpEvent.TurnCompleted) null else current.permission), if (existing == null) nextMessageId + 1 else nextMessageId)
         }
         is AcpEvent.PermissionRequested -> ChatStateUpdate(
             current.copy(permission = ChatPermission(event.requestId, event.title, event.detail, event.options.map { it.optionId to it.name })),
@@ -81,25 +81,29 @@ internal object ChatAcpStateReducer {
                 stopReason = event.stopReason,
             )
             if (lastAssistantIndex >= 0) messages[lastAssistantIndex] = line else messages += line
-            ChatStateUpdate(current.copy(messages = messages, technicalDetail = event.details.take(3_500)), if (existing == null) nextMessageId + 1 else nextMessageId)
+            ChatStateUpdate(current.copy(messages = messages, technicalDetail = event.details.take(3_500), permission = null), if (existing == null) nextMessageId + 1 else nextMessageId)
         }
         is AcpEvent.TurnFailed -> {
             val messages = current.messages.toMutableList()
             val lastUserIndex = messages.indexOfLast { !it.assistant }
             val assistantIndex = messages.indexOfLast { it.assistant }.takeIf { it > lastUserIndex } ?: -1
             if (assistantIndex >= 0) {
-                messages[assistantIndex] = messages[assistantIndex].copy(isStreaming = false, stopReason = "error")
+                val old = messages[assistantIndex]
+                messages[assistantIndex] = ChatTimelineReducer.finishOutstandingTools(
+                    old.toAssistantTurn().copy(isStreaming = false, stopReason = "error"),
+                ).toChatLine(old.id)
             }
             ChatStateUpdate(
                 current.copy(
                     messages = messages,
                     errorMessage = event.userMessage,
                     technicalDetail = event.details.take(3_500),
+                    permission = null,
                 ),
                 nextMessageId,
             )
         }
-        is AcpEvent.ErrorOccurred -> ChatStateUpdate(current.copy(errorMessage = event.userMessage, technicalDetail = event.technicalDetail?.take(3_500)), nextMessageId)
+        is AcpEvent.ErrorOccurred -> ChatStateUpdate(current.copy(errorMessage = event.userMessage, technicalDetail = event.technicalDetail?.take(3_500), permission = null), nextMessageId)
         else -> ChatStateUpdate(current, nextMessageId)
     }
 

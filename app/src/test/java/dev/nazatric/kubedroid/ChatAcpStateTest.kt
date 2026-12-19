@@ -98,6 +98,23 @@ class ChatAcpStateTest {
         assertEquals(2L, second.nextMessageId)
     }
 
+    @Test fun turnCompletionClearsPermissionAndClosesDanglingToolState() {
+        val permitted = ChatAcpStateReducer.apply(
+            ChatAgentState(),
+            AcpEvent.PermissionRequested("request-1", "s1", "Approve?", options = listOf(AcpPermissionOption("allow", "Allow"))),
+            1L,
+        ).state
+        val withTool = ChatAcpStateReducer.apply(
+            permitted,
+            AcpEvent.ToolCallUpdated("s1", dev.nazatric.kubedroid.agent.acp.AcpToolCallInfo("tool-1", "Write file", status = dev.nazatric.kubedroid.agent.acp.AcpToolStatus.IN_PROGRESS)),
+            1L,
+        ).state
+        val completed = ChatAcpStateReducer.apply(withTool, AcpEvent.TurnCompleted("s1", "end_turn"), 2L).state
+        assertEquals(null, completed.permission)
+        assertEquals(dev.nazatric.kubedroid.core.agent.AcpToolCallStatus.FAILED, completed.messages.single().toolCalls.single().status)
+        assertFalse(completed.messages.single().isStreaming)
+    }
+
     @Test fun liveTextChunksStreamIntoOneAssistantMessageAndPermissionsRemainActionable() {
         var state = ChatAgentState(agentId = AcpAgentSpec.OPENCODE.agentId)
         var nextId = 10L

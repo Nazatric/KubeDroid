@@ -4,6 +4,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -100,6 +102,7 @@ class AcpClientSession(
         try {
             val promptResponse = request("session/prompt", codec.encodeSessionPrompt(nextId(), currentSession, text))
             promptResponse.error?.let { rpcError ->
+                cancelOutstandingPermissions()
                 val details = diagnosticDetails(redactedError(rpcError))
                 updateState(AcpConnectionState.READY)
                 mutableEvents.emit(AcpEvent.TurnFailed(currentSession, "The agent could not finish that message", details))
@@ -108,11 +111,13 @@ class AcpClientSession(
             val result = promptResponse.result ?: JsonNull
             val stopReason = codec.parsePromptStopReason(result)
             if (stopReason.equals("error", ignoreCase = true) || stopReason.equals("failed", ignoreCase = true)) {
+                cancelOutstandingPermissions()
                 val details = diagnosticDetails("Agent reported stop reason: $stopReason")
                 updateState(AcpConnectionState.READY)
                 mutableEvents.emit(AcpEvent.TurnFailed(currentSession, "The agent could not finish that message", details))
                 return
             }
+            cancelOutstandingPermissions()
             updateState(AcpConnectionState.READY)
             if (!promptHadText) {
                 codec.parsePromptResultText(result)?.takeIf(String::isNotBlank)?.let { textResult ->
@@ -127,13 +132,16 @@ class AcpClientSession(
             }
             mutableEvents.emit(AcpEvent.TurnCompleted(currentSession, stopReason))
         } catch (timeout: TimeoutCancellationException) {
+            withContext(NonCancellable) { cancelOutstandingPermissions() }
             val details = diagnosticDetails("ACP prompt timed out")
             fail("The agent stopped responding", details)
             mutableEvents.emit(AcpEvent.TurnFailed(currentSession, "The agent stopped responding", details))
             throw IllegalStateException("ACP prompt timed out", timeout)
         } catch (cancelled: CancellationException) {
+            withContext(NonCancellable) { cancelOutstandingPermissions() }
             throw cancelled
         } catch (failure: Exception) {
+            withContext(NonCancellable) { cancelOutstandingPermissions() }
             val details = diagnosticDetails(failure.message ?: "ACP prompt failed")
             fail("The agent could not finish that message", details)
             mutableEvents.emit(AcpEvent.TurnFailed(currentSession, "The agent could not finish that message", details))
@@ -207,6 +215,15 @@ class AcpClientSession(
             throw cancelled
         } catch (failure: Exception) {
             if (!manuallyClosed) fail("Connection lost", failure.message)
+        }
+    }
+
+    private suspend fun cancelOutstandingPermissions() {
+        val outstanding = permissionIds.entries.toList()
+        outstanding.forEach { (requestId, wireId) ->
+            if (permissionIds.remove(requestId, wireId)) {
+                runCatching { sendTracked(codec.encodePermissionResponse(wireId, null)) }
+            }
         }
     }
 

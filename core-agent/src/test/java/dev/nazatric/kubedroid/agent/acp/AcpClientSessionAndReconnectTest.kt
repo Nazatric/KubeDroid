@@ -25,6 +25,7 @@ class AcpClientSessionAndReconnectTest {
         private val emitPromptText: Boolean = true,
         private val failPrompt: Boolean = false,
         private val promptStopReason: String = "end_turn",
+        private val permissionDuringPrompt: Boolean = false,
     ) : AcpTransport {
         private val incoming = Channel<String>(Channel.UNLIMITED)
         override val incomingLines = incoming.receiveAsFlow()
@@ -43,6 +44,9 @@ class AcpClientSessionAndReconnectTest {
                 "session/set_model" -> if (modelSwitchSupported) incoming.send("""{"jsonrpc":"2.0","id":$id,"result":{}}""")
                     else incoming.send("""{"jsonrpc":"2.0","id":$id,"error":{"code":-32601,"message":"Method not found"}}""")
                 "session/prompt" -> {
+                    if (permissionDuringPrompt) {
+                        incoming.send("""{"jsonrpc":"2.0","id":"pending-permission","method":"session/request_permission","params":{"sessionId":"session-1","options":[{"optionId":"allow","name":"Allow"}]}}""")
+                    }
                     if (failPrompt) {
                         incoming.send("""{"jsonrpc":"2.0","id":$id,"error":{"code":-32000,"message":"provider failed"}}""")
                         return
@@ -126,6 +130,18 @@ class AcpClientSessionAndReconnectTest {
         val response = transport.sent.last()
         assertTrue(response.contains("\"id\":\"request-7\""))
         assertTrue(response.contains("allow-once"))
+        session.closeManually()
+    }
+
+    @Test fun completedPromptCancelsUnansweredPermissionRequest() = runTest {
+        val transport = FakeTransport(permissionDuringPrompt = true)
+        val session = AcpClientSession(transport, backgroundScope)
+        val requests = Channel<AcpEvent.PermissionRequested>(Channel.UNLIMITED)
+        backgroundScope.launch { session.events.collect { if (it is AcpEvent.PermissionRequested) requests.send(it) } }
+        session.connect("/workspace")
+        session.sendPrompt("Finish with an unanswered permission")
+        assertEquals("pending-permission", requests.receive().requestId)
+        assertTrue(transport.sent.any { it.contains("pending-permission") && it.contains("cancelled") })
         session.closeManually()
     }
 

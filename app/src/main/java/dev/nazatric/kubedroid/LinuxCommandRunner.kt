@@ -2,9 +2,14 @@ package dev.nazatric.kubedroid
 
 import dev.nazatric.kubedroid.core.agent.ProviderKeyVault
 import dev.nazatric.kubedroid.core.runtime.LinuxEnvironmentController
+import dev.nazatric.kubedroid.core.runtime.DiagnosticSecretRedactor
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 data class LinuxCommandResult(val success: Boolean, val output: String)
 
@@ -62,6 +67,56 @@ class LinuxCommandRunner(
     } catch (failure: Exception) {
         val message = failure.message ?: "Command failed"
         LinuxCommandResult(false, providerVault?.let { vault -> runCatching { vault.redact(message) }.getOrDefault("Command failed") } ?: message)
+    }
+
+    suspend fun runStreaming(
+        command: String,
+        workspace: File,
+        environment: Map<String, String> = emptyMap(),
+        timeoutSeconds: Long = 300,
+        onOutput: (String) -> Unit,
+    ): LinuxCommandResult = withContext(Dispatchers.IO) {
+        require(timeoutSeconds > 0) { "Command timeout must be positive" }
+        require(workspace.isDirectory) { "Project folder is missing" }
+        val spec = linux.commandSpec(command, workspace, environment)
+        val process = ProcessBuilder(spec.argumentVector().toList()).apply {
+            directory(File(spec.workingDir))
+            environment().putAll(spec.environment)
+            redirectErrorStream(true)
+        }.start()
+        val output = ByteArrayOutputStream()
+        val reader = Thread {
+            runCatching {
+                process.inputStream.bufferedReader().useLines { lines ->
+                    lines.forEach { line ->
+                        val bytes = (line + "\n").toByteArray(Charsets.UTF_8)
+                        synchronized(output) {
+                            val room = MAX_OUTPUT - output.size()
+                            if (room > 0) output.write(bytes, 0, minOf(bytes.size, room))
+                        }
+                        val safeLine = providerVault?.let { vault -> runCatching { vault.redact(line) }.getOrDefault("[output hidden]") } ?: line
+                        onOutput(DiagnosticSecretRedactor.redact(safeLine).take(500))
+                    }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)
+        try {
+            while (!process.waitFor(100, TimeUnit.MILLISECONDS)) {
+                currentCoroutineContext().ensureActive()
+                if (System.nanoTime() >= deadline) {
+                    process.destroyForcibly()
+                    return@withContext LinuxCommandResult(false, "Command timed out")
+                }
+            }
+            reader.join(2_000)
+            val raw = synchronized(output) { output.toString(Charsets.UTF_8.name()).trim() }
+            val safe = providerVault?.let { vault -> runCatching { vault.redact(raw) }.getOrDefault("Command output unavailable") } ?: raw
+            LinuxCommandResult(process.exitValue() == 0, DiagnosticSecretRedactor.redact(safe).ifBlank { if (process.exitValue() == 0) "Done" else "Command failed" })
+        } finally {
+            if (process.isAlive) process.destroyForcibly()
+            reader.join(1_000)
+        }
     }
 
     companion object {
